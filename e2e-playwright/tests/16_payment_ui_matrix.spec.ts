@@ -121,9 +121,7 @@ async function gotoCurrentMonth(page: Page) {
   if (!_seed) throw new Error('seed not ready');
   const now = new Date();
   const ym = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}`;
-  await page.goto(
-    `${encodeURIComponent(_seed.realmName)}/rents/${ym}`
-  );
+  await page.goto(`${encodeURIComponent(_seed.realmName)}/rents/${ym}`);
 }
 
 async function openTenantDialog(page: Page) {
@@ -200,7 +198,11 @@ test('T01 · partial cash payment (300 < 500) shows status=partial', async ({
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('input[name="payments.0.amount"]').fill('300');
   // Type select: switch to cash
-  await page.locator('[role=dialog]').locator('button[role=combobox]').first().click();
+  await page
+    .locator('[role=dialog]')
+    .locator('button[role=combobox]')
+    .first()
+    .click();
   await page
     .locator('[role=option]')
     .filter({ hasText: /Cash|Μετρητά/i })
@@ -214,9 +216,9 @@ test('T01 · partial cash payment (300 < 500) shows status=partial', async ({
   // Drawer closes; rent table reflects partial status.
   await expect(await getDrawer(page)).not.toBeVisible({ timeout: 10_000 });
   // The seeded tenant's row should now show a partial dot.
-  await expect(
-    page.locator('[data-cy="status-partial"]').first()
-  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-cy="status-partial"]').first()).toBeVisible({
+    timeout: 10_000
+  });
 });
 
 // =============================================================
@@ -255,9 +257,9 @@ test('T02 · exact transfer payment matches grandTotal → paid', async ({
   const body = await resp.json();
   expect(Number(body.payment)).toBeCloseTo(grandTotal, 1);
   await expect(await getDrawer(page)).not.toBeVisible({ timeout: 10_000 });
-  await expect(
-    page.locator('[data-cy="status-paid"]').first()
-  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-cy="status-paid"]').first()).toBeVisible({
+    timeout: 10_000
+  });
 });
 
 // =============================================================
@@ -306,9 +308,7 @@ test('T04 · past-month term accepts a payment dated TODAY (after-term guard rem
   const now = new Date();
   const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const ym = `${prev.getFullYear()}.${String(prev.getMonth() + 1).padStart(2, '0')}`;
-  await page.goto(
-    `${encodeURIComponent(_seed.realmName)}/rents/${ym}`
-  );
+  await page.goto(`${encodeURIComponent(_seed.realmName)}/rents/${ym}`);
   const nameSpan = page
     .locator(`span.text-lg.font-medium:text-is("${_seed.tenantName}")`)
     .first();
@@ -351,9 +351,7 @@ test('T04 · past-month term accepts a payment dated TODAY (after-term guard rem
   ).toBe(200);
   // …and no error toast about the date.
   await expect(
-    page
-      .locator('[data-sonner-toast]')
-      .filter({ hasText: /date|ημερομηνία/i }),
+    page.locator('[data-sonner-toast]').filter({ hasText: /date|ημερομηνία/i }),
     'no date-rejection toast'
   ).toHaveCount(0);
 
@@ -406,9 +404,7 @@ test('T05 · cross-month PAST date triggers error toast (no PATCH)', async ({
   const now = new Date();
   const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const ym = `${next.getFullYear()}.${String(next.getMonth() + 1).padStart(2, '0')}`;
-  await page.goto(
-    `${encodeURIComponent(_seed.realmName)}/rents/${ym}`
-  );
+  await page.goto(`${encodeURIComponent(_seed.realmName)}/rents/${ym}`);
   const nameSpan = page
     .locator(`span.text-lg.font-medium:text-is("${_seed.tenantName}")`)
     .first();
@@ -431,9 +427,9 @@ test('T05 · cross-month PAST date triggers error toast (no PATCH)', async ({
     patchHappened,
     'date before term first day must NOT trigger PATCH'
   ).toBe(false);
-  await expect(
-    page.locator('[data-sonner-toast]').first()
-  ).toBeVisible({ timeout: 3_000 });
+  await expect(page.locator('[data-sonner-toast]').first()).toBeVisible({
+    timeout: 3_000
+  });
 });
 
 // =============================================================
@@ -479,7 +475,10 @@ test('T06 · date >7d in the future is rejected by zod', async ({ page }) => {
   // below tests the guard rather than an accidentally-valid date.
   const chosen = await page.locator('#payments\\.0\\.date').innerText();
   const m = chosen.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  expect(m, `date input shows a DD/MM/YYYY value (got "${chosen}")`).not.toBeNull();
+  expect(
+    m,
+    `date input shows a DD/MM/YYYY value (got "${chosen}")`
+  ).not.toBeNull();
   const chosenDate = new Date(Number(m![3]), Number(m![2]) - 1, Number(m![1]));
   const daysAhead = Math.round(
     (chosenDate.getTime() - Date.now()) / 86_400_000
@@ -491,10 +490,7 @@ test('T06 · date >7d in the future is rejected by zod', async ({ page }) => {
 
   // Submit; expect zod error toast.
   const patchHappened = await clickRecordExpectNoPatch(page);
-  expect(
-    patchHappened,
-    '>7d future date must NOT trigger PATCH'
-  ).toBe(false);
+  expect(patchHappened, '>7d future date must NOT trigger PATCH').toBe(false);
 });
 
 // =============================================================
@@ -506,10 +502,7 @@ test('T07 · amount=0.005 micro-payment rejected by zod', async ({ page }) => {
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('input[name="payments.0.amount"]').fill('0.005');
   const patchHappened = await clickRecordExpectNoPatch(page);
-  expect(
-    patchHappened,
-    'micro-payment must NOT trigger PATCH'
-  ).toBe(false);
+  expect(patchHappened, 'micro-payment must NOT trigger PATCH').toBe(false);
 });
 
 // =============================================================
@@ -693,9 +686,9 @@ test('T13 · draft with extracharge=15 surfaces Additional cost line', async ({
   const tile = page.locator('[data-cy="savedPayment-0"]');
   await expect(tile).toBeVisible({ timeout: 5_000 });
   const txt = (await tile.innerText()) || '';
-  expect(
-    /Additional cost|Extraordinary charge|Έκτακτη χρέωση/i.test(txt)
-  ).toBe(true);
+  expect(/Additional cost|Extraordinary charge|Έκτακτη χρέωση/i.test(txt)).toBe(
+    true
+  );
   expect(/15/.test(txt)).toBe(true);
 });
 
@@ -734,19 +727,21 @@ test('T15 · cheque type shows Cheque no. label and persists reference', async (
   await openTenantDialog(page);
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('input[name="payments.0.amount"]').fill('100');
-  await page.locator('[role=dialog]').locator('button[role=combobox]').first().click();
+  await page
+    .locator('[role=dialog]')
+    .locator('button[role=combobox]')
+    .first()
+    .click();
   await page
     .locator('[role=option]')
     .filter({ hasText: /Cheque|Επιταγή/i })
     .first()
     .click();
   // Reference field appears.
-  await expect(
-    page.locator('input[name="payments.0.reference"]')
-  ).toBeVisible({ timeout: 3_000 });
-  await page
-    .locator('input[name="payments.0.reference"]')
-    .fill('CHQ-99988');
+  await expect(page.locator('input[name="payments.0.reference"]')).toBeVisible({
+    timeout: 3_000
+  });
+  await page.locator('input[name="payments.0.reference"]').fill('CHQ-99988');
   const resp = await clickRecord(page);
   expect(resp.status()).toBe(200);
   await openTenantDialog(page);
@@ -757,7 +752,9 @@ test('T15 · cheque type shows Cheque no. label and persists reference', async (
 // =============================================================
 // T16 transfer type → IBAN/transaction id label
 // =============================================================
-test('T16 · transfer type shows IBAN/transaction id label', async ({ page }) => {
+test('T16 · transfer type shows IBAN/transaction id label', async ({
+  page
+}) => {
   await signIn(page);
   await openTenantDialog(page);
   await page.locator('[data-cy="addNewPayment"]').click();
@@ -777,16 +774,20 @@ test('T17 · cash type hides reference field', async ({ page }) => {
   await openTenantDialog(page);
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('input[name="payments.0.amount"]').fill('100');
-  await page.locator('[role=dialog]').locator('button[role=combobox]').first().click();
+  await page
+    .locator('[role=dialog]')
+    .locator('button[role=combobox]')
+    .first()
+    .click();
   await page
     .locator('[role=option]')
     .filter({ hasText: /Cash|Μετρητά/i })
     .first()
     .click();
   // Reference input should not be present for cash.
-  expect(
-    await page.locator('input[name="payments.0.reference"]').count()
-  ).toBe(0);
+  expect(await page.locator('input[name="payments.0.reference"]').count()).toBe(
+    0
+  );
 });
 
 // =============================================================
@@ -854,12 +855,8 @@ test('T19 · re-open after save → saved tile renders without inputs', async ({
   await expect(tile).toBeVisible({ timeout: 5_000 });
   // Tile must not contain any input.
   expect(await tile.locator('input').count()).toBe(0);
-  await expect(
-    page.locator('[data-cy="editSavedPayment-0"]')
-  ).toBeVisible();
-  await expect(
-    page.locator('[data-cy="deleteSavedPayment-0"]')
-  ).toBeVisible();
+  await expect(page.locator('[data-cy="editSavedPayment-0"]')).toBeVisible();
+  await expect(page.locator('[data-cy="deleteSavedPayment-0"]')).toBeVisible();
   // Add another button (saved exists).
   const addText =
     (await page.locator('[data-cy="addNewPayment"]').textContent()) || '';
@@ -876,12 +873,8 @@ test('T20 · two consecutive Add another clicks render two draft rows', async ({
   await openTenantDialog(page);
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('[data-cy="addNewPayment"]').click();
-  await expect(
-    page.locator('input[name="payments.0.amount"]')
-  ).toBeVisible();
-  await expect(
-    page.locator('input[name="payments.1.amount"]')
-  ).toBeVisible();
+  await expect(page.locator('input[name="payments.0.amount"]')).toBeVisible();
+  await expect(page.locator('input[name="payments.1.amount"]')).toBeVisible();
 });
 
 // =============================================================
@@ -895,13 +888,15 @@ test('T21 · trash icon on draft row removes the row', async ({ page }) => {
   // The trash button on a draft row is the icon-button with aria-label
   // "Cancel" inside the draft block (next to the "New payment" label).
   const draftTrash = page
-    .locator('[role=dialog] button[aria-label="Cancel"], [role=dialog] button[aria-label="Άκυρο"]')
+    .locator(
+      '[role=dialog] button[aria-label="Cancel"], [role=dialog] button[aria-label="Άκυρο"]'
+    )
     .first();
   await draftTrash.click();
   // The amount input from the removed draft must no longer be present.
-  await expect(
-    page.locator('input[name="payments.0.amount"]')
-  ).toHaveCount(0, { timeout: 3_000 });
+  await expect(page.locator('input[name="payments.0.amount"]')).toHaveCount(0, {
+    timeout: 3_000
+  });
 });
 
 // T22 deleted — the test admitted it could not reliably clear the date
@@ -935,9 +930,9 @@ test('T24 · clicking outside drawer does not lose draft amount', async ({
   // does not dismiss on internal click. Drawer should remain open.
   await page.locator('[role=dialog]').click({ position: { x: 10, y: 10 } });
   await expect(await getDrawer(page)).toBeVisible();
-  await expect(
-    page.locator('input[name="payments.0.amount"]')
-  ).toHaveValue('250');
+  await expect(page.locator('input[name="payments.0.amount"]')).toHaveValue(
+    '250'
+  );
 });
 
 // =============================================================
@@ -1092,9 +1087,9 @@ test('T28 · status dot is owed when nothing is paid', async ({ page }) => {
   await signIn(page);
   await gotoCurrentMonth(page);
   // Beforeach reset → ledger empty → seed has 500 grandTotal → owed.
-  await expect(
-    page.locator('[data-cy="status-owed"]').first()
-  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-cy="status-owed"]').first()).toBeVisible({
+    timeout: 15_000
+  });
 });
 
 // =============================================================
@@ -1104,10 +1099,17 @@ test('T29 · KPI Outstanding/Receipts vocabulary present', async ({ page }) => {
   await signIn(page);
   await gotoCurrentMonth(page);
   // RentOverview KPI tile labels — check both translations are rendered.
-  await expect.poll(async () => {
-    const html = await page.content();
-    return /Οφειλές|Outstanding/.test(html) && /Εισπράξεις|Receipts/.test(html);
-  }, { timeout: 15_000 }).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        const html = await page.content();
+        return (
+          /Οφειλές|Outstanding/.test(html) && /Εισπράξεις|Receipts/.test(html)
+        );
+      },
+      { timeout: 15_000 }
+    )
+    .toBe(true);
 });
 
 // =============================================================
@@ -1157,9 +1159,13 @@ test('T31 · dashboard chart legends render a swatch per series', async ({
   // invisible legend key.
   const n = await swatches.count();
   for (let i = 0; i < n; i++) {
-    const bg = await swatches.nth(i).evaluate(
-      (el) => (el as HTMLElement).style.background || (el as HTMLElement).style.backgroundColor
-    );
+    const bg = await swatches
+      .nth(i)
+      .evaluate(
+        (el) =>
+          (el as HTMLElement).style.background ||
+          (el as HTMLElement).style.backgroundColor
+      );
     expect(bg, `legend swatch ${i} has a background colour`).toBeTruthy();
   }
 });
@@ -1361,9 +1367,7 @@ test('T38 · delete-confirm Cancel keeps the saved tile', async ({ page }) => {
     .filter({ hasText: /^\s*(Cancel|Άκυρο)\s*$/i })
     .last()
     .click();
-  await expect(
-    page.locator('[data-cy="savedPayment-0"]')
-  ).toBeVisible();
+  await expect(page.locator('[data-cy="savedPayment-0"]')).toBeVisible();
 });
 
 // =============================================================
@@ -1422,9 +1426,7 @@ test('T40 · auto-spread default sends NO allocation field and PATCH succeeds', 
   // expected payment total). Without the response assertion the test
   // would pass even if the server 422'd and the dialog stayed open.
   const reqPromise = page.waitForRequest(
-    (r) =>
-      r.url().includes('/api/v2/rents/payment/') &&
-      r.method() === 'PATCH',
+    (r) => r.url().includes('/api/v2/rents/payment/') && r.method() === 'PATCH',
     { timeout: 10_000 }
   );
   const respPromise = page.waitForResponse(
