@@ -358,6 +358,60 @@ async function _getEmailStatus(
   }
 }
 
+export function overviewOf(rents: AnyRecord[]): AnyRecord {
+  const overview: AnyRecord = {
+    countAll: 0,
+    countPaid: 0,
+    countPartiallyPaid: 0,
+    countNotPaid: 0,
+    countOwing: 0,
+    totalToPay: 0,
+    totalPaid: 0,
+    totalNotPaid: 0,
+    // Wave-26 round-3r: sum of carry-in arrears across all tenants for
+    // this month, surfaced on the /rents KPI tile as
+    // "Οφειλές (προηγ. οφειλές: XXX)". Reads frontdata's `rent.balance`
+    // (which is positive when tenant is in credit, negative when in
+    // arrears coming into this month).
+    totalCarriedBalance: 0
+  };
+  // Wave-26 round-3o: trust the per-rent status that frontdata.toRentData
+  // computes. The previous classifier `totalAmount <= 0 || newBalance >= 0
+  // → paid` desynced from the row UI's status (set in frontdata.ts:217-247),
+  // because that one accounts for carry-forward retroactive settlement and
+  // direct-pay coverage, but the overview's raw-field heuristic does not.
+  // Result on past months: a partially-paid row would render with a yellow
+  // status dot but the header KPI counted them as 'paid' (and partial flag
+  // hid because countPartiallyPaid was 0). Now both surfaces share one
+  // source of truth.
+  rents.reduce((acc: AnyRecord, rent: AnyRecord) => {
+    if (rent.status === 'paid') {
+      acc.countPaid++;
+    } else if (rent.status === 'partiallypaid') {
+      acc.countPartiallyPaid++;
+    } else {
+      acc.countNotPaid++;
+    }
+    acc.countAll++;
+    acc.totalToPay += rent.totalToPay;
+    acc.totalPaid += rent.payment;
+    acc.totalNotPaid -= rent.newBalance < 0 ? rent.newBalance : 0;
+    // the rents whose remainder is in totalNotPaid, whatever their status
+    if (rent.newBalance < -0.005) {
+      acc.countOwing++;
+    }
+    // Wave-26 round-3s: carry-in arrears. Convention in this codebase
+    // is `rent.balance > 0` means tenant owes from prior months
+    // (carry-in debt). Round-3r had this inverted as `< 0` which is
+    // why the KPI parens never rendered.
+    if (rent.balance > 0) {
+      acc.totalCarriedBalance += rent.balance;
+    }
+    return acc;
+  }, overview);
+  return overview;
+}
+
 async function _getRentsDataByTerm(
   authorizationHeader: string | undefined,
   locale: string | undefined,
@@ -432,51 +486,7 @@ async function _getRentsDataByTerm(
     []
   );
 
-  const overview: AnyRecord = {
-    countAll: 0,
-    countPaid: 0,
-    countPartiallyPaid: 0,
-    countNotPaid: 0,
-    totalToPay: 0,
-    totalPaid: 0,
-    totalNotPaid: 0,
-    // Wave-26 round-3r: sum of carry-in arrears across all tenants for
-    // this month, surfaced on the /rents KPI tile as
-    // "Οφειλές (προηγ. οφειλές: XXX)". Reads frontdata's `rent.balance`
-    // (which is positive when tenant is in credit, negative when in
-    // arrears coming into this month).
-    totalCarriedBalance: 0
-  };
-  // Wave-26 round-3o: trust the per-rent status that frontdata.toRentData
-  // computes. The previous classifier `totalAmount <= 0 || newBalance >= 0
-  // → paid` desynced from the row UI's status (set in frontdata.ts:217-247),
-  // because that one accounts for carry-forward retroactive settlement and
-  // direct-pay coverage, but the overview's raw-field heuristic does not.
-  // Result on past months: a partially-paid row would render with a yellow
-  // status dot but the header KPI counted them as 'paid' (and partial flag
-  // hid because countPartiallyPaid was 0). Now both surfaces share one
-  // source of truth.
-  rents.reduce((acc: AnyRecord, rent: AnyRecord) => {
-    if (rent.status === 'paid') {
-      acc.countPaid++;
-    } else if (rent.status === 'partiallypaid') {
-      acc.countPartiallyPaid++;
-    } else {
-      acc.countNotPaid++;
-    }
-    acc.countAll++;
-    acc.totalToPay += rent.totalToPay;
-    acc.totalPaid += rent.payment;
-    acc.totalNotPaid -= rent.newBalance < 0 ? rent.newBalance : 0;
-    // Wave-26 round-3s: carry-in arrears. Convention in this codebase
-    // is `rent.balance > 0` means tenant owes from prior months
-    // (carry-in debt). Round-3r had this inverted as `< 0` which is
-    // why the KPI parens never rendered.
-    if (rent.balance > 0) {
-      acc.totalCarriedBalance += rent.balance;
-    }
-    return acc;
-  }, overview);
+  const overview = overviewOf(rents);
 
   return { overview, rents };
 }

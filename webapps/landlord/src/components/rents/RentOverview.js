@@ -115,7 +115,7 @@ export function RentOverview({ data }) {
         <Stat
           label={t('Outstanding')}
           amount={data.totalNotPaid}
-          count={data.countNotPaid}
+          count={data.countOwing ?? data.countNotPaid}
           carryIn={data.totalCarriedBalance ?? 0}
           color="text-oxide"
         />

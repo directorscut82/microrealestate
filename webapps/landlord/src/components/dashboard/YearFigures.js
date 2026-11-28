@@ -46,6 +46,15 @@ function pickChart() {
   };
 }
 
+// A bar's amount includes the rents paid in part (the remainder in «Οφειλές», the payment in
+// the paid bar), so the list a click opens must include them.
+export function statusesOfBar(dataKey) {
+  const status = dataKey.toLowerCase();
+  return status === 'notpaid' || status === 'paid'
+    ? `${status},partiallypaid`
+    : status;
+}
+
 export default function YearFigures({ className, dashboardData }) {
   const router = useRouter();
   const { t } = useTranslation('common');
@@ -80,9 +89,8 @@ export default function YearFigures({ className, dashboardData }) {
 
   const handleClick = (dataKey) => (data) => {
     const { yearMonth } = data;
-    const status = dataKey.toLowerCase();
     router.push(
-      `/${router.query.organization}/rents/${yearMonth}?statuses=${status}`
+      `/${router.query.organization}/rents/${yearMonth}?statuses=${statusesOfBar(dataKey)}`
     );
   };
 
