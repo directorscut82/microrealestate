@@ -3,6 +3,7 @@ import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { cn } from '../../utils';
 import { cva } from 'class-variance-authority';
 import { LuX } from 'react-icons/lu';
+import useTranslation from 'next-translate/useTranslation';
 
 /*
  * Sheet (Drawer) — DESIGN.md Components / Dialogs and Drawers.
@@ -53,22 +54,25 @@ const sheetVariants = cva(
 );
 
 const SheetContent = React.forwardRef(
-  ({ side = 'right', className, children, ...props }, ref) => (
-    <SheetPortal>
-      <SheetOverlay />
-      <SheetPrimitive.Content
-        ref={ref}
-        className={cn(sheetVariants({ side }), className)}
-        {...props}
-      >
-        {children}
-        <SheetPrimitive.Close className="absolute right-5 top-5 rounded-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-sea focus-visible:ring-offset-2 focus-visible:ring-offset-bone disabled:pointer-events-none">
-          <LuX className="h-4 w-4" />
-          <span className="sr-only">Close</span>
-        </SheetPrimitive.Close>
-      </SheetPrimitive.Content>
-    </SheetPortal>
-  )
+  ({ side = 'right', className, children, ...props }, ref) => {
+    const { t } = useTranslation('common');
+    return (
+      <SheetPortal>
+        <SheetOverlay />
+        <SheetPrimitive.Content
+          ref={ref}
+          className={cn(sheetVariants({ side }), className)}
+          {...props}
+        >
+          {children}
+          <SheetPrimitive.Close className="absolute right-5 top-5 rounded-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-sea focus-visible:ring-offset-2 focus-visible:ring-offset-bone disabled:pointer-events-none">
+            <LuX className="h-4 w-4" />
+            <span className="sr-only">{t('Close')}</span>
+          </SheetPrimitive.Close>
+        </SheetPrimitive.Content>
+      </SheetPortal>
+    );
+  }
 );
 SheetContent.displayName = SheetPrimitive.Content.displayName;
 

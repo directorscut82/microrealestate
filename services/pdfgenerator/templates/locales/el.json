@@ -2,6 +2,7 @@
   "Entry date": "Ημερομηνία εισόδου",
   "Billing reference": "Αριθμός τιμολογίου",
   "Rental period": "Περίοδος μίσθωσης",
+  "Period": "Περίοδος",
   "VAT number": "Αριθμός ΦΠΑ",
   "{{ city }}, {{ date }}": "{{ city }}, {{ date }}",
   "Rent call": "Κλήση ενοικίου",

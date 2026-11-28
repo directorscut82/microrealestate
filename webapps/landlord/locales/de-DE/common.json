@@ -1407,5 +1407,15 @@
   "{{count}} need assignment": "{{count}} Zuordnung erforderlich",
   "{{count}} need assignment_one": "{{count}} Zuordnung erforderlich",
   "{{count}} ready": "{{count}} bereit",
-  "{{count}} ready_one": "{{count}} bereit"
+  "{{count}} ready_one": "{{count}} bereit",
+  "Please correct the highlighted fields": "Bitte korrigieren Sie die markierten Felder",
+  "Company name": "Firmenname",
+  "This Tax ID already belongs to {{name}}": "Diese Steuer-ID gehört bereits {{name}}",
+  "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.": "Zwei Mieter mit derselben Steuer-ID werden auf den Eigentümer- und Geldbildschirmen als dieselbe Person behandelt.",
+  "The statement could not be created. Try again.": "Die Abrechnung konnte nicht erstellt werden. Versuchen Sie es erneut.",
+  "Dialog": "Dialog",
+  "{{count}} SMS could not be sent_one": "{{count}} SMS konnte nicht gesendet werden",
+  "{{count}} owner statements could not be sent_one": "{{count}} Abrechnung konnte nicht gesendet werden",
+  "Payments made": "Geleistete Zahlungen",
+  "Download Excel": "Excel herunterladen"
 }

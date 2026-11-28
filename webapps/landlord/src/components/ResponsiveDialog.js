@@ -36,6 +36,7 @@ export default function ResponsiveDialog({
   isLoading,
   className
 }) {
+  const { t } = useTranslation('common');
   const isDesktop = useMediaQuery('(min-width: 768px)', {
     initializeWithValue: false
   });
@@ -69,7 +70,7 @@ export default function ResponsiveDialog({
               {/* sr-only keeps the dialog accessible-name announced by
                   screen readers; `hidden` would remove it from the a11y
                   tree entirely, leaving a nameless dialog. */}
-              <DialogTitle className="sr-only">Dialog</DialogTitle>
+              <DialogTitle className="sr-only">{t('Dialog')}</DialogTitle>
               {renderHeader()}
             </DialogHeader>
           ) : null}
@@ -99,7 +100,7 @@ export default function ResponsiveDialog({
       <DrawerContent className={cn('w-full', className)}>
         {renderHeader ? (
           <DrawerHeader className="text-lg md:text-xl font-semibold leading-none tracking-tight px-4">
-            <DrawerTitle className="hidden">Dialog</DrawerTitle>
+            <DrawerTitle className="hidden">{t('Dialog')}</DrawerTitle>
             {renderHeader()}
           </DrawerHeader>
         ) : null}

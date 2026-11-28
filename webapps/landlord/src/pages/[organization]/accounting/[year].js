@@ -21,6 +21,7 @@ import PeriodPicker from '../../../components/PeriodPicker';
 import { searchKey } from '../../../utils/searchKey';
 import SearchFilterBar from '../../../components/SearchFilterBar';
 import TenantSettlements from '../../../components/accounting/TenantSettlements';
+import { toast } from 'sonner';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/router';
 import useTranslation from 'next-translate/useTranslation';
@@ -199,18 +200,22 @@ function Accounting() {
   // Returns a (months[]) => void that downloads the owner_statement PDF for the
   // selected months as a single multi-section document.
   const getOwnerStatement = useCallback(
-    (owner) => (months) => {
+    (owner) => async (months) => {
       const list = Array.isArray(months) ? months : [months];
       if (!list.length) return;
       const terms = list
         .map((m) => `${year}${String(m).padStart(2, '0')}0100`)
         .join(',');
-      downloadDocument({
-        endpoint: `/documents/owner-statement/${encodeURIComponent(
-          owner.ownerKey
-        )}/${terms}`,
-        documentName: `${owner.name || 'owner'}-${year}-${t('Statement')}.pdf`
-      });
+      try {
+        await downloadDocument({
+          endpoint: `/documents/owner-statement/${encodeURIComponent(
+            owner.ownerKey
+          )}/${terms}`,
+          documentName: `${owner.name || 'owner'}-${year}-${t('Statement')}.pdf`
+        });
+      } catch {
+        toast.error(t('The statement could not be created. Try again.'));
+      }
     },
     [year, t]
   );

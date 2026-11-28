@@ -1407,5 +1407,15 @@
   "{{count}} need assignment": "{{count}} requieren asignación",
   "{{count}} need assignment_one": "{{count}} requiere asignación",
   "{{count}} ready": "{{count}} listos",
-  "{{count}} ready_one": "{{count}} listo"
+  "{{count}} ready_one": "{{count}} listo",
+  "Please correct the highlighted fields": "Corrija los campos resaltados",
+  "Company name": "Nombre de la empresa",
+  "This Tax ID already belongs to {{name}}": "Este NIT/Cédula ya pertenece a {{name}}",
+  "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.": "Dos inquilinos con el mismo NIT/Cédula se tratan como la misma persona en las pantallas de propietarios y de dinero.",
+  "The statement could not be created. Try again.": "No se pudo crear el estado. Inténtelo de nuevo.",
+  "Dialog": "Diálogo",
+  "{{count}} SMS could not be sent_one": "{{count}} SMS no pudo enviarse",
+  "{{count}} owner statements could not be sent_one": "{{count}} estado no pudo enviarse",
+  "Payments made": "Pagos realizados",
+  "Download Excel": "Descargar Excel"
 }

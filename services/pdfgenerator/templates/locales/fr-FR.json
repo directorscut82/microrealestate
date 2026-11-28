@@ -2,6 +2,7 @@
   "Entry date": "Date d'entrée",
   "Billing reference": "Référence facture",
   "Rental period": "Période de location",
+  "Period": "Période",
   "VAT number": "Numéro de TVA inta.",
   "{{ city }}, {{ date }}": "{{ city }}, {{ date }}",
   "Rent call": "Avis d'échéance",

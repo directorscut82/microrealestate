@@ -1628,5 +1628,15 @@
   "{{count}} need assignment": "{{count}} need assignment",
   "{{count}} need assignment_one": "{{count}} needs assignment",
   "{{count}} ready": "{{count}} ready",
-  "{{count}} ready_one": "{{count}} ready"
+  "{{count}} ready_one": "{{count}} ready",
+  "Please correct the highlighted fields": "Please correct the highlighted fields",
+  "Company name": "Company name",
+  "This Tax ID already belongs to {{name}}": "This Tax ID already belongs to {{name}}",
+  "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.": "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.",
+  "The statement could not be created. Try again.": "The statement could not be created. Try again.",
+  "Dialog": "Dialog",
+  "{{count}} SMS could not be sent_one": "{{count}} SMS could not be sent",
+  "{{count}} owner statements could not be sent_one": "{{count}} owner statement could not be sent",
+  "Payments made": "Payments made",
+  "Download Excel": "Download Excel"
 }

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import ejs from 'ejs';
 import { minusUnlessZero } from '../utils/numberformat';
 import {
   ownerContactErrorText,
@@ -140,5 +141,236 @@ describe('where the words are chosen', () => {
     expect(src('pages/[organization]/owners/index.js')).toContain(
       'ownerSendFailureText('
     );
+  });
+});
+
+// ── PART 2: the approved wording ─────────────────────────────────────────────
+
+// Every key the order adds, with the Greek the owner approved, character for
+// character. en is the key itself (or its singular); the other four are a plain
+// translation, so they only have to exist.
+const APPROVED = {
+  'Please correct the highlighted fields':
+    'Διορθώστε τα πεδία που είναι σημειωμένα.',
+  'Company name': 'Επωνυμία εταιρείας',
+  'This Tax ID already belongs to {{name}}':
+    'Αυτό το ΑΦΜ ανήκει ήδη στον ενοικιαστή {{name}}.',
+  'Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.':
+    'Δύο ενοικιαστές με το ίδιο ΑΦΜ θεωρούνται το ίδιο πρόσωπο στις οθόνες των ιδιοκτητών και των χρημάτων.',
+  'The statement could not be created. Try again.':
+    'Το εκκαθαριστικό δεν μπόρεσε να δημιουργηθεί. Δοκιμάστε ξανά.',
+  Dialog: 'Παράθυρο',
+  '{{count}} SMS could not be sent_one': '{{count}} SMS δεν στάλθηκε',
+  '{{count}} owner statements could not be sent_one':
+    '{{count}} εκκαθαριστικό δεν στάλθηκε',
+  'Payments made': 'Πληρωμές',
+  'Download Excel': 'Λήψη Excel'
+};
+
+describe('the words of the order', () => {
+  describe.each(Object.entries(APPROVED))('«%s»', (key, greek) => {
+    it('is in all six languages', () => {
+      for (const lang of LANGS) {
+        expect(typeof dict[lang][key]).toBe('string');
+        expect(dict[lang][key].trim()).not.toBe('');
+      }
+    });
+    it('reads in Greek exactly as approved', () => {
+      expect(dict.el[key]).toBe(greek);
+    });
+  });
+
+  it('the four texts of the tenant form have a Greek, and en says the same as the key', () => {
+    for (const key of [
+      'Please correct the highlighted fields',
+      'Company name',
+      'This Tax ID already belongs to {{name}}',
+      'Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.'
+    ]) {
+      expect(dict.en[key]).toBe(key);
+      expect(dict.el[key]).not.toBe(key);
+    }
+  });
+
+  it('a count of one reads in the singular, in Greek', () => {
+    expect(tEl('{{count}} SMS could not be sent', { count: 1 })).toBe(
+      '1 SMS δεν στάλθηκε'
+    );
+    expect(tEl('{{count}} SMS could not be sent', { count: 2 })).toBe(
+      '2 SMS δεν στάλθηκαν'
+    );
+    expect(
+      tEl('{{count}} owner statements could not be sent', { count: 1 })
+    ).toBe('1 εκκαθαριστικό δεν στάλθηκε');
+    expect(
+      tEl('{{count}} owner statements could not be sent', { count: 3 })
+    ).toBe('3 εκκαθαριστικά δεν στάλθηκαν');
+  });
+
+  it('«πληρωμένα» for the amounts, and «paid» has no other caller', () => {
+    expect(dict.el.paid).toBe('πληρωμένα');
+    // `t('paid')` is called once, by the owner page; the other places that read
+    // a paid state use the key `Paid`, which keeps its Greek.
+    const callers = [];
+    const walk = (dir) => {
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, f.name);
+        if (f.isDirectory()) {
+          if (f.name !== '__tests__') walk(p);
+        } else if (/\.jsx?$/.test(f.name)) {
+          if (/\bt\(\s*['"`]paid['"`]/.test(fs.readFileSync(p, 'utf8'))) {
+            callers.push(path.relative(path.resolve(__dirname, '..'), p));
+          }
+        }
+      }
+    };
+    walk(path.resolve(__dirname, '..'));
+    expect(callers).toEqual([
+      path.join('pages', '[organization]', 'owners', '[id].js')
+    ]);
+  });
+
+  it('the explainer of the «Λοιποί ιδιοκτήτες» row says «των λοιπών ιδιοκτητών», the rest unchanged', () => {
+    const key =
+      'This is the un-named co-owner share of {{unit}}. Record the real owner by adding their name and Α.Φ.Μ. on the unit; this balance then moves to that owner automatically.';
+    expect(dict.el[key]).toBe(
+      'Αυτό είναι το μερίδιο των λοιπών ιδιοκτητών για {{unit}}. Καταχωρίστε τον πραγματικό ιδιοκτήτη προσθέτοντας το όνομα και το Α.Φ.Μ. του στη μονάδα· το υπόλοιπο θα μεταφερθεί αυτόματα σε αυτόν.'
+    );
+  });
+
+  it('the keys that keep their Greek for their other callers keep it', () => {
+    expect(dict.el.Paid).toBe('Εισπράξεις');
+    expect(dict.el.Receipt).toBe('Απόδειξη');
+    expect(dict.el['Download CSV']).toBe('Λήψη CSV');
+    expect(dict.el['Download {{count}} receipts']).toBe(
+      'Λήψη {{count}} αποδείξεων'
+    );
+    expect(dict.el.Outstanding).toBe('Οφειλές');
+    expect(dict.el.Close).toBe('Κλείσιμο');
+    expect(dict.el.Statement).toBe('Εκκαθαριστικό');
+    expect(tEl('Download {{count}} statements', { count: 1 })).toBe(
+      'Λήψη 1 εκκαθαριστικού'
+    );
+  });
+});
+
+describe('where the approved wording is chosen', () => {
+  const ownerStatements = src('components/accounting/OwnerStatements.js');
+  const tenantSettlements = src('components/accounting/TenantSettlements.js');
+
+  it('the buttons that deliver an Excel file say so; the ones that deliver CSV still say CSV', () => {
+    expect(ownerStatements).toContain("aria-label={t('Download Excel')}");
+    expect(tenantSettlements).toContain("aria-label={t('Download Excel')}");
+    for (const f of ['IncomingTenants', 'OutgoingTenants']) {
+      expect(src(`components/accounting/${f}.js`)).toContain(
+        "aria-label={t('Download CSV')}"
+      );
+    }
+    const page = src('pages/[organization]/accounting/[year].js');
+    expect(page).toContain("t('Payments - {{year}}.xlsx'");
+    expect(page).toContain("t('Owner payments - {{year}}.xlsx'");
+    expect(page).toContain("t('Incoming tenants - {{year}}.csv'");
+  });
+
+  it('a statement that cannot be made says so', () => {
+    const page = src('pages/[organization]/accounting/[year].js');
+    expect(page).toContain(
+      "t('The statement could not be created. Try again.')"
+    );
+    // the shared download helper is not changed for its other callers
+    const fetchJs = src('utils/fetch.js');
+    const body = fetchJs.slice(
+      fetchJs.indexOf('export const downloadDocument')
+    );
+    expect(body.slice(0, body.indexOf('};'))).not.toMatch(/catch|toast/);
+  });
+
+  it('what an owner paid is «Πληρωμές» (three places), and the year chart’s «Οφειλές» is bare', () => {
+    const chart = src('components/dashboard/ExpensesYearFigures.js');
+    expect(chart.match(/t\('Payments made'\)/g)).toHaveLength(2);
+    expect(chart).not.toContain("t('Paid')");
+    expect(chart).not.toContain("t('this month')");
+    const ownerPage = src('pages/[organization]/owners/[id].js');
+    expect(ownerPage).toContain("{t('Payments made')}:");
+    expect(ownerPage).not.toContain("t('Paid')");
+  });
+
+  it('the screen-reader texts of the dialogs and sheets are translated', () => {
+    for (const f of ['components/ui/dialog.js', 'components/ui/sheet.js']) {
+      const code = src(f);
+      expect(code).not.toContain('>Close<');
+      expect(code).toContain("{t('Close')}");
+    }
+    const rd = src('components/ResponsiveDialog.js');
+    expect(rd).not.toContain('>Dialog<');
+    expect(rd.match(/\{t\('Dialog'\)\}/g)).toHaveLength(2);
+  });
+});
+
+describe('the owner statement on paper', () => {
+  const TEMPLATES = path.resolve(
+    __dirname,
+    '../../../../services/pdfgenerator/templates'
+  );
+  const pdfLocale = (lang) =>
+    JSON.parse(
+      fs.readFileSync(path.join(TEMPLATES, 'locales', `${lang}.json`), 'utf8')
+    );
+
+  it('«Period» is in all six languages of the paper, «Περίοδος» in Greek', () => {
+    for (const lang of LANGS) {
+      const d = pdfLocale(lang);
+      expect(typeof d.Period).toBe('string');
+      expect(d.Period.trim()).not.toBe('');
+    }
+    expect(pdfLocale('el').Period).toBe('Περίοδος');
+    expect(pdfLocale('en').Period).toBe('Period');
+    expect(pdfLocale('el')['Rental period']).toBe('Περίοδος μίσθωσης');
+  });
+
+  // The reference block as each document includes it.
+  const block = (locals) => {
+    const d = pdfLocale('el');
+    return ejs.render(
+      fs.readFileSync(
+        path.join(TEMPLATES, 'partials', 'customerreference.ejs'),
+        'utf8'
+      ),
+      {
+        _: { t: (k) => d[k] ?? k, formatTerm: () => '11/2026' },
+        rent: { billingReference: 'X', period: 2026110100 },
+        tenant: { contract: { lease: { timeRange: 'months' } } },
+        ...locals
+      }
+    );
+  };
+  const labels = (html) =>
+    [...html.matchAll(/ref-label">([^<]*)</g)].map((m) => m[1]);
+  // The locals a document passes when it includes the reference block.
+  const localsOf = (file) => {
+    const template = fs.readFileSync(path.join(TEMPLATES, file), 'utf8');
+    const passed = template.match(
+      /include\('partials\/customerreference\.ejs',\s*\{([^}]*)\}\)/
+    )[1];
+    // eslint-disable-next-line no-new-func
+    return new Function('rent', `return {${passed}};`)({});
+  };
+
+  it('the owner statement titles its period «Περίοδος»', () => {
+    expect(labels(block(localsOf('owner_statement.ejs')))).toEqual([
+      pdfLocale('el')['Statement number'],
+      'Περίοδος'
+    ]);
+  });
+
+  it('the tenant documents keep «Περίοδος μίσθωσης»', () => {
+    for (const f of [
+      'rentcall.ejs',
+      'rentcall_reminder.ejs',
+      'rentcall_last_reminder.ejs',
+      'invoice.ejs'
+    ]) {
+      expect(labels(block(localsOf(f)))[1]).toBe('Περίοδος μίσθωσης');
+    }
   });
 });

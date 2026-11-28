@@ -2,6 +2,7 @@
   "Entry date": "Entry date",
   "Billing reference": "Billing reference",
   "Rental period": "Rental period",
+  "Period": "Period",
   "VAT number": "VAT number",
   "{{ city }}, {{ date }}": "{{ city }}, {{ date }}",
   "Rent call": "Rent call",

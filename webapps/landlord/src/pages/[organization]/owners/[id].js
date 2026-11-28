@@ -268,7 +268,7 @@ function OwnerDetail() {
               </div>
               <div className="flex justify-between text-label">
                 <span className="text-olive">
-                  {t('Paid')}: <NumberFormat value={paid} showZero />
+                  {t('Payments made')}: <NumberFormat value={paid} showZero />
                 </span>
                 <span className="text-oxide">
                   {t('Outstanding')}:{' '}

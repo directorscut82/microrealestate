@@ -118,7 +118,7 @@ export default function ExpensesYearFigures({ className, dashboardData }) {
           {moment(d.month, 'MMYYYY').format('MMMM YYYY')}
         </div>
         <div className="flex justify-between gap-3 mb-0.5 font-mono tabular-nums text-label">
-          <span style={{ color: CHART_PAID_LIGHT }}>{t('Paid')}</span>
+          <span style={{ color: CHART_PAID_LIGHT }}>{t('Payments made')}</span>
           <span className="text-ink">{formatNumber(d.paid)}</span>
         </div>
         {d.notPaid > 0 && (
@@ -228,12 +228,7 @@ export default function ExpensesYearFigures({ className, dashboardData }) {
                       style={{ background: CHART_UNPAID }}
                       aria-hidden="true"
                     />
-                    <span>
-                      {t('Outstanding')}{' '}
-                      <span className="text-ink-muted">
-                        ({t('this month')})
-                      </span>
-                    </span>
+                    <span>{t('Outstanding')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span
@@ -241,7 +236,7 @@ export default function ExpensesYearFigures({ className, dashboardData }) {
                       style={{ background: CHART_PAID }}
                       aria-hidden="true"
                     />
-                    <span>{t('Paid')}</span>
+                    <span>{t('Payments made')}</span>
                   </div>
                 </div>
               )}

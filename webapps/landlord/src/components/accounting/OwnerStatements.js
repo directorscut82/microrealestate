@@ -174,7 +174,7 @@ export default function OwnerStatements({ data, onDownloadStatement, onCSVClick 
       <CardHeader>
         <CardTitle className="flex justify-between items-center text-lg md:text-xl">
           {t('Payments')}
-          <Button variant="ghost" size="icon" onClick={onCSVClick} aria-label={t('Download CSV')}>
+          <Button variant="ghost" size="icon" onClick={onCSVClick} aria-label={t('Download Excel')}>
             <GrDocumentCsv className="size-6" />
           </Button>
         </CardTitle>

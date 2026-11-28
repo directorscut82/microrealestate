@@ -1407,5 +1407,15 @@
   "{{count}} need assignment": "{{count}} à affecter",
   "{{count}} need assignment_one": "{{count}} à affecter",
   "{{count}} ready": "{{count}} prêts",
-  "{{count}} ready_one": "{{count}} prêt"
+  "{{count}} ready_one": "{{count}} prêt",
+  "Please correct the highlighted fields": "Veuillez corriger les champs en surbrillance",
+  "Company name": "Nom de l'entreprise",
+  "This Tax ID already belongs to {{name}}": "Ce numéro fiscal appartient déjà à {{name}}",
+  "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.": "Deux locataires ayant le même numéro fiscal sont traités comme la même personne dans les écrans des propriétaires et de l’argent.",
+  "The statement could not be created. Try again.": "Le relevé n’a pas pu être créé. Réessayez.",
+  "Dialog": "Boîte de dialogue",
+  "{{count}} SMS could not be sent_one": "{{count}} SMS n’a pas pu être envoyé",
+  "{{count}} owner statements could not be sent_one": "{{count}} relevé n’a pas pu être envoyé",
+  "Payments made": "Paiements effectués",
+  "Download Excel": "Télécharger Excel"
 }

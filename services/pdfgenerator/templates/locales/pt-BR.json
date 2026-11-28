@@ -2,6 +2,7 @@
   "Entry date": "Data de entrada",
   "Billing reference": "Referência de cobrança",
   "Rental period": "Cobrança referente a",
+  "Period": "Período",
   "VAT number": "Número do IVA",
   "{{ city }}, {{ date }}": "{{ city }}, {{ date }}",
   "Rent call": "Aviso de aluguel",

@@ -2,6 +2,7 @@
   "Entry date": "Eintrittsdatum",
   "Billing reference": "Rechnungsreferenz",
   "Rental period": "Mietzeitraum",
+  "Period": "Zeitraum",
   "VAT number": "MWST Nummer",
   "{{ city }}, {{ date }}": "{{ city }}, {{ date }}",
   "Rent call": "Fälligkeitshinweis",

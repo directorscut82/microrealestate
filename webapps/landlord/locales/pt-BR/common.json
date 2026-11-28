@@ -1407,5 +1407,15 @@
   "{{count}} need assignment": "{{count}} precisam de atribuição",
   "{{count}} need assignment_one": "{{count}} precisa de atribuição",
   "{{count}} ready": "{{count}} prontos",
-  "{{count}} ready_one": "{{count}} pronto"
+  "{{count}} ready_one": "{{count}} pronto",
+  "Please correct the highlighted fields": "Corrija os campos destacados",
+  "Company name": "Nome da empresa",
+  "This Tax ID already belongs to {{name}}": "Este CPF/CNPJ já pertence a {{name}}",
+  "Two tenants sharing a Tax ID are treated as the same person on the owner and money screens.": "Dois inquilinos com o mesmo CPF/CNPJ são tratados como a mesma pessoa nas telas de proprietários e de dinheiro.",
+  "The statement could not be created. Try again.": "Não foi possível criar o demonstrativo. Tente novamente.",
+  "Dialog": "Diálogo",
+  "{{count}} SMS could not be sent_one": "{{count}} SMS não pôde ser enviado",
+  "{{count}} owner statements could not be sent_one": "{{count}} demonstrativo não pôde ser enviado",
+  "Payments made": "Pagamentos efetuados",
+  "Download Excel": "Baixar Excel"
 }

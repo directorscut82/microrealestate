@@ -7,7 +7,7 @@
         <div class="ref-value"><%= rent.billingReference %></div>
     </div>
     <div class="ref-row">
-        <div class="ref-label"><%=_.t('Rental period')%></div>
+        <div class="ref-label"><%=_.t(typeof periodLabelKey !== 'undefined' ? periodLabelKey : 'Rental period')%></div>
         <div class="ref-value"><%= _.formatTerm(rent.period, tenant.contract.lease.timeRange) %></div>
     </div>
     <% if (rent.propertyAddress) { %>
