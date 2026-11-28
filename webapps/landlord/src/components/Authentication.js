@@ -1,7 +1,7 @@
 import { getStoreInstance, setupOrganizationsInStore } from '../store';
 
 import config from '../config';
-import ErrorPage from 'next/error';
+import NotFound from './NotFound';
 import { useEffect } from 'react';
 import useFillStore from '../hooks/useFillStore';
 import { useRouter } from 'next/router';
@@ -43,7 +43,7 @@ export function withAuthentication(PageComponent, grantedRole) {
     }
 
     if (grantedRole && grantedRole !== store.user.role) {
-      return <ErrorPage statusCode={404} />;
+      return <NotFound />;
     }
 
     return <PageComponent {...pageProps} />;

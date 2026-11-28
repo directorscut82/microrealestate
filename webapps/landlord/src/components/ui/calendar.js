@@ -3,10 +3,36 @@ import { LuChevronLeft, LuChevronRight } from 'react-icons/lu';
 import { buttonVariants } from './button';
 import { cn } from '../../utils';
 import { DayPicker } from 'react-day-picker';
+import { de } from 'date-fns/locale/de';
+import { el } from 'date-fns/locale/el';
+import { enUS } from 'date-fns/locale/en-US';
+import { es } from 'date-fns/locale/es';
+import { fr } from 'date-fns/locale/fr';
+import { ptBR } from 'date-fns/locale/pt-BR';
+import useTranslation from 'next-translate/useTranslation';
+
+const DAY_PICKER_LOCALES = {
+  el,
+  en: enUS,
+  'fr-FR': fr,
+  'de-DE': de,
+  'es-CO': es,
+  'pt-BR': ptBR
+};
+
+// The calendar's month and weekday names follow the language of the app; a language it
+// does not know reads English.
+function dayPickerLocale(lang) {
+  return DAY_PICKER_LOCALES[lang] ?? enUS;
+}
 
 function Calendar({ className, classNames, showOutsideDays = true, ...props }) {
+  const { lang } = useTranslation('common');
   return (
     <DayPicker
+      locale={dayPickerLocale(lang)}
+      // Monday first in every language but English (the Greek week, and the rest of the app)
+      weekStartsOn={lang === 'en' ? 0 : 1}
       showOutsideDays={showOutsideDays}
       className={cn('p-3', className)}
       classNames={{
@@ -59,4 +85,4 @@ function Calendar({ className, classNames, showOutsideDays = true, ...props }) {
 }
 Calendar.displayName = 'Calendar';
 
-export { Calendar };
+export { Calendar, dayPickerLocale };

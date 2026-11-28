@@ -19,7 +19,7 @@ import DocumentsPanel from '../../../components/documents/DocumentsPanel';
 import BuildingDashboard from '../../../components/buildings/BuildingDashboard';
 import { Card } from '../../../components/ui/card';
 import ConfirmDialog from '../../../components/ConfirmDialog';
-import ErrorPage from 'next/error';
+import NotFound from '../../../components/NotFound';
 import ContractorList from '../../../components/buildings/ContractorList';
 import ExpenseList from '../../../components/buildings/ExpenseList';
 import BuildingExpensePanel from '../../../components/buildings/BuildingExpensePanel';
@@ -136,7 +136,7 @@ function Building() {
   );
 
   if (buildingNotFound) {
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   return (

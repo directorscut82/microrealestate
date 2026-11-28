@@ -120,7 +120,7 @@ export default function PendingBills({ className, dashboardData }) {
                             <div className="text-label text-ink-muted mt-0.5">
                               {moment(bill.periodStart).format('DD/MM')}
                               {' – '}
-                              {moment(bill.periodEnd).format('DD/MM/YY')}
+                              {moment(bill.periodEnd).format('DD/MM/YYYY')}
                             </div>
                           )}
                           {bill.status === 'partial' && (
@@ -145,7 +145,7 @@ export default function PendingBills({ className, dashboardData }) {
                                   : 'text-ink'
                               )}
                             >
-                              {moment(bill.dueDate).format('DD/MM/YY')}
+                              {moment(bill.dueDate).format('DD/MM/YYYY')}
                             </span>
                           ) : (
                             '—'

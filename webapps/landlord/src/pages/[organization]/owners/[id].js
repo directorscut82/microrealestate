@@ -4,7 +4,7 @@ import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import DocumentsPanel from '../../../components/documents/DocumentsPanel';
-import ErrorPage from 'next/error';
+import NotFound from '../../../components/NotFound';
 import moment from 'moment';
 import { LuArrowLeft, LuBuilding2, LuChevronLeft, LuChevronRight, LuHome, LuWallet } from 'react-icons/lu';
 import NumberFormat from '../../../components/NumberFormat';
@@ -135,7 +135,7 @@ function OwnerDetail() {
 
   if (isError) {
     toast.error(t('Error fetching owners'));
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   const total = Number(owner?.totalAmount) || 0;

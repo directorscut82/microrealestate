@@ -889,10 +889,12 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                                 {' · '}
                                 {_formatDate(sp.date)}
                                 {' · '}
-                                {t(
-                                  (sp.type || 'transfer')[0].toUpperCase() +
-                                    (sp.type || 'transfer').slice(1)
-                                )}
+                                {paymentTypes.itemMap[sp.type || 'transfer']
+                                  ?.label ??
+                                  t(
+                                    (sp.type || 'transfer')[0].toUpperCase() +
+                                      (sp.type || 'transfer').slice(1)
+                                  )}
                                 {sp.reference ? ` · ${sp.reference}` : ''}
                               </span>
                             </div>
@@ -1196,7 +1198,7 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
         title={t('Delete this recorded payment?')}
         subTitle={
           confirmingDelete != null && savedPayments[confirmingDelete]
-            ? `${savedPayments[confirmingDelete].amount}€ · ${_formatDate(
+            ? `${formatNumber(savedPayments[confirmingDelete].amount)} · ${_formatDate(
                 savedPayments[confirmingDelete].date
               )}`
             : ''

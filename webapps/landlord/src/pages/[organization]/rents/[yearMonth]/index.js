@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import ChannelStatusBanners from '../../../../components/rents/ChannelStatusBanners';
 import ConfirmDialog from '../../../../components/ConfirmDialog';
-import ErrorPage from 'next/error';
+import NotFound from '../../../../components/NotFound';
 import { GrDocumentPdf } from 'react-icons/gr';
 import { List } from '../../../../components/ResourceList';
 import { LuRotateCw } from 'react-icons/lu';
@@ -233,7 +233,10 @@ function Actions({ values, yearMonth, onDone }) {
       {selectedDocumentName ? (
         <ConfirmDialog
           title={t('Are you sure to send "{{docName}}"?', {
-            docName: t(selectedDocumentName)
+            docName:
+              selectedDocumentName === 'rentcall'
+                ? t('Payment notice')
+                : t('Invoice')
           })}
           open={showConfirmDlg}
           setOpen={setShowConfirmDlg}
@@ -291,7 +294,7 @@ function Rents() {
   }
 
   if (yearMonth && !isYearMonthValid) {
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   return (

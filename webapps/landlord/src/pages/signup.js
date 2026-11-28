@@ -6,7 +6,7 @@ import config from '../config';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import ErrorPage from 'next/error';
+import NotFound from '../components/NotFound';
 import Link from '../components/Link';
 import SignInUpLayout from '../components/SignInUpLayout';
 import { StoreContext } from '../store';
@@ -51,7 +51,7 @@ export default function SignUp() {
   }, [store.organization.selected?.name, router]);
 
   if (!config.SIGNUP) {
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   const signUp = async ({ firstName, lastName, email, password }) => {

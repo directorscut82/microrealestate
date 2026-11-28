@@ -576,7 +576,8 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
                           }
                         })
                       }
-                      placeholder="0.00"
+                      // zero as the organisation's locale writes it (no currency sign)
+                      placeholder={formatNumber(0).replace(/[^\d.,]/g, '')}
                     />
                   </div>
                 ))}

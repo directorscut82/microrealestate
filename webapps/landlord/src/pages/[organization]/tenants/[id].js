@@ -23,7 +23,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
 import ConfirmDialog from '../../../components/ConfirmDialog';
-import ErrorPage from 'next/error';
+import NotFound from '../../../components/NotFound';
 import {
   Dialog,
   DialogContent,
@@ -263,7 +263,7 @@ function Tenant() {
   );
 
   if (tenantNotFound) {
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   return (

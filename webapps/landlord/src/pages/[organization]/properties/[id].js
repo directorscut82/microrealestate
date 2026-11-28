@@ -16,7 +16,7 @@ import {
 } from '../../../components/ui/tabs';
 import DocumentsPanel from '../../../components/documents/DocumentsPanel';
 import ConfirmDialog from '../../../components/ConfirmDialog';
-import ErrorPage from 'next/error';
+import NotFound from '../../../components/NotFound';
 import { DashboardCard } from '../../../components/dashboard/DashboardCard';
 import Map from '../../../components/Map';
 import moment from 'moment';
@@ -228,7 +228,7 @@ function Property() {
   );
 
   if (notFound) {
-    return <ErrorPage statusCode={404} />;
+    return <NotFound />;
   }
 
   return (

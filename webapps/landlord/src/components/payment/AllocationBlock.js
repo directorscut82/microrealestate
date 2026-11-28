@@ -295,7 +295,8 @@ export default function AllocationBlock({
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder="0.00"
+                      // zero as the organisation's locale writes it (no currency sign)
+                      placeholder={fmt(0).replace(/[^\d.,]/g, '')}
                       value={custom[l.lineKey] ?? ''}
                       onChange={(e) =>
                         onCustomAmountChange(l.lineKey, e.target.value)
