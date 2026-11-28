@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
     inputs:
       all:
-        description: Build every image, also those whose sources did not change
+        description: Build every image from scratch, also those whose sources did not change
         type: boolean
         default: false
 
@@ -78,6 +78,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The two frontends are the slow builds (about three minutes), and almost half
+      # of that is spent on layers that change only with the dependency manifests:
+      # the install of the dependencies and the compiler of the build stage (51 s +
+      # 23 s + 11 s of 176 s, measured on 75def020). Those layers are kept in the
+      # registry between runs (<image>:buildcache), which needs this builder. The
+      # services build in one to two minutes and are left exactly as they were.
+      - name: Set up Docker Buildx (the frontends, for their layer cache)
+        if: endsWith(matrix.appname, '-frontend')
+        uses: docker/setup-buildx-action@v3
+
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -101,6 +111,11 @@ jobs:
             ${{ matrix.image }}:nas
             ${{ matrix.image }}:nas-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          # A cache that cannot be read or written is not an error: the build then
+          # runs in full, as it always did. "all" builds without it and renews it.
+          cache-from: ${{ endsWith(matrix.appname, '-frontend') && format('type=registry,ref={0}:buildcache', matrix.image) || '' }}
+          cache-to: ${{ endsWith(matrix.appname, '-frontend') && format('type=registry,ref={0}:buildcache,mode=max,ignore-error=true', matrix.image) || '' }}
+          no-cache: ${{ inputs.all == true }}
 
   pin-unchanged:
     # The images this commit did not change keep their :nas build; give that build
