@@ -4,6 +4,7 @@ import { heldLinesOf } from '../businesslogic/carriedshares.js';
 import type { LedgerFacts } from '../businesslogic/tasks/1_base.js';
 import _ from 'lodash';
 import moment from 'moment';
+import { orgNow } from '../utils/orgclock.js';
 
 export type { Contract, Rent, Settlements };
 
@@ -725,7 +726,7 @@ function _isFullyPaid(rent: Rent): boolean {
 // 'months' is the dominant case in MRE; falls back to a generic startOf
 // match for other frequencies.
 function _currentTermFor(contract: Pick<Contract, 'frequency'>): number {
-  const now = moment.utc();
+  const now = orgNow();
   const freq = (contract?.frequency || 'months') as moment.unitOfTime.StartOf;
   return Number(now.startOf(freq).format('YYYYMMDDHH'));
 }

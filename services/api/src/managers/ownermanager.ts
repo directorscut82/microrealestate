@@ -7,6 +7,7 @@ import {
 import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import { validateFiniteNumber, validateStringField } from '../validators.js';
 import moment from 'moment';
+import { orgToday } from '../utils/orgclock.js';
 
 // Per-owner € split for DISPLAY — re-exported from the SINGLE canonical
 // implementation in common so the owner ledger, the building-expense
@@ -1599,7 +1600,7 @@ export async function pay(req: Req, res: Res) {
   // `new Date("20/06/2026")` returns Invalid Date because JS Date doesn't parse
   // DD/MM/YYYY. A truly-unparseable date must 422 (not persist an Invalid Date
   // that fails the Mongoose cast with a 500 — hardening found via E2E spec 51).
-  let pDate = new Date();
+  let pDate = orgToday().toDate();
   if (payment.date) {
     const m = moment.utc(
       payment.date,

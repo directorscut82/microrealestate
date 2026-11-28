@@ -11,6 +11,7 @@ import {
 import type { ReqNoParams, ReqWithId, ReqWithIdTerm, ReqWithYearMonth, Res } from '../types/requests.js';
 import axios from 'axios';
 import moment from 'moment';
+import { orgNow } from '../utils/orgclock.js';
 import type { CollectionTypes } from '@microrealestate/types';
 import {
   validateObjectId,
@@ -552,7 +553,7 @@ export async function bulkExpressPayment(req: ReqNoParams, res: Res) {
     }
   });
 
-  const todayDDMMYYYY = moment.utc().format('DD/MM/YYYY');
+  const todayDDMMYYYY = orgNow().format('DD/MM/YYYY');
 
   // Wave-26 round-3r perf: prefetch all tenants in ONE query instead
   // of N round-trips inside the loop. For 30-tenant batches this turns

@@ -58,6 +58,7 @@ import {
   repairTenantSharePercentage
 } from '../businesslogic/tasks/1_base.js';
 import moment from 'moment';
+import { orgNow, orgToday } from '../utils/orgclock.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Req = ServiceRequest<any, any, any>;
@@ -255,7 +256,7 @@ function _findBuilding(building: any, _id: string) {
 // Current month as a YYYYMMDDHH term — the open billing period that
 // vacant-owner recompute targets when expenses change.
 function _currentTerm(): number {
-  return Number(moment().startOf('month').format('YYYYMMDDHH'));
+  return Number(orgNow().startOf('month').format('YYYYMMDDHH'));
 }
 
 async function _saveBuildingWithVersionCheck(b: any): Promise<void> {
@@ -2609,7 +2610,7 @@ export async function addUnit(req: Req, res: Res) {
   // tenant actively rents — same mutually-exclusive rule as updateUnit, DATE-
   // aware so a moved-out tenant doesn't block it.
   if (req.body.occupancyType === 'owner_occupied' && req.body.propertyId) {
-    const currentTerm = Number(moment.utc().format('YYYYMM')) * 10000 + 100;
+    const currentTerm = Number(orgNow().format('YYYYMM')) * 10000 + 100;
     const occupiedNow = await _occupiedPropertyIdsForTerm(
       building as any,
       realm!._id as string,
@@ -2783,7 +2784,7 @@ export async function updateUnit(req: Req, res: Res) {
     oldOccupancyType !== 'owner_occupied' &&
     (req.body.propertyId || oldPropertyId)
   ) {
-    const currentTerm = Number(moment.utc().format('YYYYMM')) * 10000 + 100;
+    const currentTerm = Number(orgNow().format('YYYYMM')) * 10000 + 100;
     const occupiedNow = await _occupiedPropertyIdsForTerm(
       building as any,
       realm!._id as string,
@@ -4031,9 +4032,9 @@ async function _statementOutcome(
   const units = ((building?.units || []) as any[]).filter((u) => u.propertyId);
   if (!units.length) return [];
   const tenants = await _tenantsWithLedgers(realmId, units);
-  // UTC, as Contract._currentTermFor and _frozenPropertyIdsForTerm.
+  // The organisation's month, as Contract._currentTermFor and _frozenPropertyIdsForTerm.
   const currentTerm = Number(
-    moment.utc().startOf('month').format('YYYYMMDDHH')
+    orgNow().startOf('month').format('YYYYMMDDHH')
   );
   return shareOutcomes({
     term,
@@ -4733,8 +4734,8 @@ async function _placeTenantShares(
   const calcOf = new Map<number, any[]>();
   return placeTenantShares({
     term,
-    // UTC, as Contract._currentTermFor and _frozenPropertyIdsForTerm.
-    currentTerm: Number(moment.utc().startOf('month').format('YYYYMMDDHH')),
+    // The organisation's month, as Contract._currentTermFor and _frozenPropertyIdsForTerm.
+    currentTerm: Number(orgNow().startOf('month').format('YYYYMMDDHH')),
     buildingName: hydrated?.name,
     units,
     expenseIds: _expenseIdsOf(hydrated),
@@ -4891,7 +4892,7 @@ export async function addUncollectedPayment(req: Req, res: Res) {
   // DD/MM/YYYY). An Invalid Date pushed onto a Date-required schema field fails
   // the Mongoose cast as an opaque 500. Validate explicitly → 422, mirroring
   // ownermanager.pay()'s guard.
-  let date = new Date();
+  let date = orgToday().toDate();
   if (req.body?.date) {
     const m = moment.utc(
       req.body.date,
@@ -5329,10 +5330,8 @@ export async function removeExpense(req: Req, res: Res) {
 
   if (mode === 'soft') {
     // Set endTerm to previous month so it stops applying from current month
-    const now = new Date();
-    const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const endTerm = Number(
-      `${prevMonth.getFullYear()}${String(prevMonth.getMonth() + 1).padStart(2, '0')}0100`
+      orgNow().startOf('month').subtract(1, 'month').format('YYYYMMDDHH')
     );
     expense.set({ endTerm });
   } else {
@@ -5708,7 +5707,7 @@ async function _removeRepairCharges(
 // Locale-neutral "today" for a synthetic repair-payment provenance date when
 // no prior payment template exists (DD/MM/YYYY, the persisted date format).
 function todayDDMMYYYYForRepair(): string {
-  return moment.utc().format('DD/MM/YYYY');
+  return orgNow().format('DD/MM/YYYY');
 }
 
 // Distribute the single recorded-payment pool for a repair across its freshly-
@@ -7359,7 +7358,7 @@ export async function recomputeVacantOwnerForProperties(
   // "recomputed lazily on the next expense edit / read" — but no read path
   // ever writes vacant-owner rows, so future vacant months were never billed
   // to the owner (VAC-FORWARD-TERMS).
-  const now = moment().startOf('month');
+  const now = orgNow().startOf('month');
   const terms: number[] = [];
   for (let i = 11; i >= 0; i--) {
     terms.push(Number(moment(now).subtract(i, 'months').format('YYYYMMDDHH')));
@@ -8348,7 +8347,7 @@ async function _frozenPropertyIdsForTerm(
   const out = new Set<string>();
   if (!buildingPropertyIds.length) return out;
   const currentTermUtc = Number(
-    moment.utc().startOf('month').format('YYYYMMDDHH')
+    orgNow().startOf('month').format('YYYYMMDDHH')
   );
   if (term > currentTermUtc) return out; // future → none frozen
   if (term < currentTermUtc) {
@@ -8400,7 +8399,7 @@ async function _assertChargeTermNotFrozen(
   const cost = Number(body.actualCost) || Number(body.estimatedCost) || 0;
   if (cost <= 0) return;
   const currentTerm = Number(
-    moment.utc().startOf('month').format('YYYYMMDDHH')
+    orgNow().startOf('month').format('YYYYMMDDHH')
   );
   if (Number(body.chargeTerm) >= currentTerm) return;
   const frozen = await _isPastPaidTermFrozenInBuilding(

@@ -12,6 +12,7 @@ import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import axios from 'axios';
 import { customAlphabet } from 'nanoid';
 import moment from 'moment';
+import { orgNow, orgToday } from '../utils/orgclock.js';
 import { pushNotice } from '../jobs/noticeHelpers.js';
 import {
   validateObjectId,
@@ -579,7 +580,7 @@ async function _notifyUnitVacant(
   building: any,
   unit: any
 ): Promise<void> {
-  const currentTerm = Number(moment.utc().format('YYYYMM') + '0100');
+  const currentTerm = Number(orgNow().format('YYYYMM') + '0100');
   // Same soft-delete predicate billmanager uses (endTerm < current — skip).
   const hasOwnerBorneExpense = (building.expenses || []).some(
     (e: any) =>
@@ -1342,12 +1343,11 @@ export async function add(req: Req, res: Res) {
       // already fully paid (see contract.ts create() autoPayThroughTerm). This
       // replaces the old client PATCH loop that paid each month's CUMULATIVE
       // grandTotal (over-recording collected N-fold — the ΟΔΟΣ ΗΤΑ 24 garbage).
-      // Current term = moment.utc().startOf(freq) → matches _currentTermFor.
+      // Current term = orgNow().startOf(freq) → matches _currentTermFor.
       const freq = occupant.frequency || 'months';
       const autoPayThroughTerm = markPastPaid
         ? Number(
-            moment
-              .utc()
+            orgNow()
               .startOf(freq as moment.unitOfTime.StartOf)
               .format('YYYYMMDDHH')
           )
@@ -1992,7 +1992,7 @@ export async function remove(req: Req, res: Res) {
           const mo = Number(t.slice(4, 6));
           terminationDate = new Date(Date.UTC(yr, mo - 1, 1));
         } else {
-          terminationDate = new Date();
+          terminationDate = orgToday().toDate();
         }
       }
       await Collections.Tenant.updateOne(

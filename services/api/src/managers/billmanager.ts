@@ -27,6 +27,7 @@ import {
   type BillElements
 } from './billparser/matching.js';
 import { validateObjectId } from '../validators.js';
+import { orgNow } from '../utils/orgclock.js';
 import axios from 'axios';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -288,9 +289,8 @@ export async function findExpenseMatch(
   // Compute the current YYYYMMDDHH term — soft-deleted expenses carry
   // endTerm < current and must be skipped so a freshly imported bill does
   // not auto-link to a retired expense.
-  const now = new Date();
   const currentTerm = Number(
-    `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}0100`
+    orgNow().startOf('month').format('YYYYMMDDHH')
   );
 
   // Collect EVERY candidate rather than returning the first, so an ambiguous
