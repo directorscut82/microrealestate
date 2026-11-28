@@ -41,7 +41,7 @@
  *  T24  click outside drawer doesn't lose draft text
  *  T25  Save 100 then re-open and Edit to 50 → table shows 50
  *  T26  Save 100 → reopen → Add another 50 → table shows 150
- *  T27  Save with promo > grandTotal → server 422 toast surfaces
+ *  T27  discount > month total → refused in the form (no PATCH) + server 422
  *  T28  status dot color for paid/partial/owed across three saves
  *  T29  carry-in tile renders (from a prior unpaid month) — dashboard
  *  T30  KPI tile shows Outstanding/Receipts vocabulary
@@ -983,13 +983,53 @@ test('T26 · save 100 then add 50 reflects 150', async ({ page }) => {
 });
 
 // =============================================================
-// T27 promo > grandTotal → server 422 surfaces in toast
+// T27 a discount above the month's total is refused in the form, and by the server
 // =============================================================
-test('T27 · promo > grandTotal triggers server error toast', async ({
+test("T27 · a discount above the month's total is refused in the form, and by the server", async ({
   page
 }) => {
+  const auth = {
+    Authorization: `Bearer ${_seed!.token}`,
+    organizationid: _seed!.realmId,
+    'Content-Type': 'application/json'
+  };
+  const paymentUrl = `${GATEWAY}/api/v2/rents/payment/${_seed!.tenantId}/${_seed!.paymentTerm}`;
+  // The month's total as the API holds it (the seed building accumulates
+  // expenses across runs, so it is not a constant).
+  const api = await request.newContext();
+  const rent = await api.get(
+    `${GATEWAY}/api/v2/rents/tenant/${_seed!.tenantId}/${_seed!.paymentTerm}`,
+    { headers: auth }
+  );
+  const total = Number((await rent.json())?.totalAmount);
+  expect(total).toBeGreaterThan(0);
+  expect(total).toBeLessThan(9999);
+
+  // The Greek screen: the refusal is Greek text.
   await signIn(page);
-  await openTenantDialog(page);
+  const now = new Date();
+  const ym = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}`;
+  await page.goto(`el/${encodeURIComponent(_seed!.realmName)}/rents/${ym}`);
+  const nameSpan = page
+    .locator(`span.text-lg.font-medium:text-is("${_seed!.tenantName}")`)
+    .first();
+  await expect(nameSpan).toBeVisible({ timeout: 20_000 });
+  await nameSpan
+    .locator(
+      'xpath=ancestor::div[contains(@class, "flex") and .//*[contains(@class, "text-right")]][1]'
+    )
+    .locator('button')
+    .filter({ has: page.locator('svg.size-6') })
+    .first()
+    .click();
+  await expect(page.locator('[role=dialog]')).toBeVisible({ timeout: 10_000 });
+
+  const patches: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/v2/rents/payment/') && r.method() === 'PATCH') {
+      patches.push(r.url());
+    }
+  });
   await page.locator('[data-cy="addNewPayment"]').click();
   await page.locator('input[name="payments.0.amount"]').fill('50');
   await page
@@ -997,28 +1037,54 @@ test('T27 · promo > grandTotal triggers server error toast', async ({
     .filter({ hasText: /^\s*(Discount|Έκπτωση)\s*$/i })
     .first()
     .click();
-  // 9999 > seed grandTotal of 500. Server rejects.
+  // 9999 is above the month's total.
   await page.locator('input[name="payments.0.promo"]').fill('9999');
-  // Click Record. We expect a 422; the Promise will resolve with a
-  // non-200 response.
-  const respPromise = page.waitForResponse(
-    (r) =>
-      r.url().includes('/api/v2/rents/payment/') &&
-      r.request().method() === 'PATCH'
-  );
   await page
     .locator('[role=dialog] button')
     .filter({ hasText: /Record|Εκτέλεση/i })
     .first()
     .click();
-  const resp = await respPromise;
-  expect(resp.status()).toBeGreaterThanOrEqual(400);
-  // Error toast surfaces.
-  await expect(
-    page.locator('[data-sonner-toast]').first()
-  ).toBeVisible({ timeout: 5_000 });
-});
 
+  // The form: the Greek refusal under the discount, no request sent, the
+  // window still open with what was typed.
+  const money = new Intl.NumberFormat('el-GR', {
+    style: 'currency',
+    currency: 'EUR'
+  });
+  await expect(page.locator('input[name="payments.0.promo"] + p')).toHaveText(
+    `Η έκπτωση (${money.format(9999)}) δεν μπορεί να ξεπερνά το σύνολο του μήνα (${money.format(total)}).`
+  );
+  expect(patches).toHaveLength(0);
+  await expect(page.locator('[role=dialog]')).toBeVisible();
+  await expect(page.locator('input[name="payments.0.amount"]')).toHaveValue(
+    '50'
+  );
+  await expect(page.locator('input[name="payments.0.promo"]')).toHaveValue(
+    '9999'
+  );
+
+  // The server's own check stays: the same payment sent straight to the
+  // API is refused with a 422.
+  const resp = await api.patch(paymentUrl, {
+    headers: auth,
+    data: {
+      _id: _seed!.tenantId,
+      year: Math.floor(Number(_seed!.paymentTerm) / 1e6),
+      month: Math.floor((Number(_seed!.paymentTerm) / 1e4) % 100),
+      payments: [
+        {
+          amount: 50,
+          date: new Date().toLocaleDateString('en-GB'),
+          type: 'cash',
+          reference: '',
+          promo: 9999
+        }
+      ]
+    }
+  });
+  expect(resp.status()).toBe(422);
+  await api.dispose();
+});
 // =============================================================
 // T28 status dot color matrix
 // =============================================================
