@@ -2,9 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import ejs from 'ejs';
 import { minusUnlessZero } from '../utils/numberformat';
+import transCore from 'next-translate/lib/cjs/transCore';
 import {
   ownerContactErrorText,
-  ownerSendFailureText
+  ownerSendFailureText,
+  ownerSentToast
 } from '../utils/ownerMessages';
 
 // Order SC — owners, invoices, overview, the tenant form: the Greek the app
@@ -90,6 +92,67 @@ describe('a failed e-mail send from «Ιδιοκτήτες» names who it failed
   });
 });
 
+describe('what the owners page says after an e-mail send', () => {
+  const owners = [
+    { ownerKey: 'n:δοκιμη αλφα|999000011', name: 'ΔΟΚΙΜΗ ΑΛΦΑ' },
+    { ownerKey: 'n:δοκιμη βητα|999000012', name: 'ΔΟΚΙΜΗ ΒΗΤΑ' }
+  ];
+  const [alfa, vita] = owners.map((o) => o.ownerKey);
+  const sentOk = (ownerKey) => ({
+    ownerKey,
+    status: [{ status: { id: 'x' } }]
+  });
+  const failed = (ownerKey) => ({ ownerKey, error: 'connect ECONNREFUSED' });
+  // what the page does with an answer: a resolved list (200, 207) or a refusal (500, no answer)
+  const afterAnswer = (rows) => ownerSentToast(rows, owners, tEl);
+  const afterRefusal = (error) => ({
+    type: 'error',
+    text: ownerSendFailureText(error, owners, tEl)
+  });
+
+  it('all sent: «Εκκαθαριστικά ιδιοκτητών στάλθηκαν», as before', () => {
+    expect(afterAnswer([sentOk(alfa), sentOk(vita)])).toEqual({
+      type: 'success',
+      text: dict.el['Owner statements sent']
+    });
+  });
+
+  it('one of two fails (207): the failure is named, the one that was sent is not', () => {
+    expect(afterAnswer([sentOk(alfa), failed(vita)])).toEqual({
+      type: 'error',
+      text: 'Απέτυχε η αποστολή email σε 1 παραλήπτες: ΔΟΚΙΜΗ ΒΗΤΑ'
+    });
+  });
+
+  it('all fail (500): both are named', () => {
+    expect(
+      afterRefusal({
+        response: { status: 500, data: [failed(alfa), failed(vita)] }
+      })
+    ).toEqual({
+      type: 'error',
+      text: 'Απέτυχε η αποστολή email σε 2 παραλήπτες: ΔΟΚΙΜΗ ΑΛΦΑ, ΔΟΚΙΜΗ ΒΗΤΑ'
+    });
+  });
+
+  it('the request itself fails with no list: «Κάτι πήγε στραβά», as before', () => {
+    expect(afterRefusal({ message: 'Network Error' })).toEqual({
+      type: 'error',
+      text: 'Κάτι πήγε στραβά'
+    });
+    expect(afterRefusal({ response: { status: 401, data: {} } }).text).toBe(
+      'Κάτι πήγε στραβά'
+    );
+  });
+
+  it('an owner that was skipped (sent a moment ago) is not a failure', () => {
+    expect(
+      afterAnswer([{ ownerKey: alfa, skipped: true, reason: 'recently sent' }])
+        .type
+    ).toBe('success');
+  });
+});
+
 describe('the projection table’s minus sign', () => {
   it.each([
     [0, ''],
@@ -138,9 +201,9 @@ describe('where the words are chosen', () => {
     expect(src('components/owners/OwnerContactCard.js')).toContain(
       'ownerContactErrorText('
     );
-    expect(src('pages/[organization]/owners/index.js')).toContain(
-      'ownerSendFailureText('
-    );
+    const page = src('pages/[organization]/owners/index.js');
+    expect(page).toContain('ownerSendFailureText(');
+    expect(page).toContain('ownerSentToast(');
   });
 });
 
@@ -418,5 +481,73 @@ describe('the screens this order touches ask only for keys all six languages hav
       }
     }
     expect(missing).toEqual([]);
+  });
+});
+
+describe('a count of one, of none and of many', () => {
+  // The singular forms this order added to a language file. A figure typed into
+  // them is wrong where the language gives the singular to zero (French,
+  // Portuguese): «Télécharger 1 relevé» for none. The figure comes from the count.
+  const ADDED_ONE = {
+    '{{count}} SMS could not be sent_one': LANGS,
+    '{{count}} owner statements could not be sent_one': LANGS,
+    'Download {{count}} statements_one': ['fr-FR', 'de-DE', 'es-CO', 'pt-BR'],
+    '{{count}} buildings_one': ['fr-FR', 'de-DE', 'es-CO', 'pt-BR']
+  };
+
+  it.each(
+    Object.entries(ADDED_ONE).flatMap(([key, langs]) =>
+      langs.map((lang) => [lang, key])
+    )
+  )('%s «%s» takes its figure from {{count}}', (lang, key) => {
+    const value = dict[lang][key];
+    expect(value).toContain('{{count}}');
+    expect(value).not.toMatch(/1/);
+  });
+
+  // The real engine of the app, with each language's own plural rules.
+  const realT = (lang) =>
+    transCore({
+      config: {
+        defaultNS: 'common',
+        keySeparator: false,
+        nsSeparator: false,
+        logger: () => {}
+      },
+      allNamespaces: { common: dict[lang] },
+      pluralRules: new Intl.PluralRules(lang),
+      lang
+    });
+  const KEYS = [
+    '{{count}} SMS could not be sent',
+    '{{count}} owner statements could not be sent',
+    'Download {{count}} statements',
+    '{{count}} buildings'
+  ];
+
+  it.each(LANGS.flatMap((lang) => KEYS.map((key) => [lang, key])))(
+    '%s «%s» shows the count it is given: 0, 1, 2, 21',
+    (lang, key) => {
+      const t = realT(lang);
+      for (const count of [0, 1, 2, 21]) {
+        const text = t(key, { count });
+        expect(text).toMatch(new RegExp(`(?<!\\d)${count}(?!\\d)`));
+        expect(text).not.toContain('{{');
+      }
+    }
+  );
+});
+
+describe('«Record an owner payment» is a payment BY the owner', () => {
+  it.each([
+    ['en', /owner payment/, /to the owner/],
+    ['de-DE', /Eigentümerzahlung/, /an (den )?Eigentümer/],
+    ['fr-FR', /du propriétaire/, /au propriétaire/],
+    ['es-CO', /del propietario/, /al propietario/],
+    ['pt-BR', /do proprietário/, /ao proprietário/]
+  ])('%s', (lang, by, to) => {
+    const value = dict[lang]['Record an owner payment'];
+    expect(value).toMatch(by);
+    expect(value).not.toMatch(to);
   });
 });

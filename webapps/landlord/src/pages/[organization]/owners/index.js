@@ -26,7 +26,10 @@ import OwnerList from '../../../components/owners/OwnerList';
 import Page from '../../../components/Page';
 import { searchKey } from '../../../utils/searchKey';
 import { StoreContext } from '../../../store';
-import { ownerSendFailureText } from '../../../utils/ownerMessages';
+import {
+  ownerSendFailureText,
+  ownerSentToast
+} from '../../../utils/ownerMessages';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 import { withAuthentication } from '../../../components/Authentication';
@@ -85,16 +88,8 @@ function Owners() {
   const emailMutation = useMutation({
     mutationFn: sendOwnerStatements,
     onSuccess: (statusList) => {
-      const failed = (statusList || []).filter((s) => s.error);
-      if (failed.length) {
-        toast.error(
-          t('{{count}} owner statements could not be sent', {
-            count: failed.length
-          })
-        );
-      } else {
-        toast.success(t('Owner statements sent'));
-      }
+      const { type, text } = ownerSentToast(statusList, owners, t);
+      toast[type](text);
       setSelected([]);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
     },
