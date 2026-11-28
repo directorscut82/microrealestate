@@ -31,7 +31,7 @@ import {
   SelectTrigger,
   SelectValue
 } from './ui/select';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
 import { Button } from './ui/button';
@@ -40,6 +40,7 @@ import { ExpenseFormDialog } from './buildings/ExpenseFormDialog';
 import { Label } from './ui/label';
 import moment from 'moment';
 import NumberFormat from './NumberFormat';
+import { StoreContext } from '../store';
 import { Switch } from './ui/switch';
 import { termMonthYearAccusative } from '../utils/greekMonths';
 import useTranslation from 'next-translate/useTranslation';
@@ -916,11 +917,16 @@ function InboxCard({ item, buildings, onGone, onConfirmed }) {
 
 export default function InboxBell() {
   const { t } = useTranslation('common');
+  const store = useContext(StoreContext);
   const [open, setOpen] = useState(false);
 
   const { data: items } = useQuery({
     queryKey: [QueryKeys.INBOX],
     queryFn: fetchInbox,
+    // The bell sits in the layout, above the pages: it mounts before the store has
+    // chosen the organisation. A request sent then carries no organizationId and
+    // is answered 404: one on every full page load, until the retry.
+    enabled: Boolean(store?.organization?.selected?._id),
     // Matches the server poller cadence — a bill sent to the bot appears in
     // the bell within ~2 minutes worst-case without a reload.
     refetchInterval: 60_000
