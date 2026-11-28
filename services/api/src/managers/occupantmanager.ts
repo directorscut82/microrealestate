@@ -1343,14 +1343,10 @@ export async function add(req: Req, res: Res) {
       // already fully paid (see contract.ts create() autoPayThroughTerm). This
       // replaces the old client PATCH loop that paid each month's CUMULATIVE
       // grandTotal (over-recording collected N-fold — the ΟΔΟΣ ΗΤΑ 24 garbage).
-      // Current term = orgNow().startOf(freq) → matches _currentTermFor.
+      // Current term = the ledger's own (Contract.currentTermOf).
       const freq = occupant.frequency || 'months';
       const autoPayThroughTerm = markPastPaid
-        ? Number(
-            orgNow()
-              .startOf(freq as moment.unitOfTime.StartOf)
-              .format('YYYYMMDDHH')
-          )
+        ? Contract.currentTermOf(freq)
         : undefined;
 
       // Schema default ('months') applies at persistence time. Fall back

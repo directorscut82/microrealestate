@@ -32,7 +32,13 @@ const SCENARIOS = [
     later: '2026-12-01T08:00:00Z',
     // 01/01/2027 00:05 there; then 10:00
     jan: '2026-12-31T22:05:00Z',
-    janLater: '2027-01-01T08:00:00Z'
+    janLater: '2027-01-01T08:00:00Z',
+    // Sunday 06/12/2026 00:05 there (the week turns); then 10:00
+    week: '2026-12-05T22:05:00Z',
+    weekLater: '2026-12-06T08:00:00Z',
+    // the HOUR of the UTC instant, as a term: hourly terms are hours of UTC instants
+    nowHourTerm: 2026113022,
+    laterHourTerm: 2026120108
   },
   {
     label: 'organisation in Tokyo',
@@ -40,7 +46,11 @@ const SCENARIOS = [
     now: '2026-11-30T15:05:00Z',
     later: '2026-12-01T01:00:00Z',
     jan: '2026-12-31T15:05:00Z',
-    janLater: '2027-01-01T01:00:00Z'
+    janLater: '2027-01-01T01:00:00Z',
+    week: '2026-12-05T15:05:00Z',
+    weekLater: '2026-12-06T01:00:00Z',
+    nowHourTerm: 2026113015,
+    laterHourTerm: 2026120101
   }
 ];
 
@@ -279,16 +289,29 @@ afterAll(() => {
   delete process.env.ORG_TIMEZONE;
 });
 
-describe.each(SCENARIOS)('$label', ({ zone, now, later, jan, janLater }) => {
+describe.each(SCENARIOS)('$label', (scenario) => {
+  const { zone, now, later, jan, janLater, week, weekLater } = scenario;
   beforeAll(async () => {
     await loadManagers(zone);
   });
 
   // The same day at two hours: every answer is the same, because the day is the same.
   describe.each([
-    { hour: 'at 00:05 on the 1st', at: now, janAt: jan },
-    { hour: 'at 10:00 the same day', at: later, janAt: janLater }
-  ])('$hour', ({ at, janAt }) => {
+    {
+      hour: 'at 00:05 on the 1st',
+      at: now,
+      janAt: jan,
+      weekAt: week,
+      hourTerm: scenario.nowHourTerm
+    },
+    {
+      hour: 'at 10:00 the same day',
+      at: later,
+      janAt: janLater,
+      weekAt: weekLater,
+      hourTerm: scenario.laterHourTerm
+    }
+  ])('$hour', ({ at, janAt, weekAt, hourTerm }) => {
     beforeEach(() => {
       db = freshDb();
       setClock(at);
@@ -344,6 +367,112 @@ describe.each(SCENARIOS)('$label', ({ zone, now, later, jan, janLater }) => {
         expect(rentOf(stored, NOV).payments.map((p) => p.amount)).toEqual([
           100
         ]);
+      });
+    });
+
+    // ────────────────────────────────────────────────────────────────────────────────
+    // M03 (second part) · the current term depends on the FREQUENCY of the contract: the
+    // terms of days, weeks, months and years are calendar terms — the organisation's day —
+    // but the term of an HOURLY contract is an hour of a UTC instant (its terms are built
+    // from the stored UTC dates), so its «now» stays the UTC clock.
+    // ────────────────────────────────────────────────────────────────────────────────
+    describe('the current term follows the frequency of the contract', () => {
+      const rentOfTerms = (frequency, begin, end) => {
+        const property = (rent) => ({
+          propertyId: 'prop1',
+          rent,
+          expenses: [],
+          entryDate: new Date(begin),
+          exitDate: new Date(end),
+          property: { name: 'ΟΔΟΣ ΑΛΦΑ 1', price: rent }
+        });
+        const stored = M.contract.create({
+          begin: Date.parse(begin),
+          end: Date.parse(end),
+          frequency,
+          properties: [property(400)]
+        });
+        // the landlord raises the rent: closed terms stay as billed, open ones follow
+        const updated = M.contract.update(stored, {
+          properties: [property(500)]
+        });
+        return Object.fromEntries(
+          updated.rents.map((r) => [r.term, r.preTaxAmounts[0].amount])
+        );
+      };
+
+      it('hours: the hour is the UTC hour — the terms of the hours to come take the new rent', () => {
+        const hourStart = Date.parse(`${at.slice(0, 13)}:00:00Z`);
+        const hour = 3600 * 1000;
+        const amounts = rentOfTerms(
+          'hours',
+          new Date(hourStart - 4 * hour).toISOString(),
+          new Date(hourStart + 5 * hour).toISOString()
+        );
+        const terms = Object.keys(amounts).map(Number);
+        expect(terms.some((t) => t < hourTerm)).toBe(true);
+        expect(terms.some((t) => t > hourTerm)).toBe(true);
+        expect(amounts[hourTerm]).toBe(500);
+        expect(amounts[hourTerm - 1]).toBe(400);
+        for (const t of terms)
+          expect(amounts[t]).toBe(t < hourTerm ? 400 : 500);
+      });
+
+      it('days: the day is the organisation’s — 30/11 is closed, 01/12 is open', () => {
+        const amounts = rentOfTerms(
+          'days',
+          '2026-11-28T00:00:00Z',
+          '2026-12-04T00:00:00Z'
+        );
+        expect(amounts[2026113000]).toBe(400);
+        expect(amounts[2026120100]).toBe(500);
+      });
+
+      it('weeks: the week turns at midnight on Sunday in the organisation', () => {
+        jest.setSystemTime(new Date(weekAt));
+        // weeks begin on Sunday 22/11: 22/11, 29/11, 06/12, 13/12, 20/12
+        const amounts = rentOfTerms(
+          'weeks',
+          '2026-11-22T00:00:00Z',
+          '2026-12-27T00:00:00Z'
+        );
+        expect(amounts[2026112900]).toBe(400);
+        expect(amounts[2026120600]).toBe(500);
+      });
+
+      it('months: November is closed, December is open', () => {
+        const amounts = rentOfTerms(
+          'months',
+          '2026-10-01T00:00:00Z',
+          '2027-02-28T00:00:00Z'
+        );
+        expect(amounts[2026110100]).toBe(400);
+        expect(amounts[2026120100]).toBe(500);
+      });
+
+      it('years: the year turns with the organisation’s 1st of January', () => {
+        jest.setSystemTime(new Date(janAt));
+        const amounts = rentOfTerms(
+          'years',
+          '2025-01-01T00:00:00Z',
+          '2028-12-31T00:00:00Z'
+        );
+        expect(amounts[2026010100]).toBe(400);
+        expect(amounts[2027010100]).toBe(500);
+      });
+
+      it('currentTermOf: one answer per frequency', () => {
+        expect(M.contract.currentTermOf('hours')).toBe(hourTerm);
+        expect(M.contract.currentTermOf('days')).toBe(2026120100);
+        expect(M.contract.currentTermOf('weeks')).toBe(2026112900); // Sunday 29/11
+        expect(M.contract.currentTermOf('months')).toBe(DEC);
+        expect(M.contract.currentTermOf('years')).toBe(2026010100);
+        expect(M.contract.currentTermOf()).toBe(DEC); // no frequency: months
+        jest.setSystemTime(new Date(weekAt));
+        expect(M.contract.currentTermOf('weeks')).toBe(2026120600);
+        jest.setSystemTime(new Date(janAt));
+        expect(M.contract.currentTermOf('years')).toBe(2027010100);
+        expect(M.contract.currentTermOf('months')).toBe(2027010100);
       });
     });
 
@@ -972,11 +1101,47 @@ describe.each(SCENARIOS)('$label', ({ zone, now, later, jan, janLater }) => {
         );
         expect(db.tenantCreated).toHaveLength(1);
         const rents = db.tenantCreated[0].rents;
+        const oct = rents.find((r) => r.term === 2026100100);
         const nov = rents.find((r) => r.term === NOV);
         const dec = rents.find((r) => r.term === DEC);
+        expect(paidOf(oct)).toBeCloseTo(oct.total.grandTotal, 2);
         expect(nov.total.grandTotal).toBeGreaterThan(0);
         expect(paidOf(nov)).toBeCloseTo(nov.total.grandTotal, 2);
         expect(paidOf(dec)).toBe(0);
+      });
+
+      it('an HOURLY tenant is paid up to the UTC hour, not the organisation’s', async () => {
+        db.properties = [
+          {
+            _id: PID,
+            realmId: REALM._id,
+            name: 'ΟΔΟΣ ΑΛΦΑ 1',
+            price: 400,
+            type: 'apartment'
+          }
+        ];
+        // two days from the UTC day of this moment
+        const [y, m, d] = at.slice(0, 10).split('-');
+        const next = new Date(Date.UTC(+y, +m - 1, +d + 1));
+        const dmy = (x) =>
+          `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}/${x.getUTCFullYear()}`;
+        const hourly = body();
+        hourly.frequency = 'hours';
+        hourly.beginDate = `${d}/${m}/${y}`;
+        hourly.endDate = dmy(next);
+        hourly.properties[0].entryDate = hourly.beginDate;
+        hourly.properties[0].exitDate = hourly.endDate;
+        await M.occupant.add(
+          { realm: REALM, headers: {}, body: hourly },
+          makeRes()
+        );
+        const rents = db.tenantCreated[0].rents;
+        const before = rents.find((r) => r.term === hourTerm - 1);
+        const current = rents.find((r) => r.term === hourTerm);
+        const after = rents.find((r) => r.term === hourTerm + 1);
+        expect(paidOf(before)).toBeCloseTo(before.total.grandTotal, 2);
+        expect(paidOf(current)).toBe(0);
+        expect(paidOf(after)).toBe(0);
       });
     });
 

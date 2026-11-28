@@ -20,13 +20,16 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { spawnSync } from 'child_process';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { jest } from '@jest/globals';
 import {
   ORG_ZONE,
   orgWallClock
 } from '@microrealestate/common/dist/utils/orgclock.js';
 import { orgNow, orgToday, orgTerm } from '../utils/orgclock.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const at = (iso) => new Date(iso);
 
@@ -306,7 +309,6 @@ describe('the shared library stays moment-free', () => {
   // `common` is built without moment installed in three images (authenticator,
   // gateway, resetservice): one `import moment` there breaks `tsc` for all of them,
   // and the lab, which has moment at the root, would not notice.
-  const HERE = path.dirname(fileURLToPath(import.meta.url));
   const COMMON_SRC = path.resolve(HERE, '../../../common/src');
 
   const sources = (dir) =>
@@ -337,5 +339,56 @@ describe('the shared library stays moment-free', () => {
       ...src.matchAll(/^export\s+(?:const|function|type)\s+(\w+)/gm)
     ].map((m) => m[1]);
     expect(exported.sort()).toEqual(['ORG_ZONE', 'WallClock', 'orgWallClock']);
+  });
+});
+
+describe('the zone of the organisation is checked when the helper is loaded', () => {
+  // A fresh process per case: ORG_ZONE is read once, when the module is loaded, and a
+  // service whose zone does not exist must die there — before it can serve one request —
+  // not on the first call (which on the monthly statement came after the save).
+  const HELPER = pathToFileURL(
+    path.resolve(HERE, '../../../common/dist/utils/orgclock.js')
+  ).href;
+  const loadWith = (zone) => {
+    const env = { ...process.env };
+    delete env.ORG_TIMEZONE;
+    if (zone !== undefined) env.ORG_TIMEZONE = zone;
+    return spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const m = await import(${JSON.stringify(HELPER)}); console.log(m.ORG_ZONE);`
+      ],
+      { env, encoding: 'utf8' }
+    );
+  };
+
+  test('a zone that does not exist stops the process at import, with the RangeError', () => {
+    const r = loadWith('Mars/Olympus');
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('RangeError');
+    expect(r.stderr).toContain('Mars/Olympus');
+    expect(r.stdout).toBe('');
+  });
+
+  test('a zone of only spaces is no zone either', () => {
+    expect(loadWith('  ').status).not.toBe(0);
+  });
+
+  test.each([
+    { label: 'unset', zone: undefined, expected: 'Europe/Athens' },
+    { label: 'empty', zone: '', expected: 'Europe/Athens' },
+    {
+      label: 'Europe/Athens',
+      zone: 'Europe/Athens',
+      expected: 'Europe/Athens'
+    },
+    { label: 'Asia/Tokyo', zone: 'Asia/Tokyo', expected: 'Asia/Tokyo' }
+  ])('ORG_TIMEZONE $label: the helper loads', ({ zone, expected }) => {
+    const r = loadWith(zone);
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe(expected);
   });
 });

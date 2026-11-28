@@ -724,11 +724,20 @@ function _isFullyPaid(rent: Rent): boolean {
 
 // Compute the current term (YYYYMMDDHH) using the contract's frequency.
 // 'months' is the dominant case in MRE; falls back to a generic startOf
-// match for other frequencies.
-function _currentTermFor(contract: Pick<Contract, 'frequency'>): number {
-  const now = orgNow();
-  const freq = (contract?.frequency || 'months') as moment.unitOfTime.StartOf;
+// match for other frequencies. THE one definition of «the current term»: the ledger
+// (`_currentTermFor`) and the tenant import's «mark past months paid» both call it.
+// Days, weeks, months and years are calendar terms: the organisation's day. An hourly
+// term's hour is an hour of a UTC instant (terms are built from the stored UTC dates),
+// so it is read from the UTC clock — the organisation's wall-clock hour is two or three
+// ahead of it and would freeze the last hours' terms in the middle of the day.
+export function currentTermOf(frequency?: string): number {
+  const freq = (frequency || 'months') as moment.unitOfTime.StartOf;
+  const now = freq === 'hours' ? moment.utc() : orgNow();
   return Number(now.startOf(freq).format('YYYYMMDDHH'));
+}
+
+function _currentTermFor(contract: Pick<Contract, 'frequency'>): number {
+  return currentTermOf(contract?.frequency);
 }
 
 const _isPayment = (rent: Rent): boolean => {

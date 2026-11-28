@@ -3,12 +3,17 @@
  *
  * The api runs in UTC and the landlord lives in Greece: for the first two or three hours of
  * every day the server's calendar day is yesterday, and on the 1st its month is last month.
- * Every place where the clock decides a calendar day, month or year of a stored record takes
- * its «now» from here (the api wraps it as a UTC moment: `services/api/src/utils/orgclock.ts`).
+ * The places where the clock decides what is WRITTEN or REFUSED (work order O4a: the rent
+ * ledger's current term, payment and charge dates, the owner-charge months, the end of an
+ * expense) take their «now» from here; the api wraps it as a UTC moment
+ * (`services/api/src/utils/orgclock.ts`). The other clock reads — receipt dates, the notice
+ * key, the figures, documents and screens — still read UTC and follow in later parts.
  *
  * `common` has NO moment dependency — three images build it without moment installed — so
  * this gives the fields and nothing else. A zone `Intl` does not know throws (RangeError);
- * it is never replaced by UTC, which would put every date back where it was.
+ * it is never replaced by UTC, which would put every date back where it was. The zone of
+ * the organisation (ORG_ZONE) is checked when this module is loaded, so a service with a
+ * zone that does not exist does not start; a zone passed as an argument throws at the call.
  *
  * For CALENDAR decisions only. Instants (created/updated dates, TTLs, durations) keep
  * `new Date()`.
@@ -47,6 +52,9 @@ function formatterOf(zone: string): Intl.DateTimeFormat {
   }
   return formatter;
 }
+
+// Load-time check: the process stops here, before it can serve one request.
+formatterOf(ORG_ZONE);
 
 export function orgWallClock(
   at: Date = new Date(),
