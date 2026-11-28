@@ -707,6 +707,7 @@
   "Phone 2": "Phone 2",
   "Pick a unit to bill": "Pick a unit to bill",
   "Pick the month this repair is charged": "Pick the month this repair is charged",
+  "The month {{month}} is closed for the tenants. Choose the current month or a later one.": "{{month}} is closed for the tenants. Choose the current month or a later one.",
   "Pick the unit to bill": "Pick the unit to bill",
   "Pie chart subheader": "Receipts of the month by category. VAT and previous balances are not included.",
   "Please complete required fields": "Please complete required fields",

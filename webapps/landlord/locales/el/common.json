@@ -726,6 +726,7 @@
   "Phone 1": "Τηλέφωνο 1",
   "Phone 2": "Τηλέφωνο 2",
   "Pick the month this repair is charged": "Επιλέξτε τον μήνα χρέωσης της επισκευής",
+  "The month {{month}} is closed for the tenants. Choose the current month or a later one.": "Ο {{month}} έχει κλείσει για τους ενοικιαστές. Διαλέξτε τον τρέχοντα ή έναν επόμενο μήνα.",
   "Pick the unit to bill": "Επιλέξτε τη μονάδα προς χρέωση",
   "Pie chart subheader": "Εισπράξεις μηνός ανά κατηγορία. Δεν περιλαμβάνονται ΦΠΑ και προηγούμενα υπόλοιπα.",
   "Please complete required fields": "Παρακαλώ συμπληρώστε τα υποχρεωτικά πεδία",

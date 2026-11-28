@@ -169,6 +169,7 @@
   "Central Gas": "Gás central",
   "Central Oil": "Óleo central",
   "Charge Month": "Mês de cobrança",
+  "The month {{month}} is closed for the tenants. Choose the current month or a later one.": "{{month}} está fechado para os inquilinos. Escolha o mês atual ou um posterior.",
   "Charge owner for vacant units": "Cobrar do proprietário por unidades vagas",
   "Charges": "Encargos",
   "Schema captures the intent today but the rent pipeline does not yet route the vacant share to the owner. Toggling this flag has no effect until the integration lands.": "O esquema registra a intenção, mas o cálculo de aluguel ainda não direciona a parte da unidade vaga ao proprietário. Ativar esta opção não tem efeito até que a integração seja concluída.",

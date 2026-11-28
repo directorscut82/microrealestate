@@ -46,6 +46,8 @@ import moment from 'moment';
 import { toast } from 'sonner';
 import { apiFetcher, uploadDocument } from '../../utils/fetch';
 import FileDownload from 'js-file-download';
+import { landsOnAClosedMonth } from '../../utils/repairMonth';
+import { termMonthYearNominative } from '../../utils/greekMonths';
 import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
 import { z } from 'zod';
@@ -224,7 +226,7 @@ function generateTermOptions() {
 // renders nothing when there are no repairs, so the empty "Επισκευές / Δεν
 // βρέθηκαν επισκευές" block no longer occupies the tab (user request 2026-06).
 const RepairList = forwardRef(function RepairList({ building }, ref) {
-  const { t } = useTranslation('common');
+  const { t, lang } = useTranslation('common');
   const queryClient = useQueryClient();
   const [openDialog, setOpenDialog] = useState(false);
   const [openConfirmDelete, setOpenConfirmDelete] = useState(false);
@@ -344,6 +346,8 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
     reset,
     watch,
     setValue,
+    setError,
+    clearErrors,
     formState: { errors, isSubmitting }
   } = useForm({
     resolver: zodResolver(schema),
@@ -696,6 +700,24 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
 
   const onSubmit = useCallback(
     async (data) => {
+      // A month that has ended is closed for every tenant: shares put there reach
+      // no rent (utils/repairMonth.js). Refuse here, under the field, before
+      // anything is sent.
+      if (
+        landsOnAClosedMonth(data, {
+          currentTerm: getCurrentTerm(),
+          stored: selectedRepair
+        })
+      ) {
+        setError('chargeTerm', {
+          type: 'closedMonth',
+          message: t(
+            'The month {{month}} is closed for the tenants. Choose the current month or a later one.',
+            { month: termMonthYearNominative(data.chargeTerm, lang) }
+          )
+        });
+        return;
+      }
       try {
         const payload = {
           ...data,
@@ -738,7 +760,15 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
         toast.error(t('Something went wrong'));
       }
     },
-    [selectedRepair, addMutation, updateMutation, handleClose, t]
+    [
+      selectedRepair,
+      addMutation,
+      updateMutation,
+      handleClose,
+      setError,
+      t,
+      lang
+    ]
   );
 
   return (
@@ -1049,7 +1079,10 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
                       <Label>{t('Charge Month')}</Label>
                       <Select
                         value={chargeTerm}
-                        onValueChange={(val) => setValue('chargeTerm', val)}
+                        onValueChange={(val) => {
+                          setValue('chargeTerm', val);
+                          clearErrors('chargeTerm');
+                        }}
                       >
                         <SelectTrigger>
                           <SelectValue />
@@ -1063,8 +1096,13 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
                         </SelectContent>
                       </Select>
                       {errors.chargeTerm && (
-                        <p className="text-label text-oxide">
-                          {t(errors.chargeTerm.message)}
+                        <p
+                          className="text-label text-oxide"
+                          data-cy="repairChargeTermError"
+                        >
+                          {errors.chargeTerm.type === 'closedMonth'
+                            ? errors.chargeTerm.message
+                            : t(errors.chargeTerm.message)}
                         </p>
                       )}
                     </div>
