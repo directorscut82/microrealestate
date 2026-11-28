@@ -1124,7 +1124,8 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                   <div className="space-y-1">
                     <Label>{t('Type')}</Label>
                     <Select value={payments?.[index]?.type || 'transfer'} onValueChange={(val) => setValue(`payments.${index}.type`, val)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      {/* px-2: «Μεταφορά (τραπεζική)» needs 174 px and the default padding left it 169 (it read «Μεταφορά…») */}
+                      <SelectTrigger className="px-2"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {paymentTypes.itemList.map((pt) => (
                           <SelectItem
