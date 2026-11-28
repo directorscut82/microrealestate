@@ -3,6 +3,10 @@ import type { ConnectionRole } from '@microrealestate/types';
 import axios from 'axios';
 import { createNotice, notifyTelegram } from './noticeHelpers.js';
 import moment from 'moment';
+import {
+  resetOwnerMonthsGate,
+  runOwnerMonthsOncePerOrgDay
+} from './ownerMonthsWriter.js';
 import { runNoticeScans } from './noticeScanner.js';
 
 // Days-before-expiry that should trigger a notice. Each tenant is matched
@@ -589,6 +593,13 @@ export function startLeaseExpiryCron(): void {
         `lease-expiry-scanner: unexpected rejection: ${err?.message || err}`
       );
     });
+    // The owner-charges writer has its own gate (the organisation's day), outside
+    // runOncePerUtcDay's UTC day.
+    runOwnerMonthsOncePerOrgDay().catch((err) => {
+      logger.error(
+        `owner-months-writer: unexpected rejection: ${err?.message || err}`
+      );
+    });
   };
 
   // LEADING TICK. setInterval alone fires first after a FULL HOUR, and
@@ -615,4 +626,5 @@ export function stopLeaseExpiryCron(): void {
   // Reset module-scope state so tests can drive the cron again.
   lastRunUtcDate = null;
   scanRunning = false;
+  resetOwnerMonthsGate();
 }

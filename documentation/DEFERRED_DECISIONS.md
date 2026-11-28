@@ -811,6 +811,42 @@ bill is settled". Not built yet. Telling a month that WAS closed from one that n
 was needs a fact the ledger does not hold today (what the month carried in when it
 was closed).
 
+## D-12 — Each month's owner charges are written when the month comes — RESOLVED (2026-11-28, owner decision)
+
+**Decision (owner, 28/11/2026).** On the 1st of every month the app writes that
+month's owner charges for every building; the 3.919,00 € missing for January–November
+2026 (owner-fixed amounts and the shares of empty apartments, stored nowhere because
+no save ever asked for those months) are written once.
+
+**The rule.** Once per organisation day (the first hourly tick after the day changes
+in Greece, so within the first hour of the 1st; `jobs/ownerMonthsWriter.ts`), for every
+building and every month from its earliest expense start to the organisation's current
+month, the writer takes the owner rows `_recomputeVacantOwnerCharges` gives for the
+month, computed on a copy of the building that is never saved, and appends them for
+every expense and month of which the building holds no row of the same source group
+(`owner-fixed`, `vacant` and `owner-resident`). Nothing stored is removed, re-priced,
+re-created or given a new id, its payments stay, a month after the current one is never
+written, and a building with nothing to append is not saved. A second run or a restart
+appends nothing, because a stored row is a row that is not appended (no marker is
+stored); a second api process that read the building before the first one saved it
+fails the version check on its save and reads the building again, three times at most,
+so it finds the rows and appends nothing. A building stored without a version (a
+restored document) has no such check, as Mongoose then leaves the version out of the
+save's filter: it is given one, atomically and once, before it is computed, and one
+that cannot get it is skipped and counted under errors.
+
+**Why an expense-month stored in any part is left alone.** The unit of "stored" is the
+expense and month within a source group (`vacant` and `owner-resident` are ONE group:
+one money, labelled by the unit's occupancy of today, as in the function's own
+settlement key; `owner-fixed` is the other), whatever the unit: a month stored under an
+older allocation, or before a unit was added to the building, would otherwise gain
+rows for the units that hold none and total more than the expense, while a month that
+came and went without any save holds no row of the expense at all, and that is the
+case this writer exists for.
+
+**Declined by the owner, not built:** hiding months that have not started, freezing
+past months, correcting payments or keeping a surplus.
+
 ---
 
 When a deferred decision becomes urgent, move it from this file to an

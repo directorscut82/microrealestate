@@ -259,7 +259,7 @@ function _currentTerm(): number {
   return Number(orgNow().startOf('month').format('YYYYMMDDHH'));
 }
 
-async function _saveBuildingWithVersionCheck(b: any): Promise<void> {
+export async function _saveBuildingWithVersionCheck(b: any): Promise<void> {
   try {
     await b.save();
   } catch (err: any) {

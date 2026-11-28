@@ -146,6 +146,10 @@ Three separate 2026-07 audit findings were this one bug in three places (receipt
 
 A locale/format swap at a site with no validity guard doesn't throw; it yields the current date and the money lands on the wrong term. Any `moment(x)` on external input needs `moment.utc(x, FORMAT, true)` (strict) plus an `isValid()` branch. See also the timezone section in `CLAUDE.md` — mixing `moment()` and `moment.utc()` in one comparison is the same class of defect.
 
+### The owner ledger is completed daily, never rewritten
+
+- Owner rows of the sources `owner-fixed`, `vacant` and `owner-resident` for the months up to the organisation's current one are completed daily, write-if-absent (`jobs/ownerMonthsWriter.ts`, from the hourly tick when the organisation's day changes): the rows the app's computation gives for an expense and month of which the building holds no row of the same source group (`vacant` and `owner-resident` are one group) are appended; an expense-month stored in any part is left alone, a stored row is never re-priced, re-created or removed, a later month is never written, and a second run appends nothing. The owners' pages, statements and payment window therefore hold the months the dashboard counted live and no row stood for; an expense-month that is stored in part is left as it is and can still differ from the dashboard, before and after the writer (one vacant unit's 15,00 stored where the dashboard counts the expense's 30,00); a month after the current one holds only what a save wrote.
+
 ### Dual-role: a person can be BOTH a tenant AND an owner
 
 The same person (keyed by `name+ΑΦΜ` or `memberId`) can simultaneously **rent** unit X (an `Occupant` record) and **own / co-own** unit Y (`building.units[].owners[]`). "renter" and "owner" are roles, NOT mutually-exclusive identities. Audited July 1 2026 (4-dimension workflow + adversarial verify: 19 findings / 0 real). The invariant holds because:
