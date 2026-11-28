@@ -1638,5 +1638,6 @@
   "{{count}} SMS could not be sent_one": "{{count}} SMS could not be sent",
   "{{count}} owner statements could not be sent_one": "{{count}} owner statement could not be sent",
   "Payments made": "Payments made",
-  "Download Excel": "Download Excel"
+  "Download Excel": "Download Excel",
+  "Owner payments - {{year}}.xlsx": "Owner payments - {{year}}.xlsx"
 }

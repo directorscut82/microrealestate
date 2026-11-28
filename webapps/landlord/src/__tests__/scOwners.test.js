@@ -374,3 +374,49 @@ describe('the owner statement on paper', () => {
     }
   });
 });
+
+describe('the screens this order touches ask only for keys all six languages have', () => {
+  // The files the order changed. A key is a `t('…')` with a literal text, read
+  // the way the gate reads it, with the comments left out.
+  const SCREENS = [
+    'components/ResponsiveDialog.js',
+    'components/accounting/OwnerStatements.js',
+    'components/accounting/TenantSettlements.js',
+    'components/dashboard/ExpensesYearFigures.js',
+    'components/owners/OwnerContactCard.js',
+    'components/ui/dialog.js',
+    'components/ui/sheet.js',
+    'pages/[organization]/accounting/[year].js',
+    'pages/[organization]/overview/[year].js',
+    'pages/[organization]/owners/[id].js',
+    'pages/[organization]/owners/index.js',
+    'utils/ownerMessages.js'
+  ];
+  const withoutComments = (code) =>
+    code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const keysOf = (file) => {
+    const found = new Set();
+    const re = /\bt\(\s*(['"`])((?:\\.|(?!\1).)+)\1/g;
+    const code = withoutComments(src(file));
+    let m;
+    while ((m = re.exec(code))) {
+      const key = m[2].replace(/\\(['"`])/g, '$1');
+      if (!key.includes('${')) found.add(key);
+    }
+    return found;
+  };
+
+  it.each(SCREENS)('%s', (file) => {
+    const keys = keysOf(file);
+    expect(keys.size).toBeGreaterThan(0);
+    const missing = [];
+    for (const lang of LANGS) {
+      for (const key of keys) {
+        if (typeof dict[lang][key] !== 'string' || !dict[lang][key].trim()) {
+          missing.push(`${lang}: ${key}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+});
