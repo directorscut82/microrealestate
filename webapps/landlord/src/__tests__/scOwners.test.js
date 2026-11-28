@@ -120,7 +120,7 @@ describe('what the owners page says after an e-mail send', () => {
   it('one of two fails (207): the failure is named, the one that was sent is not', () => {
     expect(afterAnswer([sentOk(alfa), failed(vita)])).toEqual({
       type: 'error',
-      text: 'Απέτυχε η αποστολή email σε 1 παραλήπτες: ΔΟΚΙΜΗ ΒΗΤΑ'
+      text: 'Απέτυχε η αποστολή email σε 1 παραλήπτη: ΔΟΚΙΜΗ ΒΗΤΑ'
     });
   });
 
