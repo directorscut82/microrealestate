@@ -54,6 +54,7 @@ process.on('uncaughtException', (err: Error) => {
   Logger.default.error(`uncaughtException: ${err.message}\n${err.stack || ''}`);
   // Don't loop into _gracefulShutdown if the exception was thrown DURING
   // shutdown — exit with non-zero so the container manager restarts us.
+  process.exitCode = 1;
   setTimeout(() => process.exit(1), 100).unref();
 });
 

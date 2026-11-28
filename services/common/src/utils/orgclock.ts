@@ -4,10 +4,11 @@
  * The api runs in UTC and the landlord lives in Greece: for the first two or three hours of
  * every day the server's calendar day is yesterday, and on the 1st its month is last month.
  * The places where the clock decides what is WRITTEN or REFUSED (work order O4a: the rent
- * ledger's current term, payment and charge dates, the owner-charge months, the end of an
- * expense) take their «now» from here; the api wraps it as a UTC moment
+ * ledger's current term for terms that are calendar days — days, weeks, months, years; an
+ * hourly term stays on the UTC hour — payment and charge dates, the owner-charge months, the
+ * end of an expense) take their «now» from here; the api wraps it as a UTC moment
  * (`services/api/src/utils/orgclock.ts`). The other clock reads — receipt dates, the notice
- * key, the figures, documents and screens — still read UTC and follow in later parts.
+ * key, the figures, documents and screens — are not converted yet and follow in later parts.
  *
  * `common` has NO moment dependency — three images build it without moment installed — so
  * this gives the fields and nothing else. A zone `Intl` does not know throws (RangeError);
