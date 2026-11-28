@@ -108,7 +108,7 @@ export function RentOverview({ data }) {
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <PeriodNav period={data.period} onChange={handlePeriodChange} />
         <span className="text-body text-ink-muted">
-          {data.countAll ?? 0} {t('rents in total')}
+          {t('{{count}} rents in total', { count: data.countAll ?? 0 })}
         </span>
       </div>
       <div className="flex flex-wrap items-end gap-x-12 gap-y-4 pb-4 border-b border-stone-line">

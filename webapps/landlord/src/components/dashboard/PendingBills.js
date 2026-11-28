@@ -79,7 +79,7 @@ export default function PendingBills({ className, dashboardData }) {
             {overdueBills.length > 0 && (
               <Badge variant="overdue">
                 <LuAlertTriangle className="size-3" />
-                {overdueBills.length} {t('overdue')}
+                {t('{{count}} overdue', { count: overdueBills.length })}
               </Badge>
             )}
             <span className="font-mono tabular-nums text-title font-semibold text-ink">

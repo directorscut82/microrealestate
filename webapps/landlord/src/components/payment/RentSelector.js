@@ -31,7 +31,7 @@ function SelectRentItem({ rent, onClick }) {
           <div>{rent.occupant.name}</div>
           <div className="flex md:grid md:grid-cols-3 items-center gap-2">
             <RentAmount
-              label={t('Rent due')}
+              label={t('Total due')}
               amount={rentAmounts.totalAmount}
               withColor={false}
               debitColor={rentAmounts.totalAmount > 0}

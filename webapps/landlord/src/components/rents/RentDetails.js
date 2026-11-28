@@ -161,7 +161,7 @@ export default function RentDetails({ rent }) {
       )}
       <Separator />
       <div className="flex justify-between">
-        {t('Total to pay')}
+        {t('Total due')}
         <NumberFormat value={rentAmounts.totalAmount} />
       </div>
       <div className="flex justify-between">

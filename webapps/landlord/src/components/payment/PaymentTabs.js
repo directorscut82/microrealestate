@@ -44,11 +44,22 @@ import usePaymentTypes from '../../hooks/usePaymentTypes';
 import { useQueryClient } from '@tanstack/react-query';
 import useTranslation from 'next-translate/useTranslation';
 
-const paymentSchema = z
+// What the server accepts of one payment (rentmanager.ts): an amount of at most
+// 10.000.000 and a note of at most 1.000 characters. The form refuses beyond it, in
+// Greek and under the field, before the request is made.
+const _AMOUNT_MAX = 10000000;
+const _AMOUNT_MIN = 0.01;
+const _NOTE_MAX = 1000;
+
+export const paymentSchema = z
   .object({
     amount: z.preprocess(
       (v) => (v === '' || v == null ? undefined : v),
-      z.coerce.number().min(0).optional()
+      z.coerce
+        .number()
+        .min(0, 'The amount must be at least {{min}}.')
+        .max(_AMOUNT_MAX, 'The amount cannot exceed {{max}}.')
+        .optional()
     ),
     date: z.string().optional(),
     // 'levy' is no longer offered in the dropdown but the enum keeps it
@@ -58,7 +69,10 @@ const paymentSchema = z
     // Wave-26 round-3j: per-payment note/discount/extra-charge. These used to
     // live at the rent level and were re-shown on every reopen; the user
     // expects them to belong to the specific payment instead.
-    description: z.string().optional(),
+    description: z
+      .string()
+      .max(_NOTE_MAX, 'The note cannot exceed 1,000 characters.')
+      .optional(),
     promo: z.preprocess(
       (v) => (v === '' || v == null ? undefined : v),
       z.coerce.number().min(0).optional()
@@ -73,11 +87,14 @@ const paymentSchema = z
   .refine(
     ({ amount, date }) => {
       if (amount == null || amount === 0) return true;
-      // Any positive amount must be ≥ 0.01 to prevent micro-payments.
-      if (amount < 0.01) return false;
       return !!(date && date.length > 0);
     },
     { message: 'Date required when amount > 0', path: ['date'] }
+  )
+  .refine(
+    // Any positive amount must be ≥ 0.01 to prevent micro-payments.
+    ({ amount }) => amount == null || amount <= 0 || amount >= _AMOUNT_MIN,
+    { message: 'The amount must be at least {{min}}.', path: ['amount'] }
   )
   .refine(
     ({ amount, date }) => {
@@ -107,6 +124,24 @@ const schema = z.object({
   // They now live per-payment in paymentSchema above.
   payments: z.array(paymentSchema)
 });
+
+// The server refuses a discount above the month's total (rentmanager.ts «Total promo»):
+// it adds up the promos of EVERY payment of the request — the saved ones this form sends
+// back too — and compares the sum, plus half a cent, with the grand total stored for the
+// month, which is `rent.totalAmount` here (frontdata.ts). Same sum, same figure, same
+// tolerance. Without a total (absent, or 0) the server decides, as it did.
+// Exported for its test only (src/__tests__/saRents.test.js).
+export function _discountOverMonth(payments, monthTotal) {
+  const total = Number(monthTotal) || 0;
+  if (!(total > 0)) return null;
+  const promo = (payments || []).reduce((s, p) => s + (Number(p?.promo) || 0), 0);
+  return promo > total + 0.005
+    ? { promo: Math.round(promo * 100) / 100, total }
+    : null;
+}
+
+const _DISCOUNT_OVER =
+  "The discount ({{promo}}) cannot exceed the month's total ({{total}}).";
 
 // Wave-26 round-3g: default the new-draft date to today (ISO). Without
 // this the user has to pop the calendar even when paying for a payment
@@ -454,7 +489,8 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
     watch,
     setValue,
     reset,
-    formState: { isDirty, isSubmitting }
+    setError,
+    formState: { isDirty, isSubmitting, errors }
   } = useForm({
     resolver: zodResolver(schema),
     defaultValues: initVals
@@ -582,6 +618,32 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
         toast.error(
           t('Add an amount, or clear the discount, extra charge and note.')
         );
+        onError?.();
+        return;
+      }
+      // The server refuses a discount above the month's total, in English (rentmanager.ts).
+      // Refuse it here, in Greek, under the discount of each draft that carries one. Only
+      // when a draft carries one: a total exceeded by saved payments alone is the server's.
+      const _discountOver = _draftValues.some((d) => Number(d?.promo) > 0)
+        ? _discountOverMonth(
+            [...savedPayments, ..._draftValues],
+            rent?.totalAmount
+          )
+        : null;
+      if (_discountOver) {
+        const _discountMsg = t(_DISCOUNT_OVER, {
+          promo: formatNumber(_discountOver.promo),
+          total: formatNumber(_discountOver.total)
+        });
+        _draftValues.forEach((d, i) => {
+          if (Number(d?.promo) > 0) {
+            setError(`payments.${i}.promo`, {
+              type: 'validate',
+              message: _discountMsg
+            });
+          }
+        });
+        toast.error(_discountMsg);
         onError?.();
         return;
       }
@@ -785,7 +847,9 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
       fields,
       allocState,
       owedLines,
-      savedPayments
+      savedPayments,
+      rent.totalAmount,
+      setError
     ]
   );
 
@@ -817,6 +881,12 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
   const isFutureTermAllowed = monthsAhead > 0 && monthsAhead <= 3;
   const isFutureTermBlocked = monthsAhead > 3;
 
+  // The values the form's own refusals (the zod messages above) are read with.
+  const _refusalParams = {
+    max: formatNumber(_AMOUNT_MAX),
+    min: formatNumber(_AMOUNT_MIN)
+  };
+
   return (
     <form
       ref={formRef}
@@ -828,10 +898,11 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
           errs?.payments?.[0]?.date?.message ||
           errs?.payments?.[0]?.amount?.message ||
           errs?.payments?.[0]?.type?.message ||
+          errs?.payments?.[0]?.description?.message ||
           errs?.payments?.message ||
           Object.values(errs || {})[0]?.message;
         toast.error(
-          firstMsg ? t(firstMsg) : t('Please complete required fields')
+          firstMsg ? t(firstMsg, _refusalParams) : t('Please complete required fields')
         );
         onError?.();
       })}
@@ -1028,7 +1099,7 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                     <LuTrash2 className="size-4" />
                   </Button>
                 </div>
-                <div className="grid gap-2 items-end grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-2 items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
                   <div className="space-y-1">
                     <Label htmlFor={`payments.${index}.date`}>{t('Date')}</Label>
                     <DatePickerInput
@@ -1086,6 +1157,11 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                   <div className="space-y-1">
                     <Label htmlFor={`payments.${index}.amount`}>{t('Amount')}</Label>
                     <Input id={`payments.${index}.amount`} type="number" {...register(`payments.${index}.amount`)} />
+                    {errors.payments?.[index]?.amount?.message && (
+                      <p className="text-sm text-destructive">
+                        {t(errors.payments[index].amount.message, _refusalParams)}
+                      </p>
+                    )}
                   </div>
                 </div>
                 {/* Wave-25: per-payment allocation block. Hidden when no */}
@@ -1123,6 +1199,14 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                         id={`payments.${index}.description`}
                         {...register(`payments.${index}.description`)}
                       />
+                      {errors.payments?.[index]?.description?.message && (
+                        <p className="text-sm text-destructive">
+                          {t(
+                            errors.payments[index].description.message,
+                            _refusalParams
+                          )}
+                        </p>
+                      )}
                     </div>
                   </Collapse>
                   <Collapse title={t('Discount')}>
@@ -1136,6 +1220,11 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                           type="number"
                           {...register(`payments.${index}.promo`)}
                         />
+                        {errors.payments?.[index]?.promo?.message && (
+                          <p className="text-sm text-destructive">
+                            {errors.payments[index].promo.message}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1">
                         <Label htmlFor={`payments.${index}.notepromo`}>

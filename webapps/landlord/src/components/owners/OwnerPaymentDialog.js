@@ -42,6 +42,37 @@ import useTranslation from 'next-translate/useTranslation';
 const _round = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const _todayISO = () => moment().format('YYYY-MM-DD');
 
+// What the server accepts of one owner payment (ownermanager.ts): an amount of at most
+// 100.000.000, and, for «Συγκεκριμένη χρέωση», no more than that charge still owes. Refused
+// in the form, in Greek, under «Ποσό», before the request is made.
+const _AMOUNT_MAX = 100000000;
+
+// The refusal to print for a draft, or null. `charges` are the owner's outstanding charges.
+// Exported for its test only (src/__tests__/saRents.test.js).
+export function _amountRefusal(
+  { amount, mode, specificId },
+  charges,
+  t,
+  formatNumber
+) {
+  const amt = _round(amount);
+  if (amt > _AMOUNT_MAX) {
+    return t('The amount cannot exceed {{max}}.', {
+      max: formatNumber(_AMOUNT_MAX)
+    });
+  }
+  if (mode === 'specific' && specificId) {
+    const charge = (charges || []).find((c) => c.ownerExpenseId === specificId);
+    if (charge && amt > Number(charge.outstanding) + 0.005) {
+      return t(
+        'The amount for this charge ({{amount}}) exceeds what it still owes ({{owed}}).',
+        { amount: formatNumber(amt), owed: formatNumber(charge.outstanding) }
+      );
+    }
+  }
+  return null;
+}
+
 // A new-καταβολή draft — the owner twin of PaymentTabs' emptyPayment(). The
 // owner endpoint records ONE payment per call (date/amount/type/reference/
 // description + an allocation across the owner's charges), so each draft is one
@@ -226,6 +257,11 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTING] });
   }, [queryClient]);
 
+  const amountRefusal = useCallback(
+    (d) => _amountRefusal(d, outstandingCharges, t, formatNumber),
+    [outstandingCharges, t, formatNumber]
+  );
+
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return; // synchronous re-entry guard
     // Index the real (amount>0) drafts so we can drop the ones that COMMITTED
@@ -239,6 +275,14 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     if (realIdx.length === 0) {
       toast.error(t('Enter a payment amount'));
       return;
+    }
+    // The amount the server would refuse, in English, is refused here (under the field too).
+    for (const { d } of realIdx) {
+      const refusal = amountRefusal(d);
+      if (refusal) {
+        toast.error(refusal);
+        return;
+      }
     }
     const items = [];
     for (const { d, i } of realIdx) {
@@ -334,7 +378,15 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
       submittingRef.current = false;
       setSaving(false);
     }
-  }, [drafts, draftToPayload, mutation, refreshOwners, setOpen, t]);
+  }, [
+    drafts,
+    draftToPayload,
+    amountRefusal,
+    mutation,
+    refreshOwners,
+    setOpen,
+    t
+  ]);
 
   // Per-charge summary row — the owner twin of the rent dialog's owed-line
   // header: label (incl. επισκευές) + Οφειλόμενο / Καταβολή / Υπόλοιπο.
@@ -403,6 +455,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     // surplus; an over-allocation is rejected 422). Only meaningful in custom.
     const draftAmt = _round(d.amount);
     const customDelta = _round(draftAmt - customTotal);
+    const refusal = amountRefusal(d);
     return (
       <div key={index} className="mb-4 p-3 border rounded-md bg-bone">
         <div className="flex justify-between items-center mb-2">
@@ -419,7 +472,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
             <LuTrash2 className="size-4" />
           </Button>
         </div>
-        <div className="grid gap-2 items-end grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2 items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
             <Label htmlFor={`ownerPay.${index}.date`}>{t('Date')}</Label>
             <DatePickerInput
@@ -486,6 +539,9 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
               value={d.amount}
               onChange={(e) => setDraft(index, { amount: e.target.value })}
             />
+            {refusal && (
+              <p className="text-sm text-destructive">{refusal}</p>
+            )}
           </div>
         </div>
 
