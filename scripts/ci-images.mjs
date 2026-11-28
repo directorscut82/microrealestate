@@ -10,9 +10,10 @@
  * that takes from the build context names a source of that image (plus the
  * Dockerfile itself and .dockerignore). There is deliberately no second, hand-kept
  * list of paths: a path missing from such a list would leave an old image running
- * with nothing to say so. One thing is taken out again: tests and their mocks
- * (__tests__/, __mocks__/) are copied into the build context with the sources and no
- * image runs or imports them, so a commit that changes only those builds nothing.
+ * with nothing to say so. One thing is taken out again: tests, their mocks and the
+ * test runner's configuration (__tests__/, __mocks__/, jest.config.*) are copied into
+ * the build context with the sources and no image runs or imports them, so a commit
+ * that changes only those builds nothing.
  *
  * THE DECISION IS TAKEN FROM STATE, NOT FROM THE PUSH. The revision label of the
  * image the registry holds as `:nas` (or of the container the NAS runs) is compared
@@ -57,10 +58,12 @@ const REVISION_LABEL = 'org.opencontainers.image.revision';
 const POLL_MS = 5_000;
 const MAX_WAIT_MS = 30 * 60_000;
 const NO_RUN_AFTER_MS = 120_000;
-// Copied into the build context with the sources, run and imported by no image.
+// Copied into the build context with the sources, run and imported by no image:
+// the tests, their mocks, and the configuration of the test runner.
 const NOT_SOURCES = [
   ':(exclude,glob)**/__tests__/**',
-  ':(exclude,glob)**/__mocks__/**'
+  ':(exclude,glob)**/__mocks__/**',
+  ':(exclude,glob)**/jest.config.*'
 ];
 
 // Every image the nas workflow publishes. The NAS stack runs nine of them:
