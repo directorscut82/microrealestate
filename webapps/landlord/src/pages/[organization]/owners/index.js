@@ -26,6 +26,7 @@ import OwnerList from '../../../components/owners/OwnerList';
 import Page from '../../../components/Page';
 import { searchKey } from '../../../utils/searchKey';
 import { StoreContext } from '../../../store';
+import { ownerSendFailureText } from '../../../utils/ownerMessages';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 import { withAuthentication } from '../../../components/Authentication';
@@ -97,7 +98,7 @@ function Owners() {
       setSelected([]);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
     },
-    onError: () => toast.error(t('Something went wrong'))
+    onError: (err) => toast.error(ownerSendFailureText(err, owners, t))
   });
 
   const smsMutation = useMutation({

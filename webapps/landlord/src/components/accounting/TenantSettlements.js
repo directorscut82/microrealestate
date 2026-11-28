@@ -86,7 +86,7 @@ function ReceiptMonthPicker({ onPick, t }) {
                   checked={isSelected}
                   onChange={() => toggleMonth(month)}
                 />
-                <span>{monthName.slice(0, 3)}</span>
+                <span>{moment().month(idx).format('MMM')}</span>
               </label>
             );
           })}

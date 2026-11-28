@@ -12,6 +12,7 @@ import {
   isValidPhone,
   optionalFormat
 } from '../../utils/fieldvalidators';
+import { ownerContactErrorText } from '../../utils/ownerMessages';
 
 /**
  * Στοιχεία επικοινωνίας ιδιοκτήτη — inline editor on the owner detail page.
@@ -34,9 +35,7 @@ export default function OwnerContactCard({ owner, ownerKey }) {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
     },
     onError: (err) =>
-      toast.error(
-        err?.response?.data?.message || t('Something went wrong')
-      )
+      toast.error(ownerContactErrorText(err?.response?.data?.message, t))
   });
 
   // The server rejects all three (422 «invalid IBAN» / «invalid email» /

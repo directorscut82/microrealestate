@@ -12,9 +12,9 @@ import useTranslation from 'next-translate/useTranslation';
 
 const months = moment.localeData().months();
 
-// Per-month receipt picker — IDENTICAL to TenantSettlements' ReceiptMonthPicker
-// (the owner tab must mirror the tenant tab exactly). The button reads
-// «Απόδειξη» (Receipt), same as the tenant tab.
+// Per-month statement picker — IDENTICAL to TenantSettlements' ReceiptMonthPicker
+// (the owner tab must mirror the tenant tab exactly) except for its words: the
+// button reads «Εκκαθαριστικό» (Statement), not «Απόδειξη» (Receipt).
 function ReceiptMonthPicker({ onPick, t }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState([]);
@@ -50,7 +50,7 @@ function ReceiptMonthPicker({ onPick, t }) {
     <Popover open={open} onOpenChange={handleOpenChange} modal>
       <PopoverTrigger asChild>
         <Button variant="secondary" className="flex items-center gap-1">
-          <LuPaperclip /> {t('Receipt')}
+          <LuPaperclip /> {t('Statement')}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-2" align="end">
@@ -77,7 +77,7 @@ function ReceiptMonthPicker({ onPick, t }) {
                   checked={isSelected}
                   onChange={() => toggleMonth(month)}
                 />
-                <span>{monthName.slice(0, 3)}</span>
+                <span>{moment().month(idx).format('MMM')}</span>
               </label>
             );
           })}
@@ -98,7 +98,7 @@ function ReceiptMonthPicker({ onPick, t }) {
             disabled={!selected.length}
             onClick={submit}
           >
-            {t('Download {{count}} receipts', { count: selected.length })}
+            {t('Download {{count}} statements', { count: selected.length })}
           </Button>
         </div>
       </PopoverContent>

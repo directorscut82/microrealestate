@@ -42,3 +42,8 @@ export const parseGreekMoney = (raw) => {
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 };
+
+// The minus sign printed before a magnitude: none when the amount shows as
+// 0,00 — «−0,00 €» is a negative zero.
+export const minusUnlessZero = (value) =>
+  Math.round(Math.abs(Number(value) || 0) * 100) === 0 ? '' : '−';
