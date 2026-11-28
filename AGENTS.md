@@ -110,6 +110,20 @@ The Playwright suite, the seed helpers, the form-side date guards, and the serve
 
 If any of those drift back to mismatch, **every payment dialog test will time out at 15-22s** because the client-side guard fires a "Payment date is before this rent month" toast and the PATCH never goes out. That's exactly what happened in suites #7-#10 (June 1).
 
+**«Now» on a write path is the ORGANISATION's clock (since 2026-11-28).** The api runs in UTC
+and the landlord lives in Greece: for the first two or three hours of every day the server's
+day was yesterday, and on the 1st its month was last month (an express payment refused, owner
+charges written for the month that had ended). Wherever the clock decides what is WRITTEN or
+REFUSED — the ledger's current term, a payment's or a charge's date, the end of an expense —
+take «now» from `orgNow()` / `orgToday()` / `orgTerm()` (`services/api/src/utils/orgclock.ts`;
+zone `ORG_TIMEZONE`, default `Europe/Athens`, checked when the api starts), never from
+`moment()`, `moment.utc()` or `new Date()`. It returns the organisation's wall clock as a UTC
+moment, so comparisons with stored UTC-midnight dates and with terms stay as they are. Two
+exceptions on purpose: instants (created/updated dates, TTLs, durations) keep `new Date()`,
+and a contract billed by the HOUR keeps the UTC hour (`Contract.currentTermOf`). Figures,
+documents and the browser's «current month» are NOT converted yet — `grep -rn orgNow
+services/api/src` shows what is.
+
 ### The `64da4117 → ee4a4b10 → 76fd42e6` saga (do NOT repeat)
 
 The `submittingRef` + 80ms `setTimeout` fallback lives in **`webapps/landlord/src/components/payment/NewPaymentDialog.js:79-94`** — the OUTER dialog, *not* `PaymentTabs.js` (grep confirms `submittingRef` appears nowhere in PaymentTabs; the docs have implied otherwise). It resets the ref if `formRef.isSubmitting()` reports false, to recover from zod-rejected submits where neither `onSubmit` nor `onError` fires and the button would sit in "Saving" forever. **Do not "tighten" or remove this timeout** — every attempt has broken the entire dialog flow. The 80ms value was load-bearing in the working-suite-6 baseline. The double-click race that C28 catches is a known edge case; accept the flake rather than drag the rest of the form down with you. `UncollectedPaymentDialog.js:35` carries the same guard — a sibling to check if you touch this pattern.
