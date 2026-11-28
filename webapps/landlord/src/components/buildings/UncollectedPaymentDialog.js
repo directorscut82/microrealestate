@@ -1,13 +1,15 @@
 import ResponsiveDialog from '../ResponsiveDialog';
 import { addUncollectedPayment, QueryKeys } from '../../utils/restcalls';
 import { stableUncollectedTxnId } from '../../utils/txnId';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { DatePickerInput } from '../ui/date-picker-input';
 import NumberFormat from '../NumberFormat';
 import useFormatNumber from '../../hooks/useFormatNumber';
+import { StoreContext } from '../../store';
+import { formatDecimal } from '../../utils/numberformat';
 import moment from 'moment';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -32,6 +34,7 @@ export default function UncollectedPaymentDialog({
 }) {
   const { t } = useTranslation('common');
   const formatNumber = useFormatNumber();
+  const store = useContext(StoreContext);
   const queryClient = useQueryClient();
   const submittingRef = useRef(false);
   const [amount, setAmount] = useState('');
@@ -166,7 +169,7 @@ export default function UncollectedPaymentDialog({
                 min="0"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="0.00"
+                placeholder={formatDecimal(store?.organization?.selected?.locale, 0)}
               />
               <span className="text-sm text-muted-foreground">€</span>
             </div>

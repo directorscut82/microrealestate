@@ -11,6 +11,13 @@ export const formatNumber = (
   }).format(value);
 };
 
+// A bare number as the organisation's locale writes it («0,00» in Greek): no currency sign.
+export const formatDecimal = (locale = 'en', value, fractionDigits = 2) =>
+  Intl.NumberFormat(locale, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+  }).format(value);
+
 // Parse a human-typed money string into a number, handling BOTH the Greek
 // grouped format ("1.234,56") and the English one ("1,234.56"): whichever
 // separator is rightmost is the decimal separator, the other is a thousands

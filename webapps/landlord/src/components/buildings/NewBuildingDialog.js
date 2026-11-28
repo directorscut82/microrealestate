@@ -221,7 +221,7 @@ export default function NewBuildingDialog({ open, setOpen }) {
                 />
                 {errors.zipCode && (
                   <p className="text-sm text-destructive">
-                    {errors.zipCode.message}
+                    {t(errors.zipCode.message)}
                   </p>
                 )}
               </div>

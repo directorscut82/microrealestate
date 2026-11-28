@@ -947,7 +947,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
               />
               {errors.amount && (
                 <p className="text-sm text-destructive">
-                  {errors.amount.message}
+                  {t(errors.amount.message)}
                 </p>
               )}
             </div>
@@ -1067,9 +1067,11 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                   </p>
                   {errors.customAllocations && (
                     <p className="text-sm text-destructive">
-                      {errors.customAllocations.message ||
-                        errors.customAllocations.root?.message ||
-                        t('Pick a unit to bill')}
+                      {t(
+                        errors.customAllocations.message ||
+                          errors.customAllocations.root?.message ||
+                          'Pick a unit to bill'
+                      )}
                     </p>
                   )}
                 </div>

@@ -1395,5 +1395,7 @@
   "Retry failed ({{count}})": "Fehlgeschlagene wiederholen ({{count}})",
   "All files failed to parse ({{count}})": "Keine Datei konnte gelesen werden ({{count}})",
   "{{count}} of {{total}} files failed; review errors below": "{{count}} von {{total}} Dateien fehlgeschlagen; Fehler unten prüfen",
-  "Add an amount, or clear the discount, extra charge and note.": "Geben Sie einen Betrag ein oder löschen Sie Rabatt, Zusatzbelastung und Mitteilung."
+  "Add an amount, or clear the discount, extra charge and note.": "Geben Sie einen Betrag ein oder löschen Sie Rabatt, Zusatzbelastung und Mitteilung.",
+  "Name is required": "Der Name ist erforderlich",
+  "Postal code must be 5 digits": "Die Postleitzahl muss aus 5 Ziffern bestehen"
 }

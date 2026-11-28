@@ -7,6 +7,7 @@ import {
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -25,6 +26,8 @@ import { Input } from '../ui/input';
 import { Separator } from '../ui/separator';
 import NumberFormat from '../NumberFormat';
 import useFormatNumber from '../../hooks/useFormatNumber';
+import { StoreContext } from '../../store';
+import { formatDecimal } from '../../utils/numberformat';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 import moment from 'moment';
@@ -364,6 +367,7 @@ function BillPills({ bill, onOpen, t }) {
 }
 
 function ExpenseRow({ row, value, onChange, onSave, saving, t, bill, onOpenBill }) {
+  const store = useContext(StoreContext);
   return (
     // The tenant and owner lists render the SAME expense name, so a test (or a
     // screenshot reviewer) cannot tell the two rows apart from their text. The side
@@ -391,7 +395,7 @@ function ExpenseRow({ row, value, onChange, onSave, saving, t, bill, onOpenBill 
             className="w-24 h-8 text-right text-sm"
             value={value ?? ''}
             onChange={(e) => onChange(row.expenseId, e.target.value)}
-            placeholder="0.00"
+            placeholder={formatDecimal(store?.organization?.selected?.locale, 0)}
           />
           <span className="text-xs text-muted-foreground">€</span>
           <Button

@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow
 } from '../ui/table';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -32,6 +32,8 @@ import {
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 import moment from 'moment';
+import { StoreContext } from '../../store';
+import { formatDecimal } from '../../utils/numberformat';
 
 const ALLOCATION_LABELS = {
   equal: 'Equal',
@@ -107,6 +109,8 @@ function getExistingOwnerAmounts(building, term) {
 
 export default function MonthlyStatement({ building }) {
   const { t } = useTranslation('common');
+  const store = useContext(StoreContext);
+  const locale = store?.organization?.selected?.locale;
   const queryClient = useQueryClient();
   const [amounts, setAmounts] = useState({});
   const [ownerAmounts, setOwnerAmounts] = useState({});
@@ -344,7 +348,7 @@ export default function MonthlyStatement({ building }) {
                           onChange={(e) =>
                             handleAmountChange(expense._id, e.target.value)
                           }
-                          placeholder="0.00"
+                          placeholder={formatDecimal(locale, 0)}
                         />
                       </TableCell>
                     </TableRow>
@@ -382,7 +386,7 @@ export default function MonthlyStatement({ building }) {
                           onChange={(e) =>
                             handleOwnerAmountChange(expense._id, e.target.value)
                           }
-                          placeholder="0.00"
+                          placeholder={formatDecimal(locale, 0)}
                         />
                       </TableCell>
                     </TableRow>

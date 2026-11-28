@@ -547,7 +547,7 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                       />
                       {errors.owners?.[idx]?.name && (
                         <p className="text-sm text-destructive">
-                          {errors.owners[idx].name.message}
+                          {t(errors.owners[idx].name.message)}
                         </p>
                       )}
                     </div>

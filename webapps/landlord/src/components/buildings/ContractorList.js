@@ -31,6 +31,7 @@ import { Textarea } from '../ui/textarea';
 import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
+import { isValidAFM, optionalFormat } from '../../utils/fieldvalidators';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
@@ -56,7 +57,7 @@ const contractorSpecialties = [
   'other'
 ];
 
-const baseSchema = z.object({
+export const baseSchema = z.object({
   name: z.string().trim().min(1).max(200),
   company: z.string().trim().max(200).optional(),
   specialty: z.string().trim().min(1).max(60),
@@ -68,9 +69,29 @@ const baseSchema = z.object({
     .max(200)
     .or(z.literal(''))
     .optional(),
-  taxId: z.string().trim().max(60).optional(),
+  taxId: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .refine(optionalFormat(isValidAFM), { message: 'Invalid AFM checksum' }),
   notes: z.string().trim().max(2000).optional()
 });
+
+// The two 422 sentences buildingmanager.ts _assertContractorNotDuplicate sends.
+// Any other 422 (a bad ΑΦΜ, a missing specialty…) is not a duplicate.
+const DUPLICATE_CONTRACTOR_MESSAGES = [
+  'A contractor with this name and specialty already exists on this building',
+  'A contractor with this Tax ID already exists'
+];
+
+export function contractorSaveErrorKey(error) {
+  const message = error?.response?.data?.message;
+  return error?.response?.status === 422 &&
+    DUPLICATE_CONTRACTOR_MESSAGES.includes(message)
+    ? message
+    : 'Something went wrong';
+}
 
 export default function ContractorList({ building }) {
   const { t } = useTranslation('common');
@@ -263,15 +284,7 @@ export default function ContractorList({ building }) {
         // directly, and a second tab can create the twin between this form's
         // render and its save). Surface its 422 instead of the generic toast,
         // otherwise the user cannot tell a duplicate from a network failure.
-        if (error?.response?.status === 422) {
-          toast.error(
-            t(
-              'A contractor with this name and specialty already exists on this building'
-            )
-          );
-        } else {
-          toast.error(t('Something went wrong'));
-        }
+        toast.error(t(contractorSaveErrorKey(error)));
       }
     },
     [selectedContractor, addMutation, updateMutation, handleClose, t]
@@ -406,7 +419,7 @@ export default function ContractorList({ building }) {
                 <Input id="taxId" {...register('taxId')} />
                 {errors.taxId && (
                   <p className="text-sm text-destructive">
-                    {errors.taxId.message}
+                    {t(errors.taxId.message)}
                   </p>
                 )}
               </div>
