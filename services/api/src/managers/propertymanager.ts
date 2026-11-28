@@ -211,12 +211,16 @@ export async function add(req: Req, res: Res) {
  *   · dehNumber is an E9-import matching key, so garbage can match the wrong unit.
  * Only non-empty values are checked: all three fields are optional by design.
  */
-function _validatePropertyFormats(body: Record<string, any>) {
+export function _validatePropertyFormats(body: Record<string, any>) {
   const addr = body?.address;
   if (addr && typeof addr === 'object') {
     if (addr.zipCode !== undefined) {
+      // An EMPTY code is not a wrong format. add() requires one before it gets
+      // here, and update() refuses to blank a stored one (_blanksStoredZipCode).
+      // While '' was refused HERE, an apartment that an Ε9 import had created
+      // without a code could not be saved at all (two real ones, 2026-11).
       const zip = String(addr.zipCode ?? '').trim();
-      if (!zip || !isValidGreekPostalCode(zip)) {
+      if (zip && !isValidGreekPostalCode(zip)) {
         throw new ServiceError('address.zipCode must be 5 digits', 422);
       }
     }
@@ -241,6 +245,25 @@ function _validatePropertyFormats(body: Record<string, any>) {
   }
 }
 
+/**
+ * Does this update blank a postal code that is stored? That stays refused: it is the
+ * reason update() looks at the address at all (a property created cleanly must not
+ * lose it by an edit). A property that never had one keeps saving without one.
+ */
+export function _blanksStoredZipCode(
+  body: Record<string, any>,
+  existing: Record<string, any> | null | undefined
+) {
+  const addr = body?.address;
+  if (!addr || typeof addr !== 'object' || addr.zipCode === undefined) {
+    return false;
+  }
+  return (
+    !String(addr.zipCode ?? '').trim() &&
+    !!String(existing?.address?.zipCode ?? '').trim()
+  );
+}
+
 export async function update(req: Req, res: Res) {
   const realm = req.realm;
   const property = req.body;
@@ -261,6 +284,9 @@ export async function update(req: Req, res: Res) {
   }).lean();
   if (!existing) {
     throw new ServiceError('Property not found', 404);
+  }
+  if (_blanksStoredZipCode(property, existing)) {
+    throw new ServiceError('address.zipCode is required', 422);
   }
   const effectiveType =
     property.type !== undefined ? property.type : existing.type;
