@@ -556,7 +556,7 @@
   "Ok": "Ok",
   "One more step, tell us who will rent the properties": "Encore une étape, dites-nous qui va louer les biens",
   "One-time": "Ponctuel",
-  "One-time charge, not included in monthly rent calculations.": "One-time charge, not included in monthly rent calculations.",
+  "One-time charge: it goes on the rent of its own month only.": "Frais ponctuel : il est ajouté au loyer de son propre mois uniquement.",
   "Only images or pdf are accepted.": "Seules les images ou les PDF sont acceptés.",
   "Open": "Ouvrir",
   "Optional": "Optionnel",
@@ -1397,5 +1397,15 @@
   "{{count}} of {{total}} files failed; review errors below": "{{count}} fichiers sur {{total}} ont échoué ; voir les erreurs ci-dessous",
   "Add an amount, or clear the discount, extra charge and note.": "Saisissez un montant, ou effacez la réduction, les frais supplémentaires et la note.",
   "Name is required": "Le nom est obligatoire",
-  "Postal code must be 5 digits": "Le code postal doit comporter 5 chiffres"
+  "Postal code must be 5 digits": "Le code postal doit comporter 5 chiffres",
+  "Percentages must sum to 100% (now {{sum}}%).": "Les pourcentages doivent totaliser 100% (actuellement {{sum}}%).",
+  "The year built must be between 1800 and 2099.": "L’année de construction doit être comprise entre 1800 et 2099.",
+  "Total floors must be at least 1.": "Le nombre total d’étages doit être d’au moins 1.",
+  "This expense has {{count}} months of recorded charges._one": "Cette dépense a {{count}} mois de charges enregistrées.",
+  "{{total}} € ÷ {{count}} units = {{share}} €_one": "{{total}} € ÷ {{count}} lot = {{share}} €",
+  "vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one": "part du lot vacant : {{pool}} € ÷ {{count}} lot = {{share}} €",
+  "{{count}} need assignment": "{{count}} à affecter",
+  "{{count}} need assignment_one": "{{count}} à affecter",
+  "{{count}} ready": "{{count}} prêts",
+  "{{count}} ready_one": "{{count}} prêt"
 }

@@ -600,7 +600,7 @@
   "Ok": "Ok",
   "One more step, tell us who will rent the properties": "One more step, tell us who will rent the properties",
   "One-time": "One-time",
-  "One-time charge, not included in monthly rent calculations.": "One-time charge, not included in monthly rent calculations.",
+  "One-time charge: it goes on the rent of its own month only.": "One-time charge: it goes on the rent of its own month only.",
   "Only images or pdf are accepted.": "Only images or pdf are accepted.",
   "Open": "Open",
   "Optional": "Optional",
@@ -1618,5 +1618,15 @@
   "Retry failed ({{count}})": "Retry failed ({{count}})",
   "All files failed to parse ({{count}})": "All files failed to parse ({{count}})",
   "{{count}} of {{total}} files failed; review errors below": "{{count}} of {{total}} files failed; review errors below",
-  "Add an amount, or clear the discount, extra charge and note.": "Add an amount, or clear the discount, extra charge and note."
+  "Add an amount, or clear the discount, extra charge and note.": "Add an amount, or clear the discount, extra charge and note.",
+  "Percentages must sum to 100% (now {{sum}}%).": "Percentages must sum to 100% (now {{sum}}%).",
+  "The year built must be between 1800 and 2099.": "The year built must be between 1800 and 2099.",
+  "Total floors must be at least 1.": "Total floors must be at least 1.",
+  "This expense has {{count}} months of recorded charges._one": "This expense has {{count}} month of recorded charges.",
+  "{{total}} € ÷ {{count}} units = {{share}} €_one": "{{total}} € ÷ {{count}} unit = {{share}} €",
+  "vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one": "vacant-unit share: {{pool}} € ÷ {{count}} unit = {{share}} €",
+  "{{count}} need assignment": "{{count}} need assignment",
+  "{{count}} need assignment_one": "{{count}} needs assignment",
+  "{{count}} ready": "{{count}} ready",
+  "{{count}} ready_one": "{{count}} ready"
 }

@@ -556,7 +556,7 @@
   "Ok": "Ok",
   "One more step, tell us who will rent the properties": "Ein letzter Schritt, sagen Sie uns wer die Grundstücke mieten wird",
   "One-time": "Einmalig",
-  "One-time charge, not included in monthly rent calculations.": "One-time charge, not included in monthly rent calculations.",
+  "One-time charge: it goes on the rent of its own month only.": "Einmalige Belastung: Sie wird nur auf die Miete des eigenen Monats gebucht.",
   "Only images or pdf are accepted.": "Es werden nur Bilder oder PDFs akzeptiert.",
   "Open": "Öffnen",
   "Optional": "Optional",
@@ -1397,5 +1397,15 @@
   "{{count}} of {{total}} files failed; review errors below": "{{count}} von {{total}} Dateien fehlgeschlagen; Fehler unten prüfen",
   "Add an amount, or clear the discount, extra charge and note.": "Geben Sie einen Betrag ein oder löschen Sie Rabatt, Zusatzbelastung und Mitteilung.",
   "Name is required": "Der Name ist erforderlich",
-  "Postal code must be 5 digits": "Die Postleitzahl muss aus 5 Ziffern bestehen"
+  "Postal code must be 5 digits": "Die Postleitzahl muss aus 5 Ziffern bestehen",
+  "Percentages must sum to 100% (now {{sum}}%).": "Die Prozentsätze müssen zusammen 100% ergeben (derzeit {{sum}}%).",
+  "The year built must be between 1800 and 2099.": "Das Baujahr muss zwischen 1800 und 2099 liegen.",
+  "Total floors must be at least 1.": "Die Gesamtzahl der Stockwerke muss mindestens 1 betragen.",
+  "This expense has {{count}} months of recorded charges._one": "Diese Ausgabe hat {{count}} Monat erfasster Belastungen.",
+  "{{total}} € ÷ {{count}} units = {{share}} €_one": "{{total}} € ÷ {{count}} Einheit = {{share}} €",
+  "vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one": "Anteil der leeren Einheit: {{pool}} € ÷ {{count}} Einheit = {{share}} €",
+  "{{count}} need assignment": "{{count}} Zuordnung erforderlich",
+  "{{count}} need assignment_one": "{{count}} Zuordnung erforderlich",
+  "{{count}} ready": "{{count}} bereit",
+  "{{count}} ready_one": "{{count}} bereit"
 }

@@ -556,7 +556,7 @@
   "Ok": "Ok",
   "One more step, tell us who will rent the properties": "Mais um passo, diga-nos quem vai alugar os imóveis",
   "One-time": "Único",
-  "One-time charge, not included in monthly rent calculations.": "One-time charge, not included in monthly rent calculations.",
+  "One-time charge: it goes on the rent of its own month only.": "Cobrança única: entra apenas no aluguel do próprio mês.",
   "Only images or pdf are accepted.": "Apenas imagens ou PDFs são aceitos.",
   "Open": "Abrir",
   "Optional": "Opcional",
@@ -1397,5 +1397,15 @@
   "{{count}} of {{total}} files failed; review errors below": "{{count}} de {{total}} arquivos falharam; veja os erros abaixo",
   "Add an amount, or clear the discount, extra charge and note.": "Informe um valor, ou apague o desconto, a cobrança adicional e a nota.",
   "Name is required": "O nome é obrigatório",
-  "Postal code must be 5 digits": "O código postal deve ter 5 dígitos"
+  "Postal code must be 5 digits": "O código postal deve ter 5 dígitos",
+  "Percentages must sum to 100% (now {{sum}}%).": "As porcentagens devem somar 100% (agora {{sum}}%).",
+  "The year built must be between 1800 and 2099.": "O ano de construção deve estar entre 1800 e 2099.",
+  "Total floors must be at least 1.": "O total de andares deve ser pelo menos 1.",
+  "This expense has {{count}} months of recorded charges._one": "Esta despesa tem {{count}} mês de cobranças registradas.",
+  "{{total}} € ÷ {{count}} units = {{share}} €_one": "{{total}} € ÷ {{count}} unidade = {{share}} €",
+  "vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one": "parcela da unidade vaga: {{pool}} € ÷ {{count}} unidade = {{share}} €",
+  "{{count}} need assignment": "{{count}} precisam de atribuição",
+  "{{count}} need assignment_one": "{{count}} precisa de atribuição",
+  "{{count}} ready": "{{count}} prontos",
+  "{{count}} ready_one": "{{count}} pronto"
 }

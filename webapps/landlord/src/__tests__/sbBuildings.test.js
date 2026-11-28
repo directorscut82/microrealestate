@@ -3,10 +3,15 @@ import path from 'path';
 import transCore from 'next-translate/lib/cjs/transCore';
 import i18nConfig from '../../i18n';
 import { formatDecimal } from '../utils/numberformat';
+import { buildSchema } from '../components/buildings/BuildingForm';
 import {
   baseSchema as contractorSchema,
   contractorSaveErrorKey
 } from '../components/buildings/ContractorList';
+import {
+  allocationsErrorText,
+  expenseSchema
+} from '../components/buildings/ExpenseFormDialog';
 
 // ORDER SB — the buildings screens' wording. Part 1: Greek the app already has,
 // shown where it was not (four messages printed without t(), a contractor's ΑΦΜ,
@@ -188,5 +193,250 @@ describe('A-25f (buildings) — an empty amount input shows zero the way the org
     const code = src(file);
     expect(/placeholder="0\.00"/.test(code)).toBe(false);
     expect(/placeholder=\{formatDecimal\(/.test(code)).toBe(true);
+  });
+});
+
+// ───────────────────────── Part 2 — the wording the owner approved (sheet 1) ─────────────────────────
+
+// The owner's Greek, character for character. A change here is a change of the approved text.
+const APPROVED_EL = {
+  'Percentages must sum to 100% (now {{sum}}%).':
+    'Τα ποσοστά πρέπει να αθροίζουν 100% (τώρα {{sum}}%).',
+  'The year built must be between 1800 and 2099.':
+    'Το έτος κατασκευής πρέπει να είναι από 1800 έως 2099.',
+  'Total floors must be at least 1.':
+    'Οι συνολικοί όροφοι πρέπει να είναι τουλάχιστον 1.',
+  'This expense has {{count}} months of recorded charges._one':
+    'Αυτή η δαπάνη έχει {{count}} μήνα καταγεγραμμένων χρεώσεων.',
+  '{{total}} € ÷ {{count}} units = {{share}} €_one':
+    '{{total}} € ÷ {{count}} μονάδα = {{share}} €',
+  'vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one':
+    'μερίδιο κενής μονάδας: {{pool}} € ÷ {{count}} μονάδα = {{share}} €',
+  '{{count}} need assignment': '{{count}} χρειάζονται αντιστοίχιση',
+  '{{count}} need assignment_one': '{{count}} χρειάζεται αντιστοίχιση',
+  '{{count}} ready': '{{count}} έτοιμοι',
+  '{{count}} ready_one': '{{count}} έτοιμος',
+  '{{saved}} of {{total}} bills saved. {{failed}} could not be saved (already exist or invalid).':
+    'Αποθηκεύτηκαν: {{saved}} από {{total}}. Δεν αποθηκεύτηκαν: {{failed}} (υπάρχουν ήδη ή είναι άκυροι).',
+  'One-time charge: it goes on the rent of its own month only.':
+    'Εφάπαξ χρέωση: μπαίνει στο ενοίκιο μόνο του μήνα της.'
+};
+const OLD_ONE_OFF_KEY =
+  'One-time charge, not included in monthly rent calculations.';
+const placeholders = (text) => (text.match(/\{\{\w+\}\}/g) || []).sort();
+
+describe('the approved wording is in the Greek file, and every language has the key', () => {
+  it.each(Object.entries(APPROVED_EL))('el «%s»', (key, greek) => {
+    expect(dict.el[key]).toBe(greek);
+  });
+
+  it.each(Object.keys(APPROVED_EL))(
+    '«%s» exists in all six languages, with the same placeholders',
+    (key) => {
+      const base = key.replace(/_one$/, '');
+      for (const l of LOCALES) {
+        expect(typeof dict[l][key]).toBe('string');
+        expect(dict[l][key].trim()).not.toBe('');
+        expect(placeholders(dict[l][key])).toEqual(placeholders(base));
+      }
+    }
+  );
+
+  it('the one-off hint carries its new English sentence as the key, and the old key is gone everywhere', () => {
+    const key = 'One-time charge: it goes on the rent of its own month only.';
+    expect(dict.en[key]).toBe(key);
+    for (const l of LOCALES) {
+      expect(OLD_ONE_OFF_KEY in dict[l]).toBe(false);
+      expect(dict[l][key]).not.toBe(OLD_ONE_OFF_KEY);
+    }
+    const code = src('ExpenseList.js');
+    expect(code.includes(`t('${key}')`)).toBe(true);
+    expect(code.includes(OLD_ONE_OFF_KEY)).toBe(false);
+  });
+});
+
+describe('B-05b — percentages that do not add up', () => {
+  const unit = (n, value) => ({ propertyId: `unit-${n}`, value });
+  const expense = (values) => ({
+    name: 'ΔΟΚΙΜΗ ΑΛΦΑ',
+    type: 'heating',
+    amount: 100,
+    allocationMethod: 'custom_percentage',
+    isRecurring: true,
+    customAllocations: values.map((v, i) => unit(i, v))
+  });
+  const KEY = 'Percentages must sum to 100% (now {{sum}}%).';
+  const issues = (values) => {
+    const r = expenseSchema.safeParse(expense(values));
+    return r.success ? [] : r.error.issues;
+  };
+
+  it('30/30/30 is refused with the key — not a sentence built in code', () => {
+    const found = issues([30, 30, 30]);
+    expect(found).toHaveLength(1);
+    expect(found[0].message).toBe(KEY);
+    expect(found[0].path).toEqual(['customAllocations']);
+  });
+
+  it('100 (within a cent) is accepted', () => {
+    expect(issues([50, 30, 20])).toEqual([]);
+    expect(issues([33.33, 33.33, 33.34])).toEqual([]);
+  });
+
+  it('the screen reads «τώρα 90,0%» in Greek, with the decimal comma', () => {
+    const allocations = [{ value: '30' }, { value: '30' }, { value: '30' }];
+    expect(allocationsErrorText(tFor('el'), 'el', KEY, allocations)).toBe(
+      'Τα ποσοστά πρέπει να αθροίζουν 100% (τώρα 90,0%).'
+    );
+  });
+
+  it('one decimal, as the locale writes it', () => {
+    const allocations = [{ value: 33.3 }, { value: '33,3'.replace(',', '.') }, { value: 0 }];
+    expect(allocationsErrorText(tFor('el'), 'el', KEY, allocations)).toBe(
+      'Τα ποσοστά πρέπει να αθροίζουν 100% (τώρα 66,6%).'
+    );
+    expect(allocationsErrorText(tFor('en'), 'en', KEY, allocations)).toBe(
+      'Percentages must sum to 100% (now 66.6%).'
+    );
+  });
+
+  it('other messages pass through, an absent message is empty', () => {
+    expect(
+      allocationsErrorText(tFor('el'), 'el', 'Pick a unit to bill', [])
+    ).toBe(dict.el['Pick a unit to bill']);
+    expect(allocationsErrorText(tFor('el'), 'el', undefined, [])).toBe('');
+  });
+
+  it('the allocations table shows it through the helper; no sentence is built in code', () => {
+    const code = src('ExpenseFormDialog.js');
+    expect(/\{allocationsErrorText\(\s*t,\s*locale,/.test(code)).toBe(true);
+    expect(/currently \$\{/.test(code)).toBe(false);
+  });
+});
+
+describe('B-05e / B-05f — year built and floors are refused in the form', () => {
+  const YEAR = 'The year built must be between 1800 and 2099.';
+  const FLOORS = 'Total floors must be at least 1.';
+  const form = (extra) => ({
+    name: 'ΔΟΚΙΜΗ ΑΛΦΑ',
+    atakPrefix: '123456',
+    hasElevator: false,
+    hasCentralHeating: false,
+    address: { street1: 'ΟΔΟΣ ΑΛΦΑ 1', city: 'ΠΟΛΗ ΑΛΦΑ', zipCode: '10000' },
+    ...extra
+  });
+  const issuesOn = (field, value) => {
+    const r = buildSchema().safeParse(form({ [field]: value }));
+    return r.success ? [] : r.error.issues.filter((i) => i.path[0] === field);
+  };
+
+  it.each([1700, '1700', '1799', 2100, '2100', 0, '0', 'abc'])(
+    'a year built of %p is refused under the field',
+    (value) => {
+      const found = issuesOn('yearBuilt', value);
+      expect(found).toHaveLength(1);
+      expect(found[0].message).toBe(YEAR);
+    }
+  );
+
+  it.each([1800, '1800', 2099, '2099', 1975, '', undefined])(
+    'a year built of %p is accepted',
+    (value) => {
+      expect(issuesOn('yearBuilt', value)).toEqual([]);
+    }
+  );
+
+  it.each([0, '0', -1, '-3', '0.5'])(
+    'a floor count of %p is refused under the field',
+    (value) => {
+      const found = issuesOn('totalFloors', value);
+      expect(found).toHaveLength(1);
+      expect(found[0].message).toBe(FLOORS);
+    }
+  );
+
+  it.each([1, '1', '12', 200, '', undefined])(
+    'a floor count of %p is accepted',
+    (value) => {
+      expect(issuesOn('totalFloors', value)).toEqual([]);
+    }
+  );
+
+  it('the form prints both under their fields, through t()', () => {
+    const code = src('BuildingForm.js');
+    expect(/\{t\(errors\.yearBuilt\.message\)\}/.test(code)).toBe(true);
+    expect(/\{t\(errors\.totalFloors\.message\)\}/.test(code)).toBe(true);
+  });
+});
+
+describe('a count of one is written in the singular (next-translate\'s own plural lookup, over the Greek file)', () => {
+  const el = tFor('el');
+
+  it('B-14a — the delete dialog', () => {
+    const key = 'This expense has {{count}} months of recorded charges.';
+    expect(el(key, { count: 1 })).toBe(
+      'Αυτή η δαπάνη έχει 1 μήνα καταγεγραμμένων χρεώσεων.'
+    );
+    expect(el(key, { count: 5 })).toBe(
+      'Αυτή η δαπάνη έχει 5 μήνες καταγεγραμμένων χρεώσεων.'
+    );
+  });
+
+  it('B-14b — the charge line, and its vacant-unit twin', () => {
+    const key = '{{total}} € ÷ {{count}} units = {{share}} €';
+    const q = { total: '50,00', share: '50,00' };
+    expect(el(key, { ...q, count: 1 })).toBe('50,00 € ÷ 1 μονάδα = 50,00 €');
+    expect(el(key, { ...q, count: 3 })).toBe('50,00 € ÷ 3 μονάδες = 50,00 €');
+    const twin = 'vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €';
+    const p = { pool: '50,00', share: '50,00' };
+    expect(el(twin, { ...p, count: 1 })).toBe(
+      'μερίδιο κενής μονάδας: 50,00 € ÷ 1 μονάδα = 50,00 €'
+    );
+    expect(el(twin, { ...p, count: 3 })).toBe(
+      'μερίδιο κενής μονάδας: 50,00 € ÷ 3 μονάδες = 50,00 €'
+    );
+  });
+
+  it('B-14c — «need assignment»', () => {
+    expect(el('{{count}} need assignment', { count: 1 })).toBe(
+      '1 χρειάζεται αντιστοίχιση'
+    );
+    expect(el('{{count}} need assignment', { count: 2 })).toBe(
+      '2 χρειάζονται αντιστοίχιση'
+    );
+  });
+
+  it('B-14e — «ready»', () => {
+    expect(el('{{count}} ready', { count: 1 })).toBe('1 έτοιμος');
+    expect(el('{{count}} ready', { count: 2 })).toBe('2 έτοιμοι');
+  });
+
+  it('B-14d — the import summary no longer leans on a count being one', () => {
+    expect(
+      el(
+        '{{saved}} of {{total}} bills saved. {{failed}} could not be saved (already exist or invalid).',
+        { saved: 0, total: 1, failed: 1 }
+      )
+    ).toBe('Αποθηκεύτηκαν: 0 από 1. Δεν αποθηκεύτηκαν: 1 (υπάρχουν ήδη ή είναι άκυροι).');
+  });
+
+  it('the screens hand the count to t() — not beside it', () => {
+    const imp = src('BillImportDialog.js');
+    expect(
+      /t\(\s*'\{\{count\}\} ready',\s*\{\s*count:\s*confirmableCount\s*\}\s*\)/.test(imp)
+    ).toBe(true);
+    expect(
+      /t\(\s*'\{\{count\}\} need assignment',\s*\{\s*count:\s*unassignedCount\s*\}\s*\)/.test(imp)
+    ).toBe(true);
+    expect(/\{confirmableCount\} \{t\(/.test(imp)).toBe(false);
+    expect(/\{unassignedCount\} \{t\(/.test(imp)).toBe(false);
+    expect(
+      /t\(\s*'This expense has \{\{count\}\} months of recorded charges\.',\s*\{\s*count:/.test(
+        src('ExpenseList.js')
+      )
+    ).toBe(true);
+    const panel = src('BuildingExpensePanel.js');
+    expect(/\{\{total\}\} € ÷ \{\{count\}\} units = \{\{share\}\} €',\s*\{[^}]*count: basis\.count/.test(panel)).toBe(true);
+    expect(/vacant-unit share: \{\{pool\}\} € ÷ \{\{count\}\} units = \{\{share\}\} €',\s*\{[^}]*count: basis\.count/.test(panel)).toBe(true);
   });
 });

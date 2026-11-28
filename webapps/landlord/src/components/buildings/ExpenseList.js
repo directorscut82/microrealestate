@@ -271,7 +271,7 @@ export default function ExpenseList({ building, onAddRepair }) {
                           ? t('Fixed amount charged automatically every month.')
                           : expense.isRecurring
                             ? t('Variable expense — enter actual amounts each month via Monthly Statement.')
-                            : t('One-time charge, not included in monthly rent calculations.')}
+                            : t('One-time charge: it goes on the rent of its own month only.')}
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>

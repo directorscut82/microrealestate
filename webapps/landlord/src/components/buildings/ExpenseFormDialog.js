@@ -11,7 +11,14 @@ import {
   SelectTrigger,
   SelectValue
 } from '../ui/select';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -23,6 +30,8 @@ import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
 import { isVariableExpense } from '../../utils/variableExpense';
+import { StoreContext } from '../../store';
+import { formatDecimal } from '../../utils/numberformat';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
@@ -74,7 +83,7 @@ const expenseSchema = z
       if (Math.abs(sum - 100) > 0.01) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `Percentages must sum to 100% (currently ${sum.toFixed(1)}%)`,
+          message: 'Percentages must sum to 100% (now {{sum}}%).',
           path: ['customAllocations']
         });
       }
@@ -142,6 +151,19 @@ const expenseSchema = z
       });
     }
   });
+
+const allocationsSum = (allocations) =>
+  (allocations || []).reduce((s, a) => s + (Number(a?.value) || 0), 0);
+
+// The zod resolver keeps an issue's message and type only, so the sum cannot ride
+// with «Percentages must sum to 100% (now {{sum}}%).» — it is read back from the
+// form when the message is shown.
+function allocationsErrorText(t, locale, message, allocations) {
+  if (!message) return '';
+  return t(message, {
+    sum: formatDecimal(locale, allocationsSum(allocations), 1)
+  });
+}
 
 const expenseTypes = [
   { id: 'heating', labelId: 'Heating' },
@@ -423,6 +445,8 @@ function UnitAllocationRow({ unit, occupant, index, register, method, t }) {
 // _id) so the caller can auto-select it. ExpenseList does not pass it → no-op.
 function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
   const { t } = useTranslation('common');
+  const store = useContext(StoreContext);
+  const locale = store?.organization?.selected?.locale;
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(false);
   const buildingId = building?._id;
@@ -1099,8 +1123,13 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                 </Label>
                 {errors.customAllocations && (
                   <p className="text-sm text-destructive">
-                    {errors.customAllocations.message ||
-                      errors.customAllocations.root?.message}
+                    {allocationsErrorText(
+                      t,
+                      locale,
+                      errors.customAllocations.message ||
+                        errors.customAllocations.root?.message,
+                      watch('customAllocations')
+                    )}
                   </p>
                 )}
                 <div className="border rounded-md p-3 max-h-64 overflow-y-auto">
@@ -1282,6 +1311,8 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
 }
 
 export {
+  allocationsErrorText,
+  expenseSchema,
   ExpenseFormDialog,
   expenseTypes,
   allocationMethods,

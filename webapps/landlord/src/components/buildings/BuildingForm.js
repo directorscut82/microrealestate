@@ -38,9 +38,15 @@ const ATAK_PREFIX_REGEX = /^[0-9]{6}$/;
 // matters on the EDIT form: existing buildings already hold an empty zipCode, and
 // a bare .refine() would have made them unsavable until refilled.
 //
+// yearBuilt and totalFloors carry the server's own bounds (buildingmanager.ts
+// validateFiniteNumber: 1800–2099, and at least 1) so a landlord is told under the
+// field, not by a toast with the server's English.
+const isYearBuilt = (v) => Number(v) >= 1800 && Number(v) <= 2099;
+const isFloorCount = (v) => Number(v) >= 1;
+
 // Built per-building rather than as a module constant so the ΑΤΑΚ-prefix rule can
 // grandfather `currentAtakPrefix` — see the atakPrefix field below.
-const buildSchema = (currentAtakPrefix) =>
+export const buildSchema = (currentAtakPrefix) =>
   z.object({
     name: z.string().trim().min(1),
     description: z.string().optional(),
@@ -59,8 +65,18 @@ const buildSchema = (currentAtakPrefix) =>
           (!!currentAtakPrefix && v === String(currentAtakPrefix).trim()),
         { message: 'ATAK prefix must be exactly 6 digits' }
       ),
-    yearBuilt: z.union([z.string(), z.number()]).optional(),
-    totalFloors: z.union([z.string(), z.number()]).optional(),
+    yearBuilt: z
+      .union([z.string(), z.number()])
+      .optional()
+      .refine(optionalFormat(isYearBuilt), {
+        message: 'The year built must be between 1800 and 2099.'
+      }),
+    totalFloors: z
+      .union([z.string(), z.number()])
+      .optional()
+      .refine(optionalFormat(isFloorCount), {
+        message: 'Total floors must be at least 1.'
+      }),
     hasElevator: z.boolean(),
     hasCentralHeating: z.boolean(),
     heatingType: z.string().optional(),
@@ -274,6 +290,11 @@ export default function BuildingForm({ building, onSubmit }) {
           <div className="space-y-2 flex-1">
             <Label htmlFor="yearBuilt">{t('Year Built')}</Label>
             <Input id="yearBuilt" type="number" {...register('yearBuilt')} />
+            {errors.yearBuilt && (
+              <p className="text-sm text-destructive">
+                {t(errors.yearBuilt.message)}
+              </p>
+            )}
           </div>
           <div className="space-y-2 flex-1">
             <Label htmlFor="totalFloors">{t('Total Floors')}</Label>
@@ -282,6 +303,11 @@ export default function BuildingForm({ building, onSubmit }) {
               type="number"
               {...register('totalFloors')}
             />
+            {errors.totalFloors && (
+              <p className="text-sm text-destructive">
+                {t(errors.totalFloors.message)}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-4 mt-4">

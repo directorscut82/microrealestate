@@ -1535,13 +1535,13 @@ export default function BillImportDialog({ open, setOpen, building }) {
                   {confirmableCount > 0 && (
                     <Badge variant="default" className="gap-1">
                       <LuCheckCircle className="size-3" />
-                      {confirmableCount} {t('ready')}
+                      {t('{{count}} ready', { count: confirmableCount })}
                     </Badge>
                   )}
                   {unassignedCount > 0 && (
                     <Badge variant="secondary" className="gap-1">
                       <LuAlertTriangle className="size-3" />
-                      {unassignedCount} {t('need assignment')}
+                      {t('{{count}} need assignment', { count: unassignedCount })}
                     </Badge>
                   )}
                   {failedCount > 0 && (
