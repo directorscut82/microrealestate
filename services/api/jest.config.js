@@ -6,6 +6,11 @@ export default {
   extensionsToTreatAsEsm: ['.ts'],
   testMatch: ['**/src/**/__tests__/**/*.test.js'],
   moduleFileExtensions: ['ts', 'js', 'cjs', 'json'],
+  // Some forty suites import a manager in a beforeAll (seconds of module loading).
+  // With jest's default of 5 s, a busy machine turned that into «Exceeded timeout
+  // of 5000 ms for a hook» in a suite that had nothing wrong: one such false red
+  // cost a 33-minute check on 2026-11-28. A test that really hangs still fails.
+  testTimeout: 30000,
   moduleNameMapper: {
     // winston / express-winston / jsonwebtoken are mocked. This package is
     // `type: module`, so a `.js` manual mock is loaded as ESM — and the REAL

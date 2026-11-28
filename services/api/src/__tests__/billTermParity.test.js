@@ -25,7 +25,10 @@ import {
   billTermFitsExpense as serverFits,
   computeChargeTerm as serverChargeTerm
 } from '@microrealestate/common/dist/utils/billterm.js';
-import CASES from '@microrealestate/common/dist/utils/billterm.cases.json';
+// The table is read from the SOURCES, not from dist: nothing in the build copies a
+// .json there (tsc does not, and `clean` wipes a hand-made copy), so a fresh
+// checkout or a clean build failed this suite with «Cannot find module».
+import CASES from '../../../common/src/utils/billterm.cases.json';
 
 // ESM suite — `require` is not defined here (this file is loaded by
 // --experimental-vm-modules). The browser copy is exercised by the landlord-side
