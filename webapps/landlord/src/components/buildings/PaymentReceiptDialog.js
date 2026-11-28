@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import FileDropZone from '../ui/file-drop-zone';
+import { greekReasonOf } from '../../utils/serverReason';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import moment from 'moment';
@@ -371,7 +372,11 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       setState('preview');
     } catch (error) {
       console.error('Payment receipt parse error:', error);
-      toast.error(t('Failed to parse payment receipts'));
+      // «Ο συνολικός όγκος των αρχείων υπερβαίνει τα 45MB…»: the server says it in Greek
+      toast.error(
+        greekReasonOf(error, { statuses: [413, 422] }) ||
+          t('Failed to parse payment receipts')
+      );
       setState('idle');
     }
   }, [files, t]);
@@ -518,7 +523,12 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       // as unpaid until the next refetch, which invites the landlord to record
       // them a second time. Invalidate on the failure path too.
       invalidateMoneySurfaces();
-      toast.error(t('Failed to confirm payment'));
+      // The server says in Greek what is wrong with a receipt (no amount, a wrong RF
+      // code or IBAN, a repair with no cost, a bill that is gone): show that.
+      toast.error(
+        greekReasonOf(error, { statuses: [404, 422] }) ||
+          t('Failed to confirm payment')
+      );
       setState('preview');
     }
   }, [

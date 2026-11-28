@@ -169,6 +169,13 @@ function Tenant() {
               return toast.error(apiMessage || t('Tenant name is missing'));
             case 403:
               return toast.error(t('You are not allowed to update the tenant'));
+            case 409:
+              // saved in another window meanwhile (the server's version check)
+              return toast.error(
+                t(
+                  'This tenant was changed by another window. Reload the page and try again.'
+                )
+              );
             default:
               return toast.error(t('Something went wrong'));
           }

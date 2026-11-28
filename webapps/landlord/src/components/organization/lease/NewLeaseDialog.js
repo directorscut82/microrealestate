@@ -139,7 +139,9 @@ export default function NewLeaseDialog({ open, setOpen }) {
               <Label htmlFor="name">{t('Name')}</Label>
               <Input id="name" {...register('name')} />
               {errors.name && (
-                <p className="text-sm text-destructive">{errors.name.message}</p>
+                <p className="text-sm text-destructive">
+                  {t(errors.name.message)}
+                </p>
               )}
             </div>
             <div className="sm:flex sm:gap-2">
@@ -153,7 +155,7 @@ export default function NewLeaseDialog({ open, setOpen }) {
                 />
                 {errors.numberOfTerms && (
                   <p className="text-sm text-destructive">
-                    {errors.numberOfTerms.message}
+                    {t(errors.numberOfTerms.message)}
                   </p>
                 )}
               </div>

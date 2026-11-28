@@ -8,8 +8,8 @@
 // own message.
 const GREEK = /[\u0370-\u03FF]/;
 
-export function greekReasonOf(error) {
-  if (error?.response?.status !== 422) {
+export function greekReasonOf(error, { statuses = [422] } = {}) {
+  if (!statuses.includes(error?.response?.status)) {
     return null;
   }
   const data = error.response.data;

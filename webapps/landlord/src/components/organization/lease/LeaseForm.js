@@ -122,7 +122,9 @@ export default function LeaseForm({ lease, leases, onSubmit }) {
           <Label htmlFor="name">{t('Name')}</Label>
           <Input id="name" {...register('name')} />
           {errors.name && (
-            <p className="text-sm text-destructive">{errors.name.message}</p>
+            <p className="text-sm text-destructive">
+              {t(errors.name.message)}
+            </p>
           )}
         </div>
         <div className="space-y-2 mt-2">
@@ -161,7 +163,9 @@ export default function LeaseForm({ lease, leases, onSubmit }) {
               {...register('numberOfTerms')}
             />
             {errors.numberOfTerms && (
-              <p className="text-sm text-destructive">{errors.numberOfTerms.message}</p>
+              <p className="text-sm text-destructive">
+                {t(errors.numberOfTerms.message)}
+              </p>
             )}
           </div>
         </div>
