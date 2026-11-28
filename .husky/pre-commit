@@ -7,4 +7,7 @@ if [ -z "$PII_SCAN_SKIP" ]; then
   node scripts/scan-pii.mjs || exit 1
 fi
 
-yarn lint
+# Lint what this commit touches: the workspaces that hold a staged file, and the
+# whole monorepo as soon as shared code or a root config is staged. (`yarn lint` on
+# everything took 1m45s on every commit; CI still runs it on every push: nas-lint.yml.)
+node scripts/lint-changed.mjs

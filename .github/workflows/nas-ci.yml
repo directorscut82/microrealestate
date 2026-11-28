@@ -1,7 +1,21 @@
 name: NAS Branch CI
 
-# Builds Docker images for the nas branch. Tagged :nas (always latest build)
-# and :nas-<sha> (pinned to commit SHA for rollback).
+# Builds the Docker images of the nas branch, tagged :nas (always the latest
+# build) and :nas-<sha> (pinned to the commit SHA, for rollback).
+#
+# Since 2026-11-28 a push builds ONLY the images whose sources changed. Until then
+# every push rebuilt all ten, after waiting three minutes for lint: about six
+# minutes for one word in a locale file. Now:
+#   - `plan` decides (scripts/ci-images.mjs): it compares this commit with the commit
+#     each published :nas image was built from, over the files that image's
+#     Dockerfile copies;
+#   - the builds start right after `plan`. They no longer wait for lint, which has
+#     its own workflow (nas-lint.yml): the commit hook has linted the commit already,
+#     and this workflow is finished as soon as the images are published;
+#   - an image that is not rebuilt still gets its :nas-<sha> tag, so every pushed
+#     commit keeps a complete pinned set for rollback.
+# What `plan` cannot see is a change of HOW images are built (this file, a build
+# argument). After one, run this workflow by hand with "all" ticked.
 
 on:
   push:
@@ -13,69 +27,52 @@ on:
   # only trigger there was no way to start CI for an already-pushed commit short of
   # an empty commit. workflow_dispatch makes that recoverable.
   workflow_dispatch:
+    inputs:
+      all:
+        description: Build every image, also those whose sources did not change
+        type: boolean
+        default: false
+
+# One run at a time, in the order they were pushed: two runs publishing :nas side by
+# side could leave the OLDER build as the latest. (This replaces the third-party
+# queue action and the job that ran it. It is also why lint is not a job here: the
+# next push would wait three minutes for the lint of this one.)
+concurrency:
+  group: nas-ci
+  cancel-in-progress: false
 
 jobs:
-  setup:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      build: ${{ steps.plan.outputs.build }}
+      unchanged: ${{ steps.plan.outputs.unchanged }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # the plan compares this commit with the commits the published images
+          # were built from, so it needs them
+          fetch-depth: 0
 
-      - name: Queue workflow if already running
-        uses: ahmadnassri/action-workflow-queue@v1
-
-  lint:
-    runs-on: ubuntu-latest
-    needs: setup
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: yarn
-
-      - name: Lint
-        run: yarn lint
+      - name: Which images does this commit change
+        id: plan
+        env:
+          BUILD_ALL: ${{ inputs.all }}
+        run: node scripts/ci-images.mjs plan
 
   build-push-images:
     permissions:
       contents: read
       packages: write
     runs-on: ubuntu-latest
-    needs: lint
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       matrix:
-        include:
-          - appname: gateway
-            image: ghcr.io/${{ github.repository }}/gateway
-            dockerfile: services/gateway/Dockerfile
-          - appname: api
-            image: ghcr.io/${{ github.repository }}/api
-            dockerfile: services/api/Dockerfile
-          - appname: tenantapi
-            image: ghcr.io/${{ github.repository }}/tenantapi
-            dockerfile: services/tenantapi/Dockerfile
-          - appname: authenticator
-            image: ghcr.io/${{ github.repository }}/authenticator
-            dockerfile: services/authenticator/Dockerfile
-          - appname: pdfgenerator
-            image: ghcr.io/${{ github.repository }}/pdfgenerator
-            dockerfile: services/pdfgenerator/Dockerfile
-          - appname: emailer
-            image: ghcr.io/${{ github.repository }}/emailer
-            dockerfile: services/emailer/Dockerfile
-          - appname: voiceasr
-            image: ghcr.io/${{ github.repository }}/voiceasr
-            dockerfile: services/voiceasr/Dockerfile
-          - appname: resetservice
-            image: ghcr.io/${{ github.repository }}/resetservice
-            dockerfile: services/resetservice/Dockerfile
-          - appname: landlord-frontend
-            image: ghcr.io/${{ github.repository }}/landlord-frontend
-            dockerfile: webapps/landlord/Dockerfile
-          - appname: tenant-frontend
-            image: ghcr.io/${{ github.repository }}/tenant-frontend
-            dockerfile: webapps/tenant/Dockerfile
+        # [{ appname, image, dockerfile }] for the images to build
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Checkout
@@ -104,3 +101,31 @@ jobs:
             ${{ matrix.image }}:nas
             ${{ matrix.image }}:nas-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  pin-unchanged:
+    # The images this commit did not change keep their :nas build; give that build
+    # this commit's pinned tag too, without pulling or rebuilding anything.
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    needs: plan
+    if: needs.plan.outputs.unchanged != ''
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the unchanged images with this commit
+        env:
+          UNCHANGED: ${{ needs.plan.outputs.unchanged }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for app in $UNCHANGED; do
+            image="ghcr.io/$REPOSITORY/$app"
+            docker buildx imagetools create --tag "$image:nas-$SHA" "$image:nas"
+          done

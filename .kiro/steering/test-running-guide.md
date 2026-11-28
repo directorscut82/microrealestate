@@ -425,13 +425,15 @@ The mongo container ships mongo 4.4's legacy `mongo` CLI (not `mongosh`). Databa
 `yarn deploy:nas` is a foreground script that orchestrates merge-to-nas → push → CI wait → image pull → Portainer stack update → container revision verification. If you background it (`& yarn deploy:nas`), bash returns exit 0 the instant it backgrounds — the actual deploy may still be in CI wait for ~5 minutes. **Never run E2E against a stale revision.**
 
 ```bash
-# Always verify the running revision matches the commit you pushed:
-PT=$(cat .secrets/portainer-token)
-curl -s "http://192.168.0.96:9000/api/endpoints/3/docker/containers/json?all=true" -H "X-API-Key: $PT" \
-  | jq -r '.[] | select(.Names[0] | test("landlord-frontend|mre-api-1")) | "\(.Names[0]) \(.Labels."org.opencontainers.image.revision"[0:8])"'
+# Always verify the NAS runs what the commit you pushed builds (exit 0 = it does):
+node scripts/ci-images.mjs nas
 ```
 
-Both the API and frontend containers must be on the same revision before re-running tests.
+Since 2026-11-28 a push builds, and a deploy replaces, only the images whose sources changed, so
+the containers do NOT all carry the same revision label any more, and a container whose label is
+older than HEAD can be exactly up to date. Do not compare labels by eye: the command compares each
+container's revision with HEAD over the files its image's Dockerfile copies, and prints
+`<app> <revision> fresh|behind`. Every line must say `fresh` before re-running tests.
 
 ## Known stable failures — the list is STALE; re-measure before trusting it
 
@@ -581,7 +583,7 @@ Every tier deploys foreground (NOT backgrounded — `bash` returns exit 0 the mo
 
 1. **Build locally first.** `yarn workspace <package> build` for every package touched. Type errors and lint errors block deploy. No exceptions.
 2. **Deploy foreground.** `yarn deploy:nas` (no `&`). Wait for it to print the verification line.
-3. **Portainer revision check.** Run the revision-poll snippet in "Verifying a deploy actually landed" (above). Both the API and the frontend container must be on the commit you pushed before any test runs.
+3. **Portainer revision check.** `node scripts/ci-images.mjs nas` must exit 0 ("Verifying a deploy actually landed", above): every app container runs what the commit you pushed builds. The containers do not all carry that commit's label any more: only the images whose sources changed are rebuilt and replaced.
 4. **Tier-specific tests.** Per-entity validation: jest unit tests for the schema; UI test runs through the form; mongo readback to confirm the document state. Per-locale: `curl -s` the rendered URL, grep for the expected string. Per-format: run the validator with 3 valid + 5 invalid samples. Each tier's required tests are listed in the table below.
 5. **Lawnmower spec.** `e2e-playwright/tests/67_lawnmower_surface_sweep.spec.ts` — a broad sign-in-and-click-everywhere spec. Visits every top-level menu item, opens each "+" dialog, opens the first edit page for each entity. Asserts: no `{{...}}` template literals leak to DOM, no `lang="en"` on `/el/...` URLs, no console errors, no `500` responses, no broken images. **MUST pass after every tier deploy.** This is how we catch the "you fixed X but Y is now broken" class of regression.
 6. **Manual 5-minute browser drive.** Open `http://192.168.0.96:1350/landlord/`, sign in, navigate the surface that was changed AND two adjacent surfaces. Document what was clicked. Sign out, sign in as a fresh visitor on `/landlord/el/<...>`, repeat.

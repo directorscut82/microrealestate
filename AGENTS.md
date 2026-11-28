@@ -128,13 +128,18 @@ If a Playwright run leaves the realm dirty, fix it via mongo before re-running. 
 `yarn deploy:nas` runs in the foreground (CI-wait poll + image pull + Portainer stack update + container revision verification). When you `&` it to background, bash returns exit 0 the moment it backgrounds — the actual deploy is still running. Always verify by polling Portainer for the container revision instead of trusting the exit code:
 
 ```bash
-PT=$(cat .secrets/portainer-token)
-curl -s "http://192.168.0.96:9000/api/endpoints/3/docker/containers/json?all=true" -H "X-API-Key: $PT" \
-  | jq -r '.[] | select(.Names[0] | test("landlord-frontend")) | .Labels."org.opencontainers.image.revision"' \
-  | cut -c1-8
+node scripts/ci-images.mjs nas   # exit 0 = every app container runs what HEAD builds
 ```
 
-Run that to confirm NAS is on the commit you pushed BEFORE running tests.
+Run that to confirm the NAS runs the commit you pushed BEFORE running tests.
+
+**A container no longer has to CARRY the commit you pushed (since 2026-11-28).** A push builds,
+and a deploy replaces, only the images whose sources changed: after a change in the landlord app
+the other eight containers keep their older revision label and are up to date. Comparing labels
+with `git rev-parse HEAD` by eye will tell you a correct deploy failed; the command above compares
+each container's revision with HEAD over the files its image's Dockerfile copies. A change of HOW
+images are built (the workflow file, a build argument) is the one thing this cannot see: run the
+workflow by hand with "all" ticked.
 
 ### Current state (August 2, 2026)
 
@@ -321,7 +326,7 @@ For the complete endpoint reference, read `services/api/src/routes.ts` and the m
 
 **Yarn 3.3.0 (Berry)** with PnP disabled. Monorepo with Yarn Workspaces.
 
-**Pre-commit hook** (Husky): runs `yarn lint` which triggers ESLint + Prettier on staged files.
+**Pre-commit hook** (Husky): the PII scan of the staging area, then `scripts/lint-changed.mjs`: the `lint` script of the workspaces that hold a staged file. It widens to the whole monorepo when `types/`, `services/common/` or a root config is staged, and runs nothing for a commit of docs, scripts or specs. (`yarn lint` on everything took 1m45s on every commit; CI still runs it on every push: `nas-lint.yml`.)
 
 **ESLint config** (`.eslintrc.json`): `eslint:recommended` + `plugin:import/recommended` + `prettier`. Enforces sorted imports, single quotes, semicolons, unix line endings.
 
@@ -334,8 +339,8 @@ For the complete endpoint reference, read `services/api/src/routes.ts` and the m
 - `docker-compose.microservices.test.yml` — adds resetservice
 - `docker-compose.yml` — standalone with Caddy (auto HTTPS)
 
-**CI** — **four** workflows build the 9-image matrix (gateway, api, tenantapi, authenticator, pdfgenerator, emailer, resetservice, landlord-frontend, tenant-frontend); **three of them push to GHCR**:
-- `.github/workflows/nas-ci.yml` ("NAS Branch CI") — push to **`nas`** → lint → build & push `:nas` (always-latest) + `:nas-<sha>` (pinned for rollback). **This is the workflow that produces the images the NAS deploy pulls** (`scripts/deploy-nas.sh` waits on it).
+**CI** — **four** workflows build the image matrix (gateway, api, tenantapi, authenticator, pdfgenerator, emailer, resetservice, landlord-frontend, tenant-frontend; `nas-ci.yml` also builds voiceasr: ten); **three of them push to GHCR**:
+- `.github/workflows/nas-ci.yml` ("NAS Branch CI") — push to **`nas`** → `plan` (`scripts/ci-images.mjs`: which images' sources changed, read from each Dockerfile's COPY lines and compared with the commit the published `:nas` image was built from) → build & push ONLY those as `:nas` (always-latest) + `:nas-<sha>` (pinned for rollback); the unchanged images are re-tagged `:nas-<sha>` without a build. The full `yarn lint` of every push is its own workflow now (`.github/workflows/nas-lint.yml`) and gates nothing. **This is the workflow that produces the images the NAS deploy pulls** (`scripts/deploy-nas.sh` waits for the images it needs, not for the run).
 - `.github/workflows/ci.yml` — push to `master` → lint → build & push `:<sha>` + `:latest`. The fork strips upstream's deploy → health-check → Cypress E2E jobs.
 - `.github/workflows/release.yml` — on `release` → build & push `:<release-tag>` **and overwrite `:latest`**. Easy to miss when reasoning "only master and nas publish".
 - `.github/workflows/pr-ci.yml` — on `pull_request` → builds the same matrix with `push: false`; never publishes.

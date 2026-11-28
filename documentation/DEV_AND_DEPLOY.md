@@ -47,9 +47,10 @@ yarn deploy:nas
 
 The script asks two questions up-front and then does the rest:
 
-1. **Wait for CI to finish?** — polls GitHub Actions until images are built.
-2. **Redeploy the NAS stack?** — calls Portainer API to pull new images and
-   restart containers.
+1. **Wait for CI to finish?** — waits until GitHub Actions has published the
+   images this commit changes (lint has its own workflow and nothing waits for it).
+2. **Redeploy the NAS stack?** — calls Portainer API to pull those images and
+   replace their containers. The other containers are not touched.
 
 After you answer, the script:
 
@@ -58,11 +59,20 @@ After you answer, the script:
   (catches common mistakes — wrong image tags, missing secrets, dev-only
   services, etc.)
 - Merges `master` → `nas`
-- Pushes `nas` to GitHub (CI starts)
-- Waits for CI (if you said yes)
-- Calls Portainer API to redeploy (if you said yes)
-- Verifies the landlord endpoint returns 200
+- Pushes `nas` to GitHub. CI builds only the images whose sources changed
+  (`scripts/ci-images.mjs` reads the sources of each image from its Dockerfile):
+  one image for a change in the landlord app, none for documents or specs
+- Asks the NAS which containers are behind the pushed commit
+- Waits until CI has published the images of those (if you said yes)
+- Calls Portainer API to pull them and replace those containers (if you said yes)
+- Verifies that no container is behind any more, that the landlord endpoint
+  returns 200 and that the API answers (401 without a token). Either one silent
+  fails the deploy
 - Prints access URLs
+
+To ask at any time whether the NAS runs what your checkout builds:
+`node scripts/ci-images.mjs nas` (exit 0 = it does). The containers do not all
+carry the same revision label any more, and that is correct.
 
 > **About upstream updates.** The script does **not** pull from the upstream
 > `microrealestate/microrealestate` repo. This fork's git history was rewritten

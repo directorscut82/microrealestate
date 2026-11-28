@@ -335,8 +335,9 @@ for months, which is how `release.yml` overwriting `:latest` goes unnoticed). Ea
 parallel matrix: gateway, api, tenantapi, authenticator, pdfgenerator, emailer, resetservice,
 landlord-frontend, tenant-frontend.
 
-- `.github/workflows/nas-ci.yml` ("NAS Branch CI") — push to **`nas`** → lint → build/push tagged
-  `:nas` + `:nas-<sha>`. **This is the one the NAS deploy waits on and pulls from.**
+- `.github/workflows/nas-ci.yml` ("NAS Branch CI") — push to **`nas`** → `plan` (which images'
+  sources changed) → build/push ONLY those, tagged `:nas` + `:nas-<sha>`; lint is its own workflow
+  (`nas-lint.yml`). **This is the one the NAS deploy pulls from** (it waits for the images it needs).
 - `.github/workflows/ci.yml` — push to `master` → lint → build/push tagged `:<sha>` + `:latest`.
 - `.github/workflows/release.yml` — on `release` → build/push tagged `:<tag>` and **overwrites
   `:latest`**. Easy to miss when reasoning "only master and nas publish".

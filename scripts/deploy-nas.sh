@@ -6,9 +6,12 @@
 #   1. Asks upfront about CI wait and NAS redeploy
 #   2. Validates local state (clean tree, nas branch exists, compose file OK)
 #   3. Merges master -> nas (skipped when no local master exists — the normal case)
-#   4. Pushes nas to GitHub (triggers CI to build :nas images)
-#   5. Waits for CI to finish (if requested)
-#   6. Redeploys the Portainer stack (if requested)
+#   4. Pushes nas to GitHub (CI builds the :nas images whose sources changed)
+#   5. Compares the NAS containers with the pushed commit: which ones are behind
+#   6. Waits until CI has published the images of those (if requested)
+#   7. Pulls them and updates the Portainer stack (if requested). Only the
+#      containers that are behind are replaced: one for a change in the landlord
+#      app, none for a commit of documents or specs
 #
 # Note: upstream sync is NOT automated. This fork has rewritten commit history
 # (authorship rewrite), so upstream and this fork have unrelated git histories.
@@ -44,11 +47,12 @@ FORK="directorscut82/microrealestate"
 COMPOSE_FILE="docker-compose.nas.yml"
 GH_PAT_FILE=".secrets/github-pat"
 PORTAINER_TOKEN_FILE=".secrets/portainer-token"
-CI_POLL_INTERVAL=20       # seconds between CI status polls
-CI_MAX_WAIT=1800          # 30 min cap
+# The nine app containers of the NAS stack (container mre-<app>-1, image <app>:nas).
+# resetservice is intentionally absent (dev/CI only — see CLAUDE.md).
+APPS=(authenticator api gateway emailer pdfgenerator tenantapi voiceasr landlord-frontend tenant-frontend)
 
 # ---- sanity: required tools ----
-for cmd in git curl jq python3; do
+for cmd in git curl jq python3 node; do
   command -v "$cmd" >/dev/null || { err "missing required tool: $cmd"; exit 1; }
 done
 
@@ -146,162 +150,180 @@ git -c credential.helper='!f() { echo "username=directorscut82"; echo "password=
 NEW_SHA="$(git rev-parse HEAD)"
 ok "Pushed nas at commit $NEW_SHA"
 
-# ---- optional: wait for CI ----
-if [[ "$wait_ci" == "yes" ]]; then
-  info "Waiting for GitHub Actions to finish (this may take ~10 min)..."
-  sleep 10  # give CI a moment to register the push
+# ---- what does this commit change on the NAS? ----
+# Since 2026-11-28 a push builds only the images whose sources changed
+# (scripts/ci-images.mjs reads them from each Dockerfile), so a deploy waits for,
+# pulls and replaces only those. A container is up to date when no source of its
+# image differs between the commit it was built from and $NEW_SHA; it does not have
+# to carry $NEW_SHA itself any more.
 
-  elapsed=0
-  while (( elapsed < CI_MAX_WAIT )); do
-    run_json=$(curl -sS \
-      -H "Authorization: Bearer $GH_PAT" \
-      "https://api.github.com/repos/${FORK}/actions/runs?branch=nas&per_page=1&head_sha=${NEW_SHA}")
-    status=$(echo "$run_json" | jq -r '.workflow_runs[0].status // "queued"')
-    conclusion=$(echo "$run_json" | jq -r '.workflow_runs[0].conclusion // "null"')
-
-    if [[ "$status" == "completed" ]]; then
-      if [[ "$conclusion" == "success" ]]; then
-        ok "CI passed ✓"
-        break
-      else
-        err "CI failed with conclusion: $conclusion"
-        run_url=$(echo "$run_json" | jq -r '.workflow_runs[0].html_url // ""')
-        echo "  View: $run_url"
-        exit 1
-      fi
-    fi
-
-    printf "\r  status=%s (%ds elapsed)      " "$status" "$elapsed"
-    sleep $CI_POLL_INTERVAL
-    elapsed=$(( elapsed + CI_POLL_INTERVAL ))
-  done
-  echo
-
-  if (( elapsed >= CI_MAX_WAIT )); then
-    err "CI timeout after ${CI_MAX_WAIT}s"
+# Sets STALE to the apps whose container is not built from the sources of $NEW_SHA.
+# (ci-images.mjs asks Portainer for the revision each container was built from and
+# answers one "<app> <revision> fresh|behind" line per app; exit 0 = none behind,
+# 1 = some behind, anything else = it could not tell.)
+STALE=()
+find_stale() {
+  local verdicts status app revision state
+  verdicts="$(PORTAINER_URL="$PORTAINER_URL" PORTAINER_ENDPOINT_ID="$PORTAINER_ENDPOINT_ID" \
+    PORTAINER_TOKEN="$PORTAINER_TOKEN" node scripts/ci-images.mjs nas --at "$NEW_SHA" 2>/tmp/mre-deploy-nas.err)" \
+    && status=0 || status=$?
+  if (( status > 1 )) || [[ "$(echo "$verdicts" | grep -c .)" -ne ${#APPS[@]} ]]; then
+    err "Could not compare the containers of the NAS with ${NEW_SHA:0:8}:"
+    cat /tmp/mre-deploy-nas.err >&2
     exit 1
   fi
-else
-  warn "Skipping CI wait. Check status manually at:"
-  echo "  https://github.com/${FORK}/actions"
+  STALE=()
+  while read -r app revision state; do
+    [[ -n "$app" ]] || continue
+    if [[ "$state" == "fresh" ]]; then
+      printf "  %-20s ✓ %s\n" "$app" "${revision:0:8}"
+    else
+      printf "  %-20s ✗ %s is behind\n" "$app" "${revision:0:8}"
+      STALE+=("$app")
+    fi
+  done <<< "$verdicts"
+}
+
+info "Comparing the NAS containers with ${NEW_SHA:0:8}..."
+find_stale
+if (( ${#STALE[@]} == 0 )); then
+  ok "Every container is already built from these sources: nothing to build or replace"
+fi
+
+# ---- optional: wait for CI ----
+if (( ${#STALE[@]} > 0 )); then
+  if [[ "$wait_ci" == "yes" ]]; then
+    info "Waiting for GitHub Actions to publish: ${STALE[*]}"
+    GH_PAT="$GH_PAT" node scripts/ci-images.mjs wait --at "$NEW_SHA" "${STALE[@]}" || {
+      err "The images are not ready. Nothing was changed on the NAS."
+      exit 1
+    }
+    ok "Images published ✓"
+  else
+    warn "Skipping CI wait. Check status manually at:"
+    echo "  https://github.com/${FORK}/actions"
+  fi
 fi
 
 # ---- optional: redeploy NAS stack ----
 if [[ "$redeploy" == "yes" ]]; then
-  info "Redeploying NAS stack '$PORTAINER_STACK_NAME'..."
+  if (( ${#STALE[@]} > 0 )); then
+    info "Redeploying NAS stack '$PORTAINER_STACK_NAME': ${STALE[*]}"
 
-  # Find stack ID
-  stack_json=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" "$PORTAINER_URL/api/stacks")
-  stack_id=$(echo "$stack_json" | jq -r ".[] | select(.Name == \"$PORTAINER_STACK_NAME\") | .Id")
-  if [[ -z "$stack_id" || "$stack_id" == "null" ]]; then
-    err "Stack '$PORTAINER_STACK_NAME' not found in Portainer. Check name and try again."
-    exit 1
-  fi
-  ok "Found stack id=$stack_id"
-
-  # ---- explicit image pulls ----
-  # Portainer's PullImage:true flag is unreliable with mutable tags like :nas.
-  # The local Docker daemon may consider an existing :nas image "up to date"
-  # even when the remote SHA has changed, leaving the stack on a stale image.
-  # We pull each image explicitly via the Docker API to guarantee freshness.
-  info "Force-pulling all :nas images via Docker API..."
-  # NAS stack intentionally excludes resetservice (dev/CI only — see CLAUDE.md).
-  IMAGES=(authenticator api gateway emailer pdfgenerator tenantapi voiceasr landlord-frontend tenant-frontend)
-  for img in "${IMAGES[@]}"; do
-    pull_status=$(curl -sS -X POST \
-      -H "X-API-Key: $PORTAINER_TOKEN" \
-      "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/images/create?fromImage=ghcr.io/${FORK}/${img}&tag=nas" \
-      --max-time 180 2>&1 | tail -1)
-    if echo "$pull_status" | grep -qE 'Downloaded newer image|Image is up to date'; then
-      printf "  %-20s ✓\n" "$img"
-    else
-      err "Failed to pull $img:nas"
-      echo "$pull_status"
+    # Find stack ID
+    stack_json=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" "$PORTAINER_URL/api/stacks")
+    stack_id=$(echo "$stack_json" | jq -r ".[] | select(.Name == \"$PORTAINER_STACK_NAME\") | .Id")
+    if [[ -z "$stack_id" || "$stack_id" == "null" ]]; then
+      err "Stack '$PORTAINER_STACK_NAME' not found in Portainer. Check name and try again."
       exit 1
     fi
-  done
-  ok "All 9 images pulled"
+    ok "Found stack id=$stack_id"
 
-  # ---- Update the stack — Portainer will recreate containers using the pulled images ----
-  info "Updating stack (recreates containers)..."
-  compose_content=$(jq -Rs . < "$COMPOSE_FILE")
-  update_payload=$(jq -n --argjson content "$compose_content" \
-    '{StackFileContent: $content, Env: [], Prune: false, PullImage: true}')
+    # ---- explicit image pulls ----
+    # Portainer's PullImage:true flag is unreliable with mutable tags like :nas.
+    # The local Docker daemon may consider an existing :nas image "up to date"
+    # even when the remote SHA has changed, leaving the stack on a stale image.
+    # We pull each image explicitly via the Docker API to guarantee freshness:
+    # the ones that are behind, side by side.
+    info "Pulling ${#STALE[@]} :nas image(s) via Docker API..."
+    pull_dir="$(mktemp -d)"
+    for img in "${STALE[@]}"; do
+      (
+        curl -sS -X POST \
+          -H "X-API-Key: $PORTAINER_TOKEN" \
+          "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/images/create?fromImage=ghcr.io/${FORK}/${img}&tag=nas" \
+          --max-time 600 2>&1 | tail -1 > "$pull_dir/$img"
+      ) &
+    done
+    wait
+    for img in "${STALE[@]}"; do
+      if grep -qE 'Downloaded newer image|Image is up to date' "$pull_dir/$img"; then
+        printf "  %-20s ✓\n" "$img"
+      else
+        err "Failed to pull $img:nas"
+        cat "$pull_dir/$img"
+        exit 1
+      fi
+    done
+    rm -rf "$pull_dir"
+    ok "${#STALE[@]} image(s) pulled"
 
-  http_code=$(curl -sS -o /tmp/portainer-update.json -w "%{http_code}" -X PUT \
-    -H "X-API-Key: $PORTAINER_TOKEN" \
-    -H "Content-Type: application/json" \
-    "$PORTAINER_URL/api/stacks/${stack_id}?endpointId=$PORTAINER_ENDPOINT_ID" \
-    -d "$update_payload" --max-time 240)
-  if [[ "$http_code" != "200" ]]; then
-    err "Portainer update failed (HTTP $http_code)"
-    cat /tmp/portainer-update.json 2>/dev/null
-    exit 1
+    # ---- Update the stack — Portainer recreates the containers whose image changed ----
+    # PullImage is false on purpose: the images that are behind were pulled just
+    # above, and `true` has Portainer pull every image of the stack once more
+    # (mongo and redis included) before it compares anything.
+    info "Updating stack (replaces ${#STALE[@]} container(s))..."
+    compose_content=$(jq -Rs . < "$COMPOSE_FILE")
+    update_payload=$(jq -n --argjson content "$compose_content" \
+      '{StackFileContent: $content, Env: [], Prune: false, PullImage: false}')
+
+    http_code=$(curl -sS -o /tmp/portainer-update.json -w "%{http_code}" -X PUT \
+      -H "X-API-Key: $PORTAINER_TOKEN" \
+      -H "Content-Type: application/json" \
+      "$PORTAINER_URL/api/stacks/${stack_id}?endpointId=$PORTAINER_ENDPOINT_ID" \
+      -d "$update_payload" --max-time 240)
+    if [[ "$http_code" != "200" ]]; then
+      err "Portainer update failed (HTTP $http_code)"
+      cat /tmp/portainer-update.json 2>/dev/null
+      exit 1
+    fi
+    ok "Stack updated"
+
+    # Poll container status
+    info "Waiting for containers to be running..."
+    for i in {1..30}; do
+      sleep 3
+      containers=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" \
+        "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/containers/json?all=true")
+      total=$(echo "$containers" | jq -r '[.[] | select(.Names[] | test("mre-"))] | length')
+      running=$(echo "$containers" | jq -r '[.[] | select(.Names[] | test("mre-")) | select(.State == "running")] | length')
+      printf "\r  %d/%d containers running (try %d/30)...      " "$running" "$total" "$i"
+      if [[ "$running" -eq 11 ]]; then
+        echo
+        ok "All 11 containers running"
+        break
+      fi
+    done
+    echo
+
+    # ---- VERIFY: the containers really run what this commit builds ----
+    # Without this check, Portainer happily reports "running" even when a
+    # container still runs a stale image. Ask again which containers are behind:
+    # the answer has to be none.
+    info "Verifying the containers against ${NEW_SHA:0:8}..."
+    find_stale
+    if (( ${#STALE[@]} > 0 )); then
+      err "${#STALE[@]} container(s) still run an older build: ${STALE[*]}"
+      err "This usually means the local Docker image cache is stale despite a successful pull."
+      err "To recover, force-recreate the affected containers in Portainer UI, or re-run this script."
+      exit 1
+    fi
+    ok "All ${#APPS[@]} app containers are built from the sources of ${NEW_SHA:0:8}"
   fi
-  ok "Stack updated"
 
-  # Poll container status
-  info "Waiting for containers to be running..."
-  for i in {1..30}; do
-    sleep 3
-    containers=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" \
-      "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/containers/json?all=true")
-    total=$(echo "$containers" | jq -r '[.[] | select(.Names[] | test("mre-"))] | length')
-    running=$(echo "$containers" | jq -r '[.[] | select(.Names[] | test("mre-")) | select(.State == "running")] | length')
-    printf "\r  %d/%d containers running (try %d/30)...      " "$running" "$total" "$i"
-    if [[ "$running" -eq 11 ]]; then
-      echo
-      ok "All 11 containers running"
-      break
-    fi
-  done
-  echo
-
-  # ---- VERIFY: containers are actually running the new revision ----
-  # Without this check, Portainer happily reports "9 running" even when the
-  # containers are running stale images. Compare each app container's image
-  # revision label to $NEW_SHA — fail loudly if any don't match.
-  info "Verifying running containers match revision $NEW_SHA..."
-  containers=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" \
-    "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/containers/json?all=true")
-  mismatch=0
-  for cname in mre-authenticator-1 mre-api-1 mre-gateway-1 mre-emailer-1 mre-pdfgenerator-1 mre-tenantapi-1 mre-voiceasr-1 mre-landlord-frontend-1 mre-tenant-frontend-1; do
-    imgid=$(echo "$containers" | jq -r ".[] | select(.Names[] | test(\"$cname\")) | .ImageID" | head -1)
-    if [[ -z "$imgid" || "$imgid" == "null" ]]; then
-      err "  $cname: not found"
-      mismatch=$((mismatch + 1))
-      continue
-    fi
-    revision=$(curl -sS -H "X-API-Key: $PORTAINER_TOKEN" \
-      "$PORTAINER_URL/api/endpoints/$PORTAINER_ENDPOINT_ID/docker/images/${imgid}/json" \
-      | jq -r '.Config.Labels."org.opencontainers.image.revision" // "unknown"')
-    if [[ "$revision" == "$NEW_SHA" ]]; then
-      printf "  %-30s ✓ %s\n" "$cname" "${revision:0:8}"
-    else
-      err "  $cname: running revision ${revision:0:8}, expected ${NEW_SHA:0:8}"
-      mismatch=$((mismatch + 1))
-    fi
-  done
-  if (( mismatch > 0 )); then
-    err "$mismatch container(s) are running the wrong revision."
-    err "This usually means the local Docker image cache is stale despite a successful pull."
-    err "To recover, force-recreate the affected containers in Portainer UI, or re-run this script."
-    exit 1
-  fi
-  ok "All 9 app containers run revision ${NEW_SHA:0:8}"
-
-  # Final sanity check: landlord HTTP responds + serves expected content
-  info "Checking landlord app responds..."
-  for i in {1..10}; do
-    code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "http://${NAS_IP}:1350/landlord/en/signin" || true)
-    if [[ "$code" == "200" ]]; then
-      ok "Landlord app responds 200 ✓"
-      break
-    fi
-    printf "\r  landlord still booting (status=%s, try %d/10)...      " "$code" "$i"
-    sleep 5
-  done
-  echo
+  # Final sanity check: the landlord app AND the API answer through the gateway.
+  # A deploy can replace the API alone now, and the sign-in page comes from the
+  # frontend: it says nothing about the API (401 = it is up and wants a token).
+  # Either one silent after its tries FAILS the deploy; this used to print
+  # "Deploy complete!" whatever the answer was.
+  check_answers() {
+    local what="$1" url="$2" expected="$3" code="" i
+    for i in {1..18}; do
+      code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "$url" 2>/dev/null || true)
+      if [[ "$code" == "$expected" ]]; then
+        ok "$what answers $code ✓"
+        return 0
+      fi
+      printf "\r  %s still booting (status=%s, try %d/18)...      " "$what" "$code" "$i"
+      sleep 5
+    done
+    echo
+    err "$what does not answer $expected at $url (last status: $code)"
+    return 1
+  }
+  info "Checking the app answers..."
+  check_answers "Landlord app" "http://${NAS_IP}:1350/landlord/en/signin" 200 || exit 1
+  check_answers "API" "http://${NAS_IP}:1350/api/v2/realms" 401 || exit 1
 
   echo
   ok "Deploy complete!"

@@ -1,0 +1,27 @@
+name: NAS Branch Lint
+
+# The full `yarn lint` of every push to nas.
+#
+# It is its own workflow so that the image workflow (nas-ci.yml) is finished as soon
+# as the images are published: the runs of that workflow wait for one another, and
+# lint takes three minutes. Nothing waits for this one. The commit hook lints the
+# workspaces a commit touches (scripts/lint-changed.mjs); this is the net under it,
+# for the whole monorepo.
+
+on:
+  push:
+    branches:
+      - nas
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Lint
+        run: yarn lint
