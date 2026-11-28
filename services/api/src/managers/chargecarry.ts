@@ -354,38 +354,13 @@ export type ShareOutcome = {
     | 'leaseEnded'
     | 'notCarried'
     | 'unclear'
-    | 'recomputeFailed';
+    | 'recomputeFailed'
+    // (`notBilled`: a share of an expense priced live from the building, for a month
+    // that was closed before the expense existed: no rent holds it and none will)
+    | 'notBilled';
 };
 
-/**
- * What became of the statement rows of the month `term`, per unit and per tenant who
- * held the unit that month — read from the tenants' STORED rents, after the recompute.
- *
- * Which line of a tenant's ledger stands for which row is the engine's own answer
- * (`coverRows`): a line covers the row of its own unit, and one line covers one row. So
- * a share is never reported as charged on the strength of ANOTHER unit's line while
- * that unit has a row of its own, and one line is never reported twice. All the
- * tenant's units in `units` are looked at together for that reason. A share that an
- * old line MAY be for (`unsure`) is reported as not charged (`unclear`): the engine
- * does not bill it again, and nothing says it was billed.
- *
- * On top of the engine's answer, and for REPORTING only: a line stored before lines
- * carried ids that no row has taken, on the share's own month, with the share's exact
- * amount, is taken to be that share. It is what still recognises such a line after the
- * expense or the building was renamed — wrongly reporting an old share as «not
- * charged» invites charging it again by hand. (The engine never goes by the amount:
- * there a wrong «already billed» loses money.) Two kinds of line are never taken that
- * way, because they are somebody else's: a line that names a unit, and the line of an
- * expense that is billed LIVE that month (`billedLiveNames`).
- *
- * Only monthly leases are looked at (the only ones a share is carried on). A tenant
- * with no rent for that month was not billed for it at all and is left out.
- *
- * `units`: the building's units that are linked to a property, each with its stored
- * rows. `expenseIds`: the expenses the building has today. `billedLiveNames`: the
- * names of the expenses the engine bills live in `term`.
- */
-export function shareOutcomes(input: {
+type LedgerInput = {
   term: number;
   currentTerm: number;
   buildingName?: string;
@@ -397,7 +372,13 @@ export function shareOutcomes(input: {
   // is not a share's. Left out, NO line is recognised by its amount.
   billedLiveNames: Iterable<string>;
   tenants: AnyRecord[];
-}): ShareOutcome[] {
+};
+
+// Each tenant's stored rent of `term`, read against the statement rows of the building
+// (see `shareOutcomes`): the lines that stand for a row (`at`), the ones an old line may
+// be for (`unsure`), and every line of the tenant (`lines`). The one reading that
+// `shareOutcomes` and `liveShareOutcomes` go by. A tenant who is not looked at is null.
+function readLedgers(input: LedgerInput) {
   const { term, currentTerm } = input;
   const units = (input.units || []).filter((u) => u && u.propertyId);
   const live = new Set(Array.from(input.expenseIds || [], String));
@@ -451,7 +432,6 @@ export function shareOutcomes(input: {
         });
       }
     }
-    if (!shares.some((share) => share.reported)) return null;
     // The tenant's lines — without the ones that name a unit of ANOTHER building: seen
     // from here their expense is not among this building's, and they would be taken
     // for lines of a deleted expense and matched by name.
@@ -498,6 +478,7 @@ export function shareOutcomes(input: {
       shares: shares.filter((share) => share.reported),
       at,
       unsure,
+      lines: held,
       monthIsClosed: isClosedRent(itsMonth, currentTerm),
       // the tenant's current month is closed: paid in full (it is not over yet)
       currentIsClosed: rents.some(
@@ -512,6 +493,40 @@ export function shareOutcomes(input: {
     };
   });
 
+  return { units, perTenant };
+}
+
+/**
+ * What became of the statement rows of the month `term`, per unit and per tenant who
+ * held the unit that month — read from the tenants' STORED rents, after the recompute.
+ *
+ * Which line of a tenant's ledger stands for which row is the engine's own answer
+ * (`coverRows`): a line covers the row of its own unit, and one line covers one row. So
+ * a share is never reported as charged on the strength of ANOTHER unit's line while
+ * that unit has a row of its own, and one line is never reported twice. All the
+ * tenant's units in `units` are looked at together for that reason. A share that an
+ * old line MAY be for (`unsure`) is reported as not charged (`unclear`): the engine
+ * does not bill it again, and nothing says it was billed.
+ *
+ * On top of the engine's answer, and for REPORTING only: a line stored before lines
+ * carried ids that no row has taken, on the share's own month, with the share's exact
+ * amount, is taken to be that share. It is what still recognises such a line after the
+ * expense or the building was renamed — wrongly reporting an old share as «not
+ * charged» invites charging it again by hand. (The engine never goes by the amount:
+ * there a wrong «already billed» loses money.) Two kinds of line are never taken that
+ * way, because they are somebody else's: a line that names a unit, and the line of an
+ * expense that is billed LIVE that month (`billedLiveNames`).
+ *
+ * Only monthly leases are looked at (the only ones a share is carried on). A tenant
+ * with no rent for that month was not billed for it at all and is left out.
+ *
+ * `units`: the building's units that are linked to a property, each with its stored
+ * rows. `expenseIds`: the expenses the building has today. `billedLiveNames`: the
+ * names of the expenses the engine bills live in `term`.
+ */
+export function shareOutcomes(input: LedgerInput): ShareOutcome[] {
+  const { term, currentTerm } = input;
+  const { units, perTenant } = readLedgers(input);
   const outcomes: ShareOutcome[] = [];
   for (const [unitAt, unit] of units.entries()) {
     const propertyId = String(unit.propertyId);
@@ -596,6 +611,128 @@ export function shareOutcomes(input: {
   return outcomes;
 }
 
+/**
+ * Where each LIVE share of the month `term` was really charged — for REPORTING only.
+ * A live share is a renter row of the breakdown that no statement row stands behind:
+ * the building prices it from the expense as it is today, for any month, so a month
+ * that was closed before the expense existed never took it.
+ *
+ * For each tenant who held the unit that month and whose rent of it is CLOSED (an open
+ * month is priced from the building at every recompute: there is nothing to say yet),
+ * among the lines of THAT rent that no statement share has taken (see `readLedgers`):
+ *   1. a line with the expense's id and the apartment's id;
+ *   2. else a line with no ids whose description is the expense's name;
+ *   3. else, of the lines with no ids that are left once 1 and 2 have been applied to ALL
+ *      of the tenant's rows, one with exactly the row's amount (to the cent) — the
+ *      expense was renamed since — one line to one row, in the order the rows come;
+ *   4. else the share is on no rent.
+ * The answer has an entry for every live row, empty when no tenant is concerned.
+ */
+export function liveShareOutcomes(
+  input: LedgerInput & { rows: AnyRecord[] }
+): Map<AnyRecord, ShareOutcome[]> {
+  const { term } = input;
+  const { units, perTenant } = readLedgers(input);
+  const expenses = new Set(Array.from(input.expenseIds || [], String));
+  // The engine's own test (businesslogic/tasks/1_base.ts, `overridden`): a stored row of
+  // an expense for the month takes it off the live pricing of its unit. Two entries can
+  // name one property: one with a row makes every row of the pair a statement's.
+  const stored = new Set<string>();
+  for (const unit of units) {
+    for (const row of unit.rows || []) {
+      if (row && Number(row.term) === term && row.expenseId) {
+        stored.add(`${unit.propertyId}|${row.expenseId}`);
+      }
+    }
+  }
+  const liveRows = (input.rows || []).filter(
+    (row) =>
+      row.recipient === 'renter' &&
+      expenses.has(String(row.expenseId)) &&
+      !stored.has(`${row.propertyId}|${row.expenseId}`)
+  );
+  const outcomes = new Map<AnyRecord, ShareOutcome[]>(
+    liveRows.map((row) => [row, []])
+  );
+  const cents = (n: unknown) => Math.round((Number(n) || 0) * 100);
+  const noIds = (line: HeldLine) => !line.expenseId && !line.propertyId;
+  for (const read of perTenant) {
+    if (!read || !read.monthIsClosed) continue;
+    const mine = liveRows.filter((row) =>
+      heldUnitIn(read.tenant, String(row.propertyId), term)
+    );
+    if (!mine.length) continue;
+    const taken = new Set<HeldLine>(read.at.values());
+    // what is left of this month's rent for this month, once a line is claimed
+    const free = read.lines.filter(
+      (line) => line.rentTerm === term && line.month === term && !taken.has(line)
+    );
+    const found = new Map<AnyRecord, HeldLine>();
+    const claim = (row: AnyRecord, line: HeldLine | undefined) => {
+      if (!line) return;
+      found.set(row, line);
+      free.splice(free.indexOf(line), 1);
+    };
+    for (const row of mine) {
+      claim(
+        row,
+        free.find(
+          (line) =>
+            line.expenseId === String(row.expenseId) &&
+            line.propertyId === String(row.propertyId)
+        )
+      );
+    }
+    for (const row of mine) {
+      if (found.has(row) || !row.expenseName) continue;
+      const named = free.filter(
+        (line) => noIds(line) && line.description === row.expenseName
+      );
+      claim(
+        row,
+        named.find((line) => cents(line.amount) === cents(row.amount)) ?? named[0]
+      );
+    }
+    for (const row of mine) {
+      if (found.has(row)) continue;
+      claim(
+        row,
+        free.find(
+          (line) => noIds(line) && cents(line.amount) === cents(row.amount)
+        )
+      );
+    }
+    for (const row of mine) {
+      const line = found.get(row);
+      const base = {
+        propertyId: String(row.propertyId),
+        tenantId: String(read.tenant._id),
+        tenantName: String(read.tenant.name ?? ''),
+        expenseId: String(row.expenseId),
+        term,
+        amount: Math.round((Number(row.amount) || 0) * 100) / 100
+      };
+      outcomes.get(row)!.push(
+        line
+          ? {
+              ...base,
+              status: 'billed',
+              billedTerm: term,
+              billedAmount: Math.round(line.amount * 100) / 100
+            }
+          : {
+              ...base,
+              status: 'notCharged',
+              billedTerm: null,
+              billedAmount: null,
+              reason: 'notBilled'
+            }
+      );
+    }
+  }
+  return outcomes;
+}
+
 export type MovedInShare = {
   tenantId: string;
   tenantName: string;
@@ -661,7 +798,10 @@ export function sharesMovedInto(input: {
  *     `notCharged` (`leaseEnded` | `notCarried`) or `missing` (it should be on a rent
  *     and is not: a recompute has not run); each with the amount that rent holds. A row
  *     with no `billing` is on its own month's rent as shown, or nothing certain is known
- *     about it (a live share of a fixed expense: the page says what it always said).
+ *     about it (a month that is still open: it is priced from the building).
+ *   · A live share — one that no statement row stands behind — of a month that is CLOSED
+ *     for the tenant is read back from that month's rent (`liveShareOutcomes`): billed
+ *     there, or `notCharged` (`notBilled`).
  *   · The shares of EARLIER months that are billed on `term` are added as renter rows
  *     of the tenant who is billed, with `forTerm` (the month each is for) and the
  *     calculation of that month. They sit under the unit's own tenant when that is who
@@ -703,7 +843,7 @@ export function placeTenantShares(input: {
   );
   if (!units.length) return { rows, tenantTotal: engineTotal };
 
-  const outcomes = shareOutcomes({
+  const ledger = {
     term: input.term,
     currentTerm: input.currentTerm,
     buildingName: input.buildingName,
@@ -713,10 +853,14 @@ export function placeTenantShares(input: {
         typeof c?.toObject === 'function' ? c.toObject() : c
       )
     })),
-    expenseIds: input.expenseIds,
-    billedLiveNames: input.billedLiveNames,
+    // read twice: a list that can be read once would be empty the second time
+    expenseIds: Array.from(input.expenseIds || [], String),
+    billedLiveNames:
+      input.billedLiveNames && Array.from(input.billedLiveNames, String),
     tenants: input.tenants
-  });
+  };
+  const outcomes = shareOutcomes(ledger);
+  const live = liveShareOutcomes({ ...ledger, rows });
   const movedIn = sharesMovedInto({
     term: input.term,
     propertyIds: units.map((u) => String(u.propertyId)),
@@ -751,7 +895,7 @@ export function placeTenantShares(input: {
     const key = `${String(row.propertyId)}|${String(row.expenseId)}`;
     const n = rowsSeen.get(key) || 0;
     rowsSeen.set(key, n + 1);
-    const its = (outcomesOfRow.get(key) || [])[n] || [];
+    const its = live.get(row) || (outcomesOfRow.get(key) || [])[n] || [];
     const asShown = its.every(
       (o) =>
         o.status === 'billed' &&

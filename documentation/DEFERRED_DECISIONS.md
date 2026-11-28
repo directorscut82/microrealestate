@@ -482,6 +482,21 @@ says why. Screens approved 2026-11-22.
   changed hands inside the month has BOTH tenants billed its whole share (D-1) and,
   while each is billed the amount shown, the row counts once; and a line whose row
   was removed after its rent closed stays on that rent but is no longer listed.
+- **A share priced live for a month that was closed before the expense existed is
+  not billed** (owner, 2026-11-28). An expense with a fixed amount has no row: the
+  building prices its share from the expense as it is today, for any month, so the
+  page listed it as charged although no rent of that month held it. Such shares are
+  NOT billed (nothing is re-priced, nothing is written); the page says «⚠ δεν
+  χρεώθηκε» for each. For a month that is closed for the tenant, each such share is
+  looked for among the lines of THAT rent that no statement share has taken: a line
+  with the expense's id and the apartment's id, else a line without ids named like
+  the expense, else — an expense renamed since — a line without ids of exactly the
+  share's amount, one line to one share; none of them: not billed (`notBilled`). An
+  open month is priced from the building at every recompute and says nothing.
+  Still open: the property page's «Έξοδα» card (`GET /properties/:id/expenses`)
+  adds the same shares up from the building, whether or not a rent holds them
+  (its own order); and a few lines on closed rents have no listed row to account for
+  them.
 - **The import says where each share went** (2026-11-23, the screens approved on
   2026-11-22). After «Επιβεβαίωση Εισαγωγής» the bill upload window no longer closes
   on «εισήχθη με επιτυχία» when a charge to the tenants was asked for: it stays
