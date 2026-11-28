@@ -32,7 +32,9 @@ import {
 } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { toast } from 'sonner';
+import { unpaidOwnerChargesOf } from '../../utils/unitRemoval';
 import { useFieldArray, useForm } from 'react-hook-form';
+import useFormatNumber from '../../hooks/useFormatNumber';
 import useTranslation from 'next-translate/useTranslation';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -654,6 +656,11 @@ export default function UnitList({ building }) {
   const [selectedUnit, setSelectedUnit] = useState(null);
   const [openConfirmDelete, setOpenConfirmDelete] = useState(false);
   const [unitToDelete, setUnitToDelete] = useState(null);
+  const formatNumber = useFormatNumber();
+  const goesWithUnit = useMemo(
+    () => unpaidOwnerChargesOf(building, unitToDelete),
+    [building, unitToDelete]
+  );
 
   // data-001: the Property column used to fall back to `unit.propertyId`
   // (a raw 24-hex ObjectId) whenever the backend hadn't hydrated
@@ -838,7 +845,19 @@ export default function UnitList({ building }) {
         open={openConfirmDelete}
         setOpen={setOpenConfirmDelete}
         onConfirm={handleConfirmDelete}
-      />
+      >
+        {goesWithUnit.count > 0 ? (
+          <p className="text-center" data-cy="unitRemovalCharges">
+            {t(
+              'The {{count}} unpaid charges of its owner ({{amount}}) will be deleted too.',
+              {
+                count: goesWithUnit.count,
+                amount: formatNumber(goesWithUnit.amount)
+              }
+            )}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

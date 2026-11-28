@@ -138,8 +138,9 @@ const ADDED_EL = {
 };
 // existing keys whose Greek changes (the key stays)
 const CHANGED_EL = {
+  // (the owner's sentence of 28/11/2026, evening: it says WHY the three are refused)
   'Add an amount, or clear the discount, extra charge and note.':
-    'Συμπληρώστε ποσό, ή σβήστε την έκπτωση, την έκτακτη χρέωση και τη σημείωση.',
+    'Η έκπτωση, η έκτακτη χρέωση και η σημείωση καταχωρίζονται μαζί με μια καταβολή.',
   'Recorded {{recorded}} of {{total}} payments ({{failed}} failed)':
     'Καταχωρήθηκαν: {{recorded}} από {{total}}. Απέτυχαν: {{failed}}.',
   'Recorded {{recorded}} of {{total}} payments ({{skipped}} already settled)':
@@ -709,7 +710,7 @@ describe('the payment window, mounted', () => {
     await addDraft({ promo: 50 });
     await save();
     expect(mockToast.error.mock.calls[0][0]).toBe(
-      'Συμπληρώστε ποσό, ή σβήστε την έκπτωση, την έκτακτη χρέωση και τη σημείωση.'
+      'Η έκπτωση, η έκτακτη χρέωση και η σημείωση καταχωρίζονται μαζί με μια καταβολή.'
     );
     expect(tEl('Additional cost')).toBe('Έκτακτη χρέωση');
   });
