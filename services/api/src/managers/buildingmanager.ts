@@ -2799,6 +2799,39 @@ export async function updateUnit(req: Req, res: Res) {
     }
   }
 
+  // B-15 (the owner's decision of 2026-11-28): a unit is not taken away from an
+  // apartment that a tenant rents, now or from a later month. The engine bills
+  // the building's charges through the unit: with the link gone the tenant's
+  // lines stopped, his share was charged to nobody (the other units kept theirs)
+  // and nothing said so. An ended tenancy does not block.
+  if (
+    req.body.propertyId !== undefined &&
+    oldPropertyId &&
+    String(req.body.propertyId || '') !== String(oldPropertyId)
+  ) {
+    const currentTerm = Number(orgNow().format('YYYYMM')) * 10000 + 100;
+    const tenancies = await Collections.Tenant.find(
+      {
+        realmId: realm!._id,
+        'properties.propertyId': String(oldPropertyId)
+      },
+      {
+        endDate: 1,
+        terminationDate: 1,
+        'properties.propertyId': 1,
+        'properties.exitDate': 1
+      }
+    ).lean();
+    if (
+      _rentedFromTermOn(tenancies as any[], String(oldPropertyId), currentTerm)
+    ) {
+      throw new ServiceError(
+        'Το ακίνητο είναι μισθωμένο. Η αποσύνδεση θα σταματούσε τις χρεώσεις του ενοικιαστή για το κτίριο.',
+        422
+      );
+    }
+  }
+
   // `carry` is the statement save's own mark (see the schema): never from a client.
   // A request that sends the unit's rows gets each mark as the stored row has it.
   {
@@ -6867,6 +6900,35 @@ function _occupiedFromOccupancyRows(rows: any[], term: number): Set<string> {
     }
   }
   return occupied;
+}
+
+/**
+ * Is this apartment rented in the month `term` OR in any later month? True when a
+ * tenancy that holds it has not ended before `term`: a tenant who is there now, and
+ * also one whose lease begins later. The dates are read as
+ * _occupiedFromOccupancyRows reads them (months; a missing end is an open end).
+ * Exported for __tests__/unitUnlinkRented.test.js.
+ */
+export function _rentedFromTermOn(
+  rows: any[],
+  propertyId: string,
+  term: number
+): boolean {
+  const ymTerm = Math.floor(term / 10000);
+  const toYM = (d: any): number | null => {
+    if (!d) return null;
+    const m = moment.utc(d);
+    return m.isValid() ? m.year() * 100 + (m.month() + 1) : null;
+  };
+  return (rows || []).some((r: any) => {
+    const end = toYM(r.terminationDate || r.endDate);
+    if (end !== null && ymTerm > end) return false;
+    return (r.properties || []).some((tp: any) => {
+      if (String(tp.propertyId) !== String(propertyId)) return false;
+      const exit = toYM(tp.exitDate);
+      return exit === null || ymTerm <= exit;
+    });
+  });
 }
 
 async function _occupiedPropertyIdsForTerm(

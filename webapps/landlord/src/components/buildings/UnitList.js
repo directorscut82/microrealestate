@@ -20,6 +20,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../ui/button';
 import ConfirmDialog from '../ConfirmDialog';
+import { greekReasonOf } from '../../utils/serverReason';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import ResponsiveDialog from '../ResponsiveDialog';
@@ -296,7 +297,9 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
         }
         handleClose();
       } catch (error) {
-        toast.error(t('Something went wrong'));
+        // a refusal the server explains in Greek is shown as it is (a rented
+        // apartment cannot be unlinked, owner occupancy needs an apartment)
+        toast.error(greekReasonOf(error) || t('Something went wrong'));
       } finally {
         setIsLoading(false);
       }
@@ -723,7 +726,8 @@ export default function UnitList({ building }) {
     try {
       await removeMutation.mutateAsync(unitToDelete._id);
     } catch (error) {
-      toast.error(t('Something went wrong'));
+      // (the same: «Η μονάδα δεν μπορεί να διαγραφεί: υπάρχουν καταχωρημένες…»)
+      toast.error(greekReasonOf(error) || t('Something went wrong'));
     }
   }, [unitToDelete, removeMutation, t]);
 

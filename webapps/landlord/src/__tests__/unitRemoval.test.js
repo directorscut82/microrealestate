@@ -139,3 +139,35 @@ describe('the sentence, in the six languages', () => {
     expect(source).toContain('unpaidOwnerChargesOf(building, unitToDelete)');
   });
 });
+
+describe('the reason the server gives for a refusal', () => {
+  // eslint-disable-next-line global-require
+  const { greekReasonOf } = require('../utils/serverReason');
+  const refusal = (status, data) => ({ response: { status, data } });
+
+  it('is shown when it is in Greek', () => {
+    const text =
+      'Το ακίνητο είναι μισθωμένο. Η αποσύνδεση θα σταματούσε τις χρεώσεις του ενοικιαστή για το κτίριο.';
+    expect(greekReasonOf(refusal(422, { message: text }))).toBe(text);
+    expect(greekReasonOf(refusal(422, { error: text }))).toBe(text);
+    expect(greekReasonOf(refusal(422, text))).toBe(text);
+  });
+
+  it('is not shown when it is English validation text', () => {
+    expect(
+      greekReasonOf(
+        refusal(422, {
+          message: 'generalThousandths sum (1010) exceeds 1000'
+        })
+      )
+    ).toBeNull();
+  });
+
+  it('is not taken from an answer that is no refusal of the request', () => {
+    expect(greekReasonOf(refusal(500, { message: 'Κάτι' }))).toBeNull();
+    expect(greekReasonOf(refusal(409, { message: 'Κάτι' }))).toBeNull();
+    expect(greekReasonOf(new Error('Network Error'))).toBeNull();
+    expect(greekReasonOf(null)).toBeNull();
+    expect(greekReasonOf(refusal(422, null))).toBeNull();
+  });
+});
