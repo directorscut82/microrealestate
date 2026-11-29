@@ -69,7 +69,7 @@ function LeasesSettings() {
 
   useEffect(() => {
     if (leaseMutation.isError) {
-      toast.error(t('Error updating lease'));
+      toast.error(t('The change was not saved. Try again.'));
     }
   }, [leaseMutation.isError, t]);
 

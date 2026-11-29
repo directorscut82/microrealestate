@@ -11,7 +11,9 @@ import {
 import type { ReqNoParams, ReqWithId, ReqWithIdTerm, ReqWithYearMonth, Res } from '../types/requests.js';
 import axios from 'axios';
 import moment from 'moment';
+import { num } from '../utils/greektext.js';
 import { orgNow } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 import type { CollectionTypes } from '@microrealestate/types';
 import {
   validateObjectId,
@@ -524,7 +526,10 @@ export async function bulkExpressPayment(req: ReqNoParams, res: Res) {
     throw new ServiceError('items required', 422);
   }
   if (items.length > 50) {
-    throw new ServiceError('items count exceeds 50', 422);
+    throw refusal(
+      `Η έξπρες εξόφληση γίνεται για έως 50 ενοικιαστές τη φορά (επιλέξατε ${num(items.length, 0)}).`,
+      422
+    );
   }
 
   // Validate every item up-front so a bad row aborts the batch before
@@ -963,7 +968,8 @@ async function _updateByTerm(
           validateStringLength(
             p.reference,
             1000,
-            `payments[${idx}].reference`
+            `payments[${idx}].reference`,
+            { message: 'Η αναφορά δεν μπορεί να ξεπερνά τους 1.000 χαρακτήρες.' }
           );
         }
         if (p?.description !== undefined && p.description !== null) {
@@ -994,14 +1000,23 @@ async function _updateByTerm(
           validateFiniteNumber(
             p.extracharge,
             `payments[${idx}].extracharge`,
-            { min: 0, max: 10000000 }
+            {
+              min: 0,
+              max: 10000000,
+              message:
+                'Η έκτακτη χρέωση πρέπει να είναι από 0,00 € έως 10.000.000,00 €.'
+            }
           );
         }
         if (p?.notepromo !== undefined && p.notepromo !== null) {
           validateStringLength(
             p.notepromo,
             1000,
-            `payments[${idx}].notepromo`
+            `payments[${idx}].notepromo`,
+            {
+              message:
+                'Η περιγραφή της έκπτωσης δεν μπορεί να ξεπερνά τους 1.000 χαρακτήρες.'
+            }
           );
         }
         if (
@@ -1011,7 +1026,11 @@ async function _updateByTerm(
           validateStringLength(
             p.noteextracharge,
             1000,
-            `payments[${idx}].noteextracharge`
+            `payments[${idx}].noteextracharge`,
+            {
+              message:
+                'Η περιγραφή της έκτακτης χρέωσης δεν μπορεί να ξεπερνά τους 1.000 χαρακτήρες.'
+            }
           );
         }
         // Wave-25: payment-by-category allocation validation. The field is

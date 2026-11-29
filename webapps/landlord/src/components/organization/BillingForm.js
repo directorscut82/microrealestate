@@ -15,6 +15,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Separator } from '../ui/separator';
+import { greekReasonOf } from '../../utils/serverReason';
 import { StoreContext } from '../../store';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
@@ -37,7 +38,7 @@ export default function BillingForm({ organization }) {
   const store = useContext(StoreContext);
   const { t } = useTranslation('common');
   const queryClient = useQueryClient();
-  const { mutateAsync, isError } = useMutation({
+  const { mutateAsync, isError, error } = useMutation({
     mutationFn: updateOrganization,
     onSuccess: (updatedOrganization) => {
       updateStoreOrganization(store, updatedOrganization);
@@ -46,7 +47,10 @@ export default function BillingForm({ organization }) {
   });
 
   if (isError) {
-    toast.error(t('Error updating organization'));
+    toast.error(
+      greekReasonOf(error, { statuses: [403, 409] }) ||
+        t('Error updating organization')
+    );
   }
 
   const isCompany = organization.isCompany;

@@ -15,6 +15,7 @@ import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { cn } from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
+import { greekReasonOf } from '../../utils/serverReason';
 import { LuTrash } from 'react-icons/lu';
 import moment from 'moment';
 import { StoreContext } from '../../store';
@@ -25,7 +26,7 @@ export default function Members({ organization }) {
   const { t } = useTranslation('common');
   const store = useContext(StoreContext);
   const queryClient = useQueryClient();
-  const { mutateAsync, isError } = useMutation({
+  const { mutateAsync, isError, error } = useMutation({
     mutationFn: updateOrganization,
     onSuccess: (organization) => {
       updateStoreOrganization(store, organization);
@@ -92,7 +93,10 @@ export default function Members({ organization }) {
   );
 
   if (isError) {
-    toast.error(t('Error fetching members'));
+    toast.error(
+      greekReasonOf(error, { statuses: [403, 409, 422] }) ||
+        t('The change was not saved. Try again.')
+    );
   }
 
   return (

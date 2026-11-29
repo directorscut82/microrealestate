@@ -22,6 +22,7 @@ import {
 import cc from 'currency-codes';
 import config from '../../config';
 import getSymbolFromCurrency from 'currency-symbol-map';
+import { greekReasonOf } from '../../utils/serverReason';
 import { StoreContext } from '../../store';
 import { toast } from 'sonner';
 import { useRouter } from 'next/router';
@@ -109,10 +110,18 @@ export default function LandlordForm({ organization, firstAccess }) {
   });
 
   if (mutateCreateOrganization.isError) {
-    toast.error(t('Error creating organization'));
+    toast.error(
+      greekReasonOf(mutateCreateOrganization.error, {
+        statuses: [403, 409, 422]
+      }) || t('Error creating organization')
+    );
   }
   if (mutateUpdateOrganization.isError) {
-    toast.error(t('Error updating organization'));
+    toast.error(
+      greekReasonOf(mutateUpdateOrganization.error, {
+        statuses: [403, 409, 422]
+      }) || t('Error updating organization')
+    );
   }
 
   const initialValues = useMemo(

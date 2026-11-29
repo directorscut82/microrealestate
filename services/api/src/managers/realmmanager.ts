@@ -15,6 +15,7 @@ import {
   isValidGreekPostalCode,
   LOCALES
 } from '../validators.js';
+import { refusal } from '../utils/refusal.js';
 
 // Wave-24 B8: a permissive RFC-5322-ish email regex. We don't need full
 // 822/5322 grammar — most callers send well-formed addresses; this is
@@ -66,8 +67,8 @@ function _hasRequiredFields(realm: AnyRecord): void {
     );
   if (!hasAdmin) {
     logger.error('missing landlord member with administrator role');
-    throw new ServiceError(
-      'at least one administrator member is required',
+    throw refusal(
+      'Ο οργανισμός χρειάζεται τουλάχιστον έναν διαχειριστή. Ορίστε πρώτα άλλον συνεργάτη ως διαχειριστή.',
       422
     );
   }
@@ -113,7 +114,7 @@ function _isNameAlreadyTaken(realm: AnyRecord, realms: AnyRecord[] = []): void {
     return String(r.name || '').trim().toLowerCase() === candidate;
   });
   if (collision) {
-    throw new ServiceError('landlord name already taken', 409);
+    throw refusal('Υπάρχει ήδη οργανισμός με αυτό το όνομα.', 409);
   }
 }
 
@@ -219,7 +220,8 @@ export async function add(req: Req, res: Res) {
   req.body.name = validateStringField(req.body.name, 'name', {
     min: 1,
     max: 200,
-    required: true
+    required: true,
+    message: 'Όνομα: έως 200 χαρακτήρες.'
   });
 
   // Locale validation — update() already does this; add() previously only
@@ -414,7 +416,8 @@ export async function update(req: Req, res: Res) {
     req.body.name = validateStringField(req.body.name, 'name', {
       min: 1,
       max: 200,
-      required: true
+      required: true,
+      message: 'Όνομα: έως 200 χαρακτήρες.'
     });
   }
 
@@ -455,10 +458,7 @@ export async function update(req: Req, res: Res) {
   }
 
   if ((req.user as AnyRecord).role !== 'administrator') {
-    throw new ServiceError(
-      'only administrator member can update the organization',
-      403
-    );
+    throw refusal('Ο ρόλος σας δεν επιτρέπει αυτή την αλλαγή.', 403);
   }
 
   const previousRealm: any = await Collections.Realm.findOne({
@@ -714,8 +714,8 @@ export async function update(req: Req, res: Res) {
     res.json(_escapeSecrets(await previousRealm.save()));
   } catch (err: any) {
     if (err && err.name === 'VersionError') {
-      throw new ServiceError(
-        'Realm was modified concurrently. Please retry.',
+      throw refusal(
+        'Ο οργανισμός τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
         409
       );
     }

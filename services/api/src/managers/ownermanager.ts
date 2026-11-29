@@ -8,6 +8,7 @@ import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import { validateFiniteNumber, validateStringField } from '../validators.js';
 import moment from 'moment';
 import { orgToday } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 
 // Per-owner € split for DISPLAY — re-exported from the SINGLE canonical
 // implementation in common so the owner ledger, the building-expense
@@ -1378,6 +1379,10 @@ export function reduceAllocationByCommitted(
     .filter((a) => a.amount > 0.005);
 }
 
+// A stale page names a charge that is gone, or no longer this owner's, or a row a recompute removed.
+const OWNER_CHARGES_CHANGED =
+  'Οι χρεώσεις του ιδιοκτήτη άλλαξαν από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.';
+
 // POST /owners/:ownerKey/payment — record an owner καταβολή with allocation.
 // Body: { payment: { date, amount, type, reference, description, txnId?,
 //   allocation?: [{ ownerExpenseId, amount }] } }
@@ -1416,8 +1421,16 @@ export async function pay(req: Req, res: Res) {
   const type = ['cash', 'transfer', 'cheque'].includes(payment.type)
     ? payment.type
     : 'transfer';
-  validateStringField(payment.reference, 'payment.reference', { max: 200, required: false });
-  validateStringField(payment.description, 'payment.description', { max: 500, required: false });
+  validateStringField(payment.reference, 'payment.reference', {
+    max: 200,
+    required: false,
+    message: 'Η αναφορά δεν μπορεί να ξεπερνά τους 200 χαρακτήρες.'
+  });
+  validateStringField(payment.description, 'payment.description', {
+    max: 500,
+    required: false,
+    message: 'Η σημείωση δεν μπορεί να ξεπερνά τους 500 χαρακτήρες.'
+  });
   // Optional client idempotency key (see committedSlicesForTxn). Constrained to
   // a safe charset so a hostile value can't smuggle anything into the ledger.
   validateStringField(payment.txnId, 'payment.txnId', { max: 80, required: false });
@@ -1441,7 +1454,9 @@ export async function pay(req: Req, res: Res) {
   );
   const owners = _aggregateOwners(lean as any[], occupiedKeys);
   const agg = owners.get(ownerKey);
-  if (!agg) throw new ServiceError('Owner not found', 404);
+  if (!agg) {
+    throw refusal('Ο ιδιοκτήτης δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.', 404);
+  }
 
   // Idempotent-retry reconciliation: slices this txnId already landed in a
   // prior, partially-committed submit. They have ALREADY reduced the charges'
@@ -1486,10 +1501,7 @@ export async function pay(req: Req, res: Res) {
     for (const a of allocation) {
       const c = chargeByIdForCap.get(a.ownerExpenseId);
       if (!c) {
-        throw new ServiceError(
-          `allocation references a charge not owned by this owner: ${a.ownerExpenseId}`,
-          422
-        );
+        throw refusal(OWNER_CHARGES_CHANGED, 422);
       }
       if (a.amount > c.outstanding + 0.005) {
         throw new ServiceError(
@@ -1550,8 +1562,8 @@ export async function pay(req: Req, res: Res) {
           : { ownerKey, allocatedTotal: committed.total, alreadyRecorded: true }
       );
     }
-    throw new ServiceError(
-      'nothing to allocate — the owner has no outstanding charges',
+    throw refusal(
+      'Ο ιδιοκτήτης δεν έχει οφειλόμενες χρεώσεις, οπότε η καταβολή δεν έχει πού να κατανεμηθεί.',
       422
     );
   }
@@ -1567,10 +1579,7 @@ export async function pay(req: Req, res: Res) {
   for (const a of allocation) {
     const charge = chargeById.get(a.ownerExpenseId);
     if (!charge) {
-      throw new ServiceError(
-        `cannot resolve charge ${a.ownerExpenseId}`,
-        422
-      );
+      throw refusal(OWNER_CHARGES_CHANGED, 422);
     }
     const building = buildings.find(
       (b: any) => String(b._id) === charge.buildingId
@@ -1579,10 +1588,7 @@ export async function pay(req: Req, res: Res) {
     if (!building || !row) {
       // the ledger changed under us (a recompute removed the row) — 409 so the
       // client refetches, rather than silently dropping the slice.
-      throw new ServiceError(
-        'The owner ledger changed while recording the payment. Please retry.',
-        409
-      );
+      throw refusal(OWNER_CHARGES_CHANGED, 409);
     }
     targets.push({ building, row, amount: a.amount });
   }
@@ -1642,8 +1648,8 @@ export async function pay(req: Req, res: Res) {
       await b.save();
     } catch (err: any) {
       if (err && err.name === 'VersionError') {
-        throw new ServiceError(
-          'Building was modified concurrently while recording the payment. Please retry.',
+        throw refusal(
+          'Το κτίριο τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
           409
         );
       }

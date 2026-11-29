@@ -80,7 +80,10 @@ export const paymentSchema = z
     notepromo: z.string().optional(),
     extracharge: z.preprocess(
       (v) => (v === '' || v == null ? undefined : v),
-      z.coerce.number().min(0).optional()
+      z.coerce
+        .number()
+        .min(0, 'The extra charge must be from €0.00 to €10,000,000.00.')
+        .optional()
     ),
     noteextracharge: z.string().optional()
   })
@@ -899,6 +902,12 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
           errs?.payments?.[0]?.amount?.message ||
           errs?.payments?.[0]?.type?.message ||
           errs?.payments?.[0]?.description?.message ||
+          // The first draft whose extra charge is below the bound the sentence is about: a
+          // non-number keeps zod's English off the toast.
+          (Array.isArray(errs?.payments)
+            ? errs.payments.find((p) => p?.extracharge?.type === 'too_small')
+                ?.extracharge.message
+            : undefined) ||
           errs?.payments?.message ||
           Object.values(errs || {})[0]?.message;
         toast.error(

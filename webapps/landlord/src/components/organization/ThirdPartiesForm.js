@@ -10,6 +10,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Separator } from '../ui/separator';
 import { Switch } from '../ui/switch';
+import { greekReasonOf } from '../../utils/serverReason';
 import Link from '../Link';
 import { StoreContext } from '../../store';
 import VoiceSamplesCard from './VoiceSamplesCard';
@@ -87,19 +88,28 @@ function SectionWithSwitch({ label, description, switchChecked, onSwitchChange, 
   );
 }
 
+// The port's sentence is about its range: a decimal or a non-number is refused too, but this
+// sentence would not say why, and zod's own English must not reach the page.
+const isRangeIssue = (error) => ['too_small', 'too_big'].includes(error?.type);
+
 export default function ThirdPartiesForm({ organization }) {
   const { t } = useTranslation('common');
   const store = useContext(StoreContext);
   const queryClient = useQueryClient();
-  const { mutateAsync, isError } = useMutation({
+  const { mutateAsync } = useMutation({
     mutationFn: updateOrganization,
     onSuccess: (updatedOrganization) => {
       updateStoreOrganization(store, updatedOrganization);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ORGANIZATIONS] });
+    },
+    // said when the request fails, not on every render that follows it
+    onError: (error) => {
+      toast.error(
+        greekReasonOf(error, { statuses: [403, 409] }) ||
+          t('Error updating organization')
+      );
     }
   });
-
-  if (isError) toast.error(t('Error updating organization'));
 
   const initialValues = useMemo(() => {
     let emailDeliveryServiceName = '';
@@ -162,7 +172,7 @@ export default function ThirdPartiesForm({ organization }) {
     };
   }, [organization]);
 
-  const { register, handleSubmit, watch, setValue, control, formState: { isSubmitting } } = useForm({
+  const { register, handleSubmit, watch, setValue, control, formState: { isSubmitting, errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: initialValues,
     values: initialValues
@@ -337,7 +347,7 @@ export default function ThirdPartiesForm({ organization }) {
             {emailService === 'smtp' && (
               <>
                 <div className="space-y-2 mt-2"><Label htmlFor="smtp_server">{t('Server')}</Label><Input id="smtp_server" {...register('smtp_server')} /></div>
-                <div className="space-y-2 mt-2"><Label htmlFor="smtp_port">{t('Port')}</Label><Input id="smtp_port" type="number" {...register('smtp_port')} /></div>
+                <div className="space-y-2 mt-2"><Label htmlFor="smtp_port">{t('Port')}</Label><Input id="smtp_port" type="number" {...register('smtp_port')} />{isRangeIssue(errors.smtp_port) && <p className="text-sm text-destructive">{t('Port: from 1 to 65535.')}</p>}</div>
                 <div className="flex items-center gap-2 mt-2">
                   <Switch id="smtp_secure" checked={watch('smtp_secure')} onCheckedChange={(v) => setValue('smtp_secure', v)} />
                   <Label htmlFor="smtp_secure">{t('Enable explicit TLS (Implicit TLS / StartTLS is always used when supported by the SMTP)')}</Label>
@@ -394,7 +404,7 @@ export default function ThirdPartiesForm({ organization }) {
             <div className="space-y-2 mt-2"><Label htmlFor="smsUrl">{t('Server URL')}</Label><Input id="smsUrl" {...register('smsUrl')} /></div>
             <div className="space-y-2 mt-2"><Label htmlFor="smsUsername">{t('Username')}</Label><Input id="smsUsername" {...register('smsUsername')} /></div>
             <div className="space-y-2 mt-2"><Label htmlFor="smsPassword">{t('Password')}</Label><Input id="smsPassword" type="password" {...register('smsPassword')} /></div>
-            <div className="space-y-2 mt-2"><Label htmlFor="smsCountryCode">{t('SMS Country Code')}</Label><Input id="smsCountryCode" placeholder="+30" {...register('smsCountryCode')} /></div>
+            <div className="space-y-2 mt-2"><Label htmlFor="smsCountryCode">{t('SMS Country Code')}</Label><Input id="smsCountryCode" placeholder="+30" {...register('smsCountryCode')} />{errors.smsCountryCode && <p className="text-sm text-destructive">{t('The SMS country code must look like +30 (a + and up to 4 digits).')}</p>}</div>
           </>
         ) : null}
       </SectionWithSwitch>

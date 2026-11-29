@@ -9,8 +9,8 @@ import { ensureSeed } from './lib/api';
  * `members` itself was absent — sending `[{role:'renter'}]` slipped through
  * and orphaned the realm. The fix:
  *
- *   if (!hasAdmin) throw new ServiceError(
- *     'at least one administrator member is required', 422
+ *   if (!hasAdmin) throw refusal(
+ *     'Ο οργανισμός χρειάζεται τουλάχιστον έναν διαχειριστή. Ορίστε πρώτα άλλον συνεργάτη ως διαχειριστή.', 422
  *   );
  *
  * Discipline: assert exact 422 status, assert the error string matches the
@@ -54,13 +54,20 @@ test('PATCH /realms/:id refuses to remove the last administrator (422)', async (
       name: string;
       locale: string;
       currency: string;
-      members: Array<{ email: string; role: string; name?: string; registered?: boolean }>;
+      members: Array<{
+        email: string;
+        role: string;
+        name?: string;
+        registered?: boolean;
+      }>;
     };
 
     // Sanity: the test realm must currently have the test account as its
     // only administrator. If a prior failed run already orphaned it (or
     // some other admin exists), the assertion below would be meaningless.
-    const adminsBefore = realm.members.filter((m) => m.role === 'administrator');
+    const adminsBefore = realm.members.filter(
+      (m) => m.role === 'administrator'
+    );
     expect(
       adminsBefore.length,
       `precondition: exactly one admin (got ${adminsBefore.length}: ${adminsBefore
@@ -81,10 +88,13 @@ test('PATCH /realms/:id refuses to remove the last administrator (422)', async (
         : m
     );
 
-    const patchResp = await apiCtx.patch(`${GATEWAY}/api/v2/realms/${realmId}`, {
-      headers: auth,
-      data: { ...realm, members: demotedMembers }
-    });
+    const patchResp = await apiCtx.patch(
+      `${GATEWAY}/api/v2/realms/${realmId}`,
+      {
+        headers: auth,
+        data: { ...realm, members: demotedMembers }
+      }
+    );
 
     // 3. Assert: 422 (NOT 200, NOT 500). 200 = guard never fired and
     //    realm is now orphaned. 500 = guard threw something other than
@@ -100,9 +110,7 @@ test('PATCH /realms/:id refuses to remove the last administrator (422)', async (
     //    string — different middlewares wrap ServiceError differently.
     const errorText = patchBody.toLowerCase();
     expect(
-      errorText.includes('administrator') ||
-        errorText.includes('admin') ||
-        errorText.includes('last'),
+      errorText.includes('διαχειριστή'),
       `error message must reference the admin/last-admin constraint. Got: ${patchBody}`
     ).toBe(true);
 
@@ -131,7 +139,9 @@ test('PATCH /realms/:id refuses to remove the last administrator (422)', async (
       `CRITICAL: test account role after rejected PATCH must still be 'administrator' (got '${testAccountAfter!.role}')`
     ).toBe('administrator');
 
-    const adminsAfter = verifyRealm.members.filter((m) => m.role === 'administrator');
+    const adminsAfter = verifyRealm.members.filter(
+      (m) => m.role === 'administrator'
+    );
     expect(
       adminsAfter.length,
       `realm must still have at least one admin after rejected PATCH (got ${adminsAfter.length})`
