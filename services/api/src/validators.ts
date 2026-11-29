@@ -152,9 +152,14 @@ export function validateTerm(term: unknown, fieldName = 'term'): number {
 export function validateFiniteNumber(
   value: unknown,
   fieldName: string,
-  opts: { min?: number; max?: number; required?: boolean } = {}
+  opts: {
+    min?: number;
+    max?: number;
+    required?: boolean;
+    message?: string;
+  } = {}
 ): number | undefined {
-  const { min, max, required = false } = opts;
+  const { min, max, required = false, message } = opts;
   if (value == null || value === '') {
     if (required) {
       throw new ServiceError(`${fieldName} is required`, 422);
@@ -166,10 +171,16 @@ export function validateFiniteNumber(
     throw new ServiceError(`${fieldName} must be a valid number`, 422);
   }
   if (min != null && n < min) {
-    throw new ServiceError(`${fieldName} must be at least ${min}`, 422);
+    throw new ServiceError(
+      message ?? `${fieldName} must be at least ${min}`,
+      422
+    );
   }
   if (max != null && n > max) {
-    throw new ServiceError(`${fieldName} must be at most ${max}`, 422);
+    throw new ServiceError(
+      message ?? `${fieldName} must be at most ${max}`,
+      422
+    );
   }
   return n;
 }
@@ -269,7 +280,7 @@ export function validateStringLength(
   value: unknown,
   maxLength: number,
   fieldName: string,
-  opts: { required?: boolean; minLength?: number } = {}
+  opts: { required?: boolean; minLength?: number; message?: string } = {}
 ): string | undefined {
   if (value == null || value === '') {
     if (opts.required) {
@@ -287,13 +298,14 @@ export function validateStringLength(
   const s = value;
   if (opts.minLength && s.trim().length < opts.minLength) {
     throw new ServiceError(
-      `${fieldName} must be at least ${opts.minLength} characters`,
+      opts.message ??
+        `${fieldName} must be at least ${opts.minLength} characters`,
       422
     );
   }
   if (s.length > maxLength) {
     throw new ServiceError(
-      `${fieldName} must be at most ${maxLength} characters`,
+      opts.message ?? `${fieldName} must be at most ${maxLength} characters`,
       422
     );
   }
@@ -308,9 +320,14 @@ export function validateStringLength(
 export function validateStringField(
   value: unknown,
   fieldName: string,
-  opts: { min?: number; max?: number; required?: boolean } = {}
+  opts: {
+    min?: number;
+    max?: number;
+    required?: boolean;
+    message?: string;
+  } = {}
 ): string | undefined {
-  const { min, max, required = false } = opts;
+  const { min, max, required = false, message } = opts;
   if (value == null || value === '') {
     if (required) {
       throw new ServiceError(`${fieldName} is required`, 422);
@@ -326,13 +343,14 @@ export function validateStringField(
   }
   if (min != null && trimmed.length < min) {
     throw new ServiceError(
-      `${fieldName} must be at least ${min} character${min === 1 ? '' : 's'}`,
+      message ??
+        `${fieldName} must be at least ${min} character${min === 1 ? '' : 's'}`,
       422
     );
   }
   if (max != null && value.length > max) {
     throw new ServiceError(
-      `${fieldName} must be at most ${max} characters`,
+      message ?? `${fieldName} must be at most ${max} characters`,
       422
     );
   }
