@@ -2214,7 +2214,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
         logger.error(
           `confirmPayment: repair ${p.repairId} save failed: ${err?.message || err}`
         );
-        throw refusal(
+        throw new ServiceError(
           `Αποτυχία αποθήκευσης πληρωμής επισκευής: ${err?.message || err}`,
           500
         );

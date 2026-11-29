@@ -16,13 +16,15 @@ let parseBillPdf;
 jest.unstable_mockModule('@microrealestate/common', () => ({
   Collections: {
     Building: {
-      findOne: ({ _id }) => ({
-        lean: async () => {
+      // confirmBills reads `.findOne().lean()`, confirmPayment awaits `.findOne()` itself
+      findOne: ({ _id }) => {
+        const lean = async () => {
           const found = buildings[_id];
           if (found instanceof Error) throw found;
           return found ?? null;
-        }
-      })
+        };
+        return { lean, then: (resolve, reject) => lean().then(resolve, reject) };
+      }
     },
     Bill: {}
   },
@@ -48,7 +50,9 @@ jest.unstable_mockModule('../managers/billparser/index.js', () => ({
   normalizeBillingId: (v) => v
 }));
 
-const { confirmBills, parseBills } = await import('../managers/billmanager.js');
+const { confirmBills, confirmPayment, parseBills } = await import(
+  '../managers/billmanager.js'
+);
 const { refusal } = await import('../utils/refusal.js');
 
 const EXPENSE_ID = 'e0000000000000000000000a';
@@ -187,5 +191,54 @@ describe('parseBills: a failed file carries the mark of the text it holds', () =
     const [bare] = await parse([file]);
     expect(bare.error).toBe(FALLBACK);
     expect(bare.el).toBe(true);
+  });
+});
+
+describe('confirmPayment: a failed save of a repair receipt is an ordinary error', () => {
+  const BUILDING_ID = 'b'.repeat(24);
+  const REPAIR_ID = 'c'.repeat(24);
+  // what the database layer says; it quotes what was typed
+  const TAIL =
+    'Building validation failed: repairs.0.receipts.0.ocrText: Cast to string failed for value "ΔΟΚΙΜΗ ΑΛΦΑ"';
+
+  async function failure(saveError) {
+    buildings[BUILDING_ID] = {
+      repairs: { id: () => ({ _id: REPAIR_ID, actualCost: 100, receipts: [] }) },
+      markModified() {},
+      save: async () => {
+        throw saveError;
+      }
+    };
+    try {
+      await confirmPayment(
+        {
+          realm: { _id: 'r1' },
+          body: {
+            payments: [
+              { kind: 'repair', repairId: REPAIR_ID, buildingId: BUILDING_ID, amount: 10 }
+            ]
+          }
+        },
+        { json() {} }
+      );
+    } catch (err) {
+      return err;
+    }
+    throw new Error('expected the receipt to fail');
+  }
+
+  it('answers with the Greek sentence and the library text, status 500, and NO el', async () => {
+    const err = await failure(new Error(TAIL));
+    expect(err.message).toBe(`Αποτυχία αποθήκευσης πληρωμής επισκευής: ${TAIL}`);
+    expect(err.statusCode).toBe(500);
+    expect(err.el).toBeUndefined();
+    expect('el' in err).toBe(false);
+  });
+
+  it('also when the thing thrown has no message', async () => {
+    const err = await failure('boom');
+    expect(err.message).toBe('Αποτυχία αποθήκευσης πληρωμής επισκευής: boom');
+    expect(err.statusCode).toBe(500);
+    expect('el' in err).toBe(false);
   });
 });

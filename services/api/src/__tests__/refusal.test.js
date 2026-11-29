@@ -44,46 +44,58 @@ function sourceFiles(dir, out = []) {
   return out;
 }
 
-// The text of every `<callee>(<text>, <status>)` of the api's sources, for a `new ServiceError`
+// The text of every `<callee>(<text>, <status>)` in a piece of source, for a `new ServiceError`
 // or a refusal(): what is written up to the status argument.
-function textsOf(callee) {
+function callTexts(code, callee, file) {
   const found = [];
-  for (const file of sourceFiles(SRC)) {
-    const source = ts.createSourceFile(
-      file,
-      fs.readFileSync(file, 'utf8'),
-      ts.ScriptTarget.Latest,
-      true
-    );
-    const visit = (node) => {
-      const isCall =
-        callee === 'ServiceError'
-          ? ts.isNewExpression(node) && node.expression.getText(source) === callee
-          : ts.isCallExpression(node) && node.expression.getText(source) === callee;
-      if (isCall && node.arguments?.length) {
-        found.push({
-          file: path.relative(SRC, file),
-          text: node.arguments[0].getText(source)
-        });
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const visit = (node) => {
+    const isCall =
+      callee === 'ServiceError'
+        ? ts.isNewExpression(node) && node.expression.getText(source) === callee
+        : ts.isCallExpression(node) && node.expression.getText(source) === callee;
+    if (isCall && node.arguments?.length) {
+      found.push({ file, text: node.arguments[0].getText(source) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return found;
+}
+
+// ... in every source file of the api.
+function textsOf(callee) {
+  return sourceFiles(SRC).flatMap((file) =>
+    callTexts(fs.readFileSync(file, 'utf8'), callee, path.relative(SRC, file))
+  );
 }
 
 const GREEK_LETTER = /[\u0370-\u03FF\u1F00-\u1FFF]/;
 
-// English sentences that QUOTE Greek (a name, a label, a word). They are not Greek
-// sentences, so they stay `new ServiceError(...)`: marked, a screen would print English
+// The text of a caught error inside a text: `.message` (err.message, err?.message), String(err),
+// and an interpolated bare `${err}` / `${error}` / `${e}` (also the tail of `${err?.message || err}`).
+const CAUGHT_ERROR_TEXT =
+  /\.message\b|\bString\(\s*(?:err|error|e|cerr|ex)\b|\$\{[^}]*\b(?:err|error|e|cerr|ex)\s*\}/;
+
+// Sentences with Greek in them that are NOT a Greek sentence written by the api, so they
+// stay `new ServiceError(...)`: marked, a screen would print English (or a library's text)
 // on a Greek page. Each is named by a piece of its own text, not by where it is.
-const ENGLISH_THAT_QUOTES_GREEK = [
-  'PDF does not look like an E9 declaration',
-  'E9 PDF contains only land plots',
-  'Cannot record a payment for the «Λοιποί ιδιοκτήτες» placeholder',
-  'Cannot set contact info on the «Λοιποί ιδιοκτήτες» placeholder',
-  'cannot be split by χιλιοστά'
+const UNMARKED_ON_PURPOSE = [
+  ['PDF does not look like an E9 declaration', 'an English sentence that quotes Greek'],
+  ['E9 PDF contains only land plots', 'an English sentence that quotes Greek'],
+  [
+    'Cannot record a payment for the «Λοιποί ιδιοκτήτες» placeholder',
+    'an English sentence that quotes Greek'
+  ],
+  [
+    'Cannot set contact info on the «Λοιποί ιδιοκτήτες» placeholder',
+    'an English sentence that quotes Greek'
+  ],
+  ['cannot be split by χιλιοστά', 'an English sentence that quotes Greek'],
+  [
+    'Αποτυχία αποθήκευσης πληρωμής επισκευής',
+    'a Greek sentence followed by a technical tail'
+  ]
 ];
 
 describe('the api\'s refusals written in Greek', () => {
@@ -101,16 +113,50 @@ describe('the api\'s refusals written in Greek', () => {
     const unmarked = texts
       .filter(({ text }) => GREEK_LETTER.test(text))
       .filter(
-        ({ text }) => !ENGLISH_THAT_QUOTES_GREEK.some((quoted) => text.includes(quoted))
+        ({ text }) => !UNMARKED_ON_PURPOSE.some(([quoted]) => text.includes(quoted))
       )
       .map(({ file, text }) => `${file}: ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
     expect(unmarked).toEqual([]);
   });
 
-  it('each English sentence that quotes Greek is still there, exactly once', () => {
-    for (const quoted of ENGLISH_THAT_QUOTES_GREEK) {
+  it('each sentence left unmarked on purpose is still there, exactly once', () => {
+    for (const [quoted] of UNMARKED_ON_PURPOSE) {
       const hits = texts.filter(({ text }) => text.includes(quoted));
       expect([quoted, hits.length]).toEqual([quoted, 1]);
+    }
+  });
+
+  it('no refusal(...) puts the text of a caught error in its own text', () => {
+    const offenders = refusals
+      .filter(({ text }) => CAUGHT_ERROR_TEXT.test(text))
+      .map(({ file, text }) => `${file}: ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('that check catches a planted line, and lets the api\'s own texts through', () => {
+    const planted = [
+      'throw refusal(`Κάτι πήγε στραβά: ${err.message}`, 422);',
+      'throw refusal(`Αποτυχία αποθήκευσης πληρωμής επισκευής: ${err?.message || err}`, 500);',
+      'throw refusal(`Κάτι: ${String(error)}`, 422);',
+      'throw refusal(`Κάτι: ${error}`, 422);',
+      'throw refusal(`Κάτι: ${e}`, 422);',
+      "throw refusal('Κάτι: ' + String(err), 422);",
+      "throw refusal('Κάτι: ' + e.message, 422);"
+    ];
+    for (const line of planted) {
+      const [call] = callTexts(line, 'refusal', 'planted.ts');
+      expect([line, CAUGHT_ERROR_TEXT.test(call.text)]).toEqual([line, true]);
+    }
+    const own = [
+      'throw refusal(`Το κτίριο ${buildingId} δεν βρέθηκε`, 404);',
+      'throw refusal(`Ο IBAN «${m}» δεν είναι έγκυρος.`, 422);',
+      'throw refusal(`Κάτι ${Math.floor(MAX / (1024 * 1024))}MB`, 413);',
+      "throw refusal(row?.error || 'Η αποθήκευση του λογαριασμού απέτυχε', status);",
+      'throw refusal(message, 422);'
+    ];
+    for (const line of own) {
+      const [call] = callTexts(line, 'refusal', 'own.ts');
+      expect([line, CAUGHT_ERROR_TEXT.test(call.text)]).toEqual([line, false]);
     }
   });
 
