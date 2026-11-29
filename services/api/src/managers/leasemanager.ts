@@ -14,6 +14,7 @@ import {
   validateStringField,
   TIME_RANGES
 } from '../validators.js';
+import { refusal } from '../utils/refusal.js';
 
 async function _leaseUsedByTenant(realm: CollectionTypes.Realm | null | undefined): Promise<Set<string>> {
   const tenants = await Collections.Tenant.find(
@@ -172,10 +173,7 @@ export async function update(req: ReqWithId, res: Res) {
           (l) => String(l.name || '').trim().toLowerCase() === candidateName
         )
       ) {
-        throw new ServiceError(
-          `lease with name '${lease.name}' already exists`,
-          422
-        );
+        throw refusal('Υπάρχει ήδη συμβόλαιο με αυτό το όνομα.', 422);
       }
     }
   }

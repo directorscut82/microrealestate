@@ -34,7 +34,7 @@ import {
 const expenseSchema = z.object({
   key: z.string().optional(),
   title: z.string().optional(),
-  amount: z.coerce.number().min(0).optional(),
+  amount: z.coerce.number().min(0, 'Amount: €0.00 or more.').optional(),
   beginDate: z.string().optional(),
   endDate: z.string().optional()
 });
@@ -42,7 +42,7 @@ const expenseSchema = z.object({
 const propertySchema = z.object({
   key: z.string().optional(),
   _id: z.string().min(1),
-  rent: z.coerce.number().min(0),
+  rent: z.coerce.number().min(0, 'Rent: €0.00 or more.'),
   expenses: z.array(expenseSchema),
   entryDate: z.string().min(1),
   exitDate: z.string().min(1)
@@ -55,9 +55,17 @@ const schema = z
     endDate: z.string().min(1),
     terminated: z.boolean().optional(),
     terminationDate: z.string().optional(),
-    properties: z.array(propertySchema).min(1),
-    guaranty: z.coerce.number().min(0).max(10000000).finite(),
-    guarantyPayback: z.coerce.number().min(0).max(10000000).optional()
+    properties: z.array(propertySchema).min(1, 'The lease needs at least one property.'),
+    guaranty: z
+      .coerce.number()
+      .min(0, 'Deposit: from €0.00 to €10,000,000.00.')
+      .max(10000000, 'Deposit: from €0.00 to €10,000,000.00.')
+      .finite(),
+    guarantyPayback: z
+      .coerce.number()
+      .min(0, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
+      .max(10000000, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
+      .optional()
   })
   .refine(
     ({ beginDate, endDate }) => {
@@ -260,6 +268,7 @@ function ExpenseCard({
   readOnly,
   register,
   setValue,
+  errors,
   t
 }) {
   // "One-time" is when begin === end (a single day's charge). "Monthly" is
@@ -312,6 +321,7 @@ function ExpenseCard({
         <div className="space-y-1 sm:w-1/4">
           <Label htmlFor={`properties.${index}.expenses.${ei}.amount`}>{t('Amount')}</Label>
           <Input id={`properties.${index}.expenses.${ei}.amount`} type="number" disabled={!property._id || readOnly} {...register(`properties.${index}.expenses.${ei}.amount`)} />
+          {errors?.properties?.[index]?.expenses?.[ei]?.amount && <p className="text-sm text-destructive">{t(errors.properties[index].expenses[ei].amount.message)}</p>}
         </div>
         <div className="space-y-1 sm:w-1/4">
           <Label>{t('Frequency')}</Label>
@@ -500,10 +510,12 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
           <div className="space-y-2 mb-2">
             <Label htmlFor="terminationDate">{t('Termination date')}</Label>
             <Input id="terminationDate" type="date" min={beginDate} max={endDate} disabled={readOnly} {...register('terminationDate')} />
+            {errors.terminationDate && <p className="text-sm text-destructive">{t(errors.terminationDate.message)}</p>}
           </div>
           <div className="space-y-2">
             <Label htmlFor="guarantyPayback">{t('Amount of the deposit refund')}</Label>
             <Input id="guarantyPayback" type="number" disabled={readOnly} {...register('guarantyPayback')} />
+            {errors.guarantyPayback && <p className="text-sm text-destructive">{t(errors.guarantyPayback.message)}</p>}
           </div>
         </Section>
       )}
@@ -536,16 +548,18 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
           <div className="space-y-2 flex-1">
             <Label htmlFor="endDate">{t('End date')}</Label>
             <Input id="endDate" type="date" disabled={!leaseId || readOnly} {...register('endDate')} />
-            {errors.endDate && <p className="text-sm text-destructive">{errors.endDate.message}</p>}
+            {errors.endDate && <p className="text-sm text-destructive">{t(errors.endDate.message)}</p>}
           </div>
         </div>
         <div className="space-y-2">
           <Label htmlFor="guaranty">{t('Deposit')}</Label>
           <Input id="guaranty" type="number" disabled={!leaseId || readOnly} {...register('guaranty')} />
+          {errors.guaranty && <p className="text-sm text-destructive">{t(errors.guaranty.message)}</p>}
         </div>
       </Section>
 
       <Section label={t('Properties')}>
+        {(errors.properties?.message || errors.properties?.root?.message) && <p className="text-sm text-destructive">{t(errors.properties?.message || errors.properties?.root?.message)}</p>}
         {propertyFields.map((field, index) => (
           <div key={field.id} className="mb-4 p-4 border rounded-md">
             <div className="flex justify-between items-center mb-2">
@@ -572,6 +586,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
               <div className="space-y-2 md:w-1/6">
                 <Label htmlFor={`properties.${index}.rent`}>{t('Rent')}</Label>
                 <Input id={`properties.${index}.rent`} type="number" disabled={!properties?.[index]?._id || readOnly} {...register(`properties.${index}.rent`)} />
+                {errors.properties?.[index]?.rent && <p className="text-sm text-destructive">{t(errors.properties[index].rent.message)}</p>}
                 {/* Rent 0 is the SCHEMA DEFAULT here (`z.coerce.number().min(0)`),
                     and the server also permits it (occupantmanager.ts:896, min 0).
                     Measured on the live realm: a tenant created with rent 0 comes
@@ -619,6 +634,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
                 readOnly={readOnly}
                 register={register}
                 setValue={setValue}
+                errors={errors}
                 t={t}
               />
             ))}

@@ -2417,7 +2417,7 @@ describe('whatever happens in whatever order (250 histories)', () => {
         } catch (e) {
           // the app refuses to drop a month that holds a payment (or to end a lease
           // before its begin): the edit is not made
-          if (!/payments will be lost|termination date|duration/.test(String(e.message))) {
+          if (!/payments will be lost|termination date|duration|εκτός της νέας διάρκειας|μετά την ημερομηνία έναρξης/.test(String(e.message))) {
             throw new Error(`${where}: ${e.message}`);
           }
           st.begin = c.begin && new Date(c.begin).toISOString().slice(0, 10);

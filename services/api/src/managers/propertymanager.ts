@@ -21,6 +21,7 @@ import {
   PROPERTY_TYPES
 } from '../validators.js';
 import { computeBuildingChargeForProperty } from '../businesslogic/tasks/1_base.js';
+import { refusal } from '../utils/refusal.js';
 import { _attachTenantGroupsToBuildings } from './occupantmanager.js';
 
 // Surface lower-bound depends on property type. A 0-surface apartment is
@@ -129,7 +130,8 @@ export async function add(req: Req, res: Res) {
   // data-quality bug; parking/letterbox may legitimately be 0.
   validateFiniteNumber(req.body.surface, 'surface', {
     min: _surfaceMinForType(req.body.type),
-    max: 100000
+    max: 100000,
+    message: `Επιφάνεια: από ${_surfaceMinForType(req.body.type)} έως 100.000.`
   });
 
   // Tier A2 — Property minimum-required at creation. Address fields
@@ -180,8 +182,8 @@ export async function add(req: Req, res: Res) {
       );
     }
     if (d.isAfter(moment.utc().add(1, 'day'))) {
-      throw new ServiceError(
-        'energyCertificate.issueDate cannot be in the future',
+      throw refusal(
+        'Η ημερομηνία έκδοσης του πιστοποιητικού ενεργειακής απόδοσης δεν μπορεί να είναι μετά τη σημερινή.',
         422
       );
     }
@@ -293,7 +295,8 @@ export async function update(req: Req, res: Res) {
 
   validateFiniteNumber(property.surface, 'surface', {
     min: _surfaceMinForType(effectiveType),
-    max: 100000
+    max: 100000,
+    message: `Επιφάνεια: από ${_surfaceMinForType(effectiveType)} έως 100.000.`
   });
   validateFiniteNumber(property.landSurface, 'landSurface', {
     min: 0,
@@ -304,8 +307,8 @@ export async function update(req: Req, res: Res) {
   if (property?.energyCertificate?.issueDate) {
     const d = moment.utc(property.energyCertificate.issueDate);
     if (!d.isValid() || d.isAfter(moment.utc().add(1, 'day'))) {
-      throw new ServiceError(
-        'energyCertificate.issueDate cannot be in the future',
+      throw refusal(
+        'Η ημερομηνία έκδοσης του πιστοποιητικού ενεργειακής απόδοσης δεν μπορεί να είναι μετά τη σημερινή.',
         422
       );
     }
@@ -327,8 +330,8 @@ export async function update(req: Req, res: Res) {
       ]
     }).lean();
     if (occupiedBy) {
-      throw new ServiceError(
-        'Cannot change property type while occupied. Terminate or reassign tenant first.',
+      throw refusal(
+        "Το ακίνητο είναι μισθωμένο, γι' αυτό ο τύπος του δεν μπορεί να αλλάξει. Τερματίστε πρώτα τη μίσθωση.",
         422
       );
     }
@@ -402,19 +405,22 @@ export async function remove(req: Req, res: Res) {
     const names = (tenantsUsingProperties as any[])
       .map(({ name }: any) => name)
       .join(', ');
-    blockers.push(`tenant(s): ${names}`);
+    blockers.push(
+      (tenantsUsingProperties as any[]).length === 1
+        ? `Το ακίνητο δεν μπορεί να διαγραφεί, γιατί έχει ή είχε ενοικιαστή: ${names}.`
+        : `Το ακίνητο δεν μπορεί να διαγραφεί, γιατί έχει ή είχε ενοικιαστές: ${names}.`
+    );
   }
   if ((buildingsLinking as any[]).length) {
     const names = (buildingsLinking as any[])
       .map(({ name }: any) => name)
       .join(', ');
-    blockers.push(`building unit(s) in: ${names} (detach the unit first)`);
+    blockers.push(
+      `Το ακίνητο δεν μπορεί να διαγραφεί, γιατί είναι μονάδα στο κτίριο ${names}. Αφαιρέστε πρώτα τη μονάδα.`
+    );
   }
   if (blockers.length) {
-    throw new ServiceError(
-      `Property cannot be deleted because it is still referenced by ${blockers.join(' AND ')}`,
-      422
-    );
+    throw refusal(blockers.join(' '), 422);
   }
 
   // An apartment can hold its own documents since Document gained `propertyId`
@@ -449,8 +455,8 @@ export async function remove(req: Req, res: Res) {
       const message = error.response?.data?.message || error.message;
       logger.error(`DELETE documents failed for property ids ${ids.join(',')}`);
       logger.error(String(message));
-      throw new ServiceError(
-        'Property documents could not be deleted, so the property was kept',
+      throw refusal(
+        "Τα έγγραφα του ακινήτου δεν μπόρεσαν να διαγραφούν, γι' αυτό το ακίνητο δεν διαγράφηκε. Δοκιμάστε ξανά.",
         502
       );
     }

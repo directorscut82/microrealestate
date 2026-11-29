@@ -259,7 +259,7 @@ describe('H9 — extendLease() guards against overlapping a successor tenant', (
     // FAILING-FIRST: today extendLease never calls the guard → it resolves
     // (writes) instead of throwing. After the fix it throws 422.
     await expect(occupantManager.extendLease(req, makeRes())).rejects.toThrow(
-      /already assigned to another tenant/
+      /είναι ήδη μισθωμένο στον ενοικιαστή/
     );
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });

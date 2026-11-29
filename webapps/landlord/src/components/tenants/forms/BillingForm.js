@@ -19,7 +19,7 @@ const schema = z.object({
   // Empty is allowed — the server fills in a nanoid() when blank.
   reference: z.string().max(120).optional(),
   isVat: z.boolean(),
-  vatRatio: z.coerce.number().min(0).max(100).optional()
+  vatRatio: z.coerce.number().min(0, 'VAT percentage: from 0 to 100.').max(100, 'VAT percentage: from 0 to 100.').optional()
   // Note: tenant.discount is still a writable field on the schema, but
   // the per-tenant monthly discount UI was removed because in practice
   // the data comes from the lease/import flow, not from this form.
@@ -102,6 +102,9 @@ const Billing = ({ tenant, organization, readOnly, onSubmit }) => {
                 disabled={readOnly || !isVat}
                 {...register('vatRatio')}
               />
+              {errors.vatRatio && (
+                <p className="text-sm text-destructive">{t(errors.vatRatio.message)}</p>
+              )}
             </div>
           </>
         )}

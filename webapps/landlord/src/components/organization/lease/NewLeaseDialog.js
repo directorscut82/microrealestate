@@ -30,7 +30,7 @@ const schema = z.object({
   // under a count field, with no hint that the minimum is 1.
   numberOfTerms: z.coerce
     .number({ invalid_type_error: 'Must be at least 1' })
-    .int()
+    .int({ message: 'Must be a whole number.' })
     .min(1, { message: 'Must be at least 1' })
     .max(1000, { message: 'Must be 1000 or less' }),
   timeRange: z.enum(['days', 'weeks', 'months', 'years'])

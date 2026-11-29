@@ -4,7 +4,9 @@ import { heldLinesOf } from '../businesslogic/carriedshares.js';
 import type { LedgerFacts } from '../businesslogic/tasks/1_base.js';
 import _ from 'lodash';
 import moment from 'moment';
+import { euro, monthYear } from '../utils/greektext.js';
 import { orgNow } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 
 export type { Contract, Rent, Settlements };
 
@@ -43,8 +45,9 @@ export function create(contract: Contract): Contract {
   }
 
   if (momentEnd.isSameOrBefore(momentBegin)) {
-    throw Error(
-      'contract duration is not correct, check begin/end contract date'
+    throw refusal(
+      'Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης.',
+      422
     );
   }
 
@@ -304,7 +307,10 @@ export function payTerm(
   settlements: Settlements
 ): Contract {
   if (!contract.rents || !contract.rents.length) {
-    throw Error('cannot pay term, the rents were not generated');
+    throw refusal(
+      "Η μίσθωση δεν έχει μήνες ενοικίου, γι' αυτό δεν δέχεται καταβολή.",
+      422
+    );
   }
   const current = moment.utc(term, 'YYYYMMDDHH');
   const momentBegin = moment.utc(contract.begin);
@@ -318,7 +324,10 @@ export function payTerm(
       '[]'
     )
   ) {
-    throw Error('payment term is out of the contract time frame');
+    throw refusal(
+      `Ο ${monthYear(term)} είναι εκτός της διάρκειας της μίσθωσης, γι' αυτό δεν δέχεται καταβολή.`,
+      422
+    );
   }
 
   const previousTerm = moment.utc(current).subtract(
@@ -775,16 +784,20 @@ const _checkLostPayments = (
     )
     .map(
       (rent) =>
-        String(rent.term) +
-        ' ' +
-        rent.payments.map((payment) => payment.amount).join(' + ')
+        `${monthYear(rent.term)} (${euro(
+          rent.payments.reduce(
+            (sum, payment) => sum + Number(payment.amount || 0),
+            0
+          )
+        )})`
     );
 
   if (lostPayments.length > 0) {
-    throw Error(
-      `Some payments will be lost because they are out of the contract time frame:\n${lostPayments.join(
-        '\n'
-      )}`
+    throw refusal(
+      `Υπάρχουν καταβολές σε μήνες εκτός της νέας διάρκειας της μίσθωσης: ${lostPayments.join(
+        ', '
+      )}. Αλλάξτε τις ημερομηνίες ή διαγράψτε πρώτα αυτές τις καταβολές.`,
+      422
     );
   }
 };

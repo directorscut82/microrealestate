@@ -27,7 +27,9 @@ describe('contract payment edge cases', () => {
       };
       expect(() => Contract.payTerm(contract, '2020010100', {
         payments: [{ amount: 100 }]
-      })).toThrow('cannot pay term, the rents were not generated');
+      })).toThrow(
+        "Η μίσθωση δεν έχει μήνες ενοικίου, γι' αυτό δεν δέχεται καταβολή."
+      );
     });
 
     it('should throw if term is outside contract range', () => {
@@ -39,10 +41,10 @@ describe('contract payment edge cases', () => {
       });
       expect(() => Contract.payTerm(contract, '2019120100', {
         payments: [{ amount: 100 }]
-      })).toThrow('out of the contract time frame');
+      })).toThrow('είναι εκτός της διάρκειας της μίσθωσης');
       expect(() => Contract.payTerm(contract, '2021010100', {
         payments: [{ amount: 100 }]
-      })).toThrow('out of the contract time frame');
+      })).toThrow('είναι εκτός της διάρκειας της μίσθωσης');
     });
 
     it('should handle zero payment amount gracefully', () => {
@@ -228,7 +230,9 @@ describe('contract payment edge cases', () => {
       // Try to shorten the contract to end in November — should lose December payment
       expect(() => Contract.update(contract, {
         end: Date.parse('2020-11-30T23:59:59Z')
-      })).toThrow('payments will be lost');
+      })).toThrow(
+        'Υπάρχουν καταβολές σε μήνες εκτός της νέας διάρκειας της μίσθωσης'
+      );
     });
 
     it('should preserve payments when extending contract', () => {

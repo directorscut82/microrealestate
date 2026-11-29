@@ -281,7 +281,7 @@ export default function NewTenantDialog({ open, setOpen }) {
                 maxLength={9}
               />
               {errors.taxId && (
-                <p className="text-sm text-destructive">{errors.taxId.message}</p>
+                <p className="text-sm text-destructive">{t(errors.taxId.message)}</p>
               )}
               {!errors.taxId && duplicateTaxIdTenant && (
                 <div className="text-sm text-ink">

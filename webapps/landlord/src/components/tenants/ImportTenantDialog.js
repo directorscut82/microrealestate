@@ -45,6 +45,24 @@ import { toast } from 'sonner';
 import { useRouter } from 'next/router';
 import useTranslation from 'next-translate/useTranslation';
 
+// The double-occupancy refusal of occupantmanager.ts begins with this sentence start.
+const OCCUPIED_SENTENCE_START = 'Το ακίνητο είναι ήδη μισθωμένο στον ενοικιαστή ';
+
+// Is a 422 of the import «the apartment is occupied by another tenant»? The old English
+// refusal, as it always was; or the approved Greek sentence, which counts only when the
+// server MARKED it (`el === true`) and the text BEGINS with the sentence: a 422 that merely
+// contains the phrase (English that quotes an input, a refusal about a title) is not it.
+export function _isOccupiedRefusal(status, data) {
+  if (status !== 422) return false;
+  const text = data?.error || data?.message;
+  if (/already assigned|occupied/i.test(text || '')) return true;
+  return (
+    data?.el === true &&
+    typeof text === 'string' &&
+    text.startsWith(OCCUPIED_SENTENCE_START)
+  );
+}
+
 function computeMonths(startStr, endStr) {
   const start = moment(startStr, 'DD/MM/YYYY');
   const end = moment(endStr, 'DD/MM/YYYY');
@@ -1156,10 +1174,9 @@ export default function ImportTenantDialog({ open, setOpen, initialImport }) {
           const status = err?.response?.status;
           const serverMsg =
             err?.response?.data?.error || err?.response?.data?.message;
-          const reason =
-            status === 422 && /already assigned|occupied/i.test(serverMsg || '')
-              ? 'occupied'
-              : serverMsg || err?.message || 'error';
+          const reason = _isOccupiedRefusal(status, err?.response?.data)
+            ? 'occupied'
+            : serverMsg || err?.message || 'error';
           skipped += 1;
           failures.push({ name: rowName, reason, status });
           // eslint-disable-next-line no-console

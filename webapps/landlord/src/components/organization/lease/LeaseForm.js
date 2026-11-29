@@ -64,7 +64,7 @@ function getSchema(newLease, existingLeases) {
       ? z.any().optional()
       : z.coerce
           .number({ invalid_type_error: 'Must be at least 1' })
-          .int()
+          .int({ message: 'Must be a whole number.' })
           .min(1, { message: 'Must be at least 1' })
           // The server caps at 1000 (leasemanager.ts:57-61); without a client max the
           // rejection came back as "Some fields are missing".

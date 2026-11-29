@@ -38,7 +38,7 @@ const contactSchema = z.object({
   // Free-text note slot per contact. Useful for an alternative residence
   // ("lives in Athens during winter"), preferred contact times, language
   // preference, or anything the landlord wants to remember about them.
-  notes: z.string().trim().max(2000).optional()
+  notes: z.string().trim().max(2000, 'Notes: up to 2,000 characters.').optional()
 });
 
 
@@ -66,11 +66,11 @@ const schema = z
       .or(z.literal(''))
       .optional(),
     isCompany: z.string().min(1),
-    legalRepresentative: z.string().trim().max(200).optional(),
+    legalRepresentative: z.string().trim().max(200, 'Legal representative: up to 200 characters.').optional(),
     legalStructure: z.string().trim().max(120).optional(),
-    ein: z.string().trim().max(60).optional(),
-    dos: z.string().trim().max(120).optional(),
-    capital: z.string().trim().max(60).optional(),
+    ein: z.string().trim().max(60, 'Employer Identification Number: up to 60 characters.').optional(),
+    dos: z.string().trim().max(120, 'Administrative jurisdiction: up to 120 characters.').optional(),
+    capital: z.string().trim().max(60, 'Capital: up to 60 characters.').optional(),
     contacts: z.array(contactSchema)
   })
   // Per-account-type requirements. A business identifies by a SINGLE επωνυμία
@@ -399,11 +399,11 @@ const TenantForm = ({ tenant, readOnly, onSubmit }) => {
         </div>
         {isCompany === 'true' && (
           <>
-            <div className="space-y-2"><Label htmlFor="legalRepresentative">{t('Legal representative')}</Label><Input id="legalRepresentative" disabled={readOnly} {...register('legalRepresentative')} /></div>
+            <div className="space-y-2"><Label htmlFor="legalRepresentative">{t('Legal representative')}</Label><Input id="legalRepresentative" disabled={readOnly} {...register('legalRepresentative')} />{errors.legalRepresentative && <p className="text-sm text-destructive">{t(errors.legalRepresentative.message)}</p>}</div>
             <div className="space-y-2"><Label htmlFor="legalStructure">{t('Legal structure')}</Label><Input id="legalStructure" disabled={readOnly} {...register('legalStructure')} />{errors.legalStructure && <p className="text-sm text-destructive">{t(errors.legalStructure.message)}</p>}</div>
-            <div className="space-y-2"><Label htmlFor="ein">{t('Employer Identification Number')}</Label><Input id="ein" disabled={readOnly} {...register('ein')} /></div>
-            <div className="space-y-2"><Label htmlFor="dos">{t('Administrative jurisdiction')}</Label><Input id="dos" disabled={readOnly} {...register('dos')} /></div>
-            <div className="space-y-2"><Label htmlFor="capital">{t('Capital')}</Label><Input id="capital" disabled={readOnly} {...register('capital')} /></div>
+            <div className="space-y-2"><Label htmlFor="ein">{t('Employer Identification Number')}</Label><Input id="ein" disabled={readOnly} {...register('ein')} />{errors.ein && <p className="text-sm text-destructive">{t(errors.ein.message)}</p>}</div>
+            <div className="space-y-2"><Label htmlFor="dos">{t('Administrative jurisdiction')}</Label><Input id="dos" disabled={readOnly} {...register('dos')} />{errors.dos && <p className="text-sm text-destructive">{t(errors.dos.message)}</p>}</div>
+            <div className="space-y-2"><Label htmlFor="capital">{t('Capital')}</Label><Input id="capital" disabled={readOnly} {...register('capital')} />{errors.capital && <p className="text-sm text-destructive">{t(errors.capital.message)}</p>}</div>
           </>
         )}
       </div>
@@ -443,6 +443,7 @@ const TenantForm = ({ tenant, readOnly, onSubmit }) => {
                 className="flex min-h-[40px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 {...register(`contacts.${index}.notes`)}
               />
+              {errors.contacts?.[index]?.notes && <p className="text-sm text-destructive">{t(errors.contacts[index].notes.message)}</p>}
             </div>
           </div>
         ))}

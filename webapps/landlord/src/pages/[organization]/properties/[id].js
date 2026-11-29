@@ -27,6 +27,7 @@ import usePresence from '../../../hooks/usePresence';
 import PropertyExpensesCard from '../../../components/properties/PropertyExpensesCard';
 import PropertyForm from '../../../components/properties/PropertyForm';
 import { Button } from '../../../components/ui/button';
+import { greekReasonOf } from '../../../utils/serverReason';
 import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/router';
@@ -177,13 +178,18 @@ function Property() {
       const status = error?.response?.status;
       switch (status) {
         case 422:
-          return toast.error(t('Property cannot be deleted'));
+          return toast.error(
+            greekReasonOf(error) || t('Property cannot be deleted')
+          );
         case 404:
           return toast.error(t('Property does not exist'));
         case 403:
           return toast.error(t('You are not allowed to delete the Property'));
         default:
-          return toast.error(t('Something went wrong'));
+          return toast.error(
+            greekReasonOf(error, { statuses: [502] }) ||
+              t('Something went wrong')
+          );
       }
     }
   }, [property, removeMutation, router, t]);

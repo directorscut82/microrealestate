@@ -12,7 +12,9 @@ import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import axios from 'axios';
 import { customAlphabet } from 'nanoid';
 import moment from 'moment';
+import { dmy, euro } from '../utils/greektext.js';
 import { orgNow, orgToday } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 import { pushNotice } from '../jobs/noticeHelpers.js';
 import {
   validateObjectId,
@@ -28,6 +30,19 @@ import {
 type Req = ServiceRequest<any, any, any>;
 type Res = ServiceResponse;
 type AnyRecord = Record<string, any>;
+
+// What a failed Contract.create / Contract.update becomes: a 422 with the same text.
+// contract.ts marks the sentences it writes in Greek (an `el` it sets itself); the mark
+// is carried over, never read off the text.
+function _contractRefusal(error: unknown): ServiceError {
+  const text = error instanceof Error ? error.message : String(error);
+  const marked =
+    typeof error === 'object' &&
+    error !== null &&
+    Object.prototype.hasOwnProperty.call(error, 'el') &&
+    (error as AnyRecord).el === true;
+  return marked ? refusal(text, 422) : new ServiceError(text, 422);
+}
 
 const nanoid = customAlphabet('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 12);
 
@@ -770,10 +785,7 @@ function _validatePropertyWindows(tenant: AnyRecord): void {
     const pid = props[i]?.propertyId ? String(props[i].propertyId) : '';
     if (!pid) continue;
     if (seen.has(pid)) {
-      throw new ServiceError(
-        `duplicate propertyId in properties array: ${pid}`,
-        422
-      );
+      throw refusal('Το ίδιο ακίνητο υπάρχει δύο φορές στη μίσθωση.', 422);
     }
     seen.add(pid);
   }
@@ -786,22 +798,28 @@ function _validatePropertyWindows(tenant: AnyRecord): void {
     const entry = p?.entryDate ? moment.utc(p.entryDate) : null;
     const exit = p?.exitDate ? moment.utc(p.exitDate) : null;
 
+    // Said in Greek only when the lease has both its dates, so the sentence can
+    // name them; otherwise the refusals below keep their English text.
+    const occupancyText =
+      tenantBegin && tenantEnd
+        ? `Ακίνητο #${i + 1}: η εγκατάσταση πρέπει να είναι από ${dmy(tenantBegin.toDate())} έως ${dmy(tenantEnd.toDate())}, και η έναρξη όχι μετά τη λήξη.`
+        : null;
+    const occupancyRefusal = (english: string) =>
+      occupancyText ? refusal(occupancyText, 422) : new ServiceError(english, 422);
+
     if (entry && exit && entry.isAfter(exit)) {
-      throw new ServiceError(
-        `properties[${i}].entryDate must be on or before exitDate`,
-        422
+      throw occupancyRefusal(
+        `properties[${i}].entryDate must be on or before exitDate`
       );
     }
     if (tenantBegin && entry && entry.isBefore(tenantBegin)) {
-      throw new ServiceError(
-        `properties[${i}].entryDate cannot be before tenant beginDate`,
-        422
+      throw occupancyRefusal(
+        `properties[${i}].entryDate cannot be before tenant beginDate`
       );
     }
     if (tenantEnd && exit && exit.isAfter(tenantEnd)) {
-      throw new ServiceError(
-        `properties[${i}].exitDate cannot be after tenant endDate`,
-        422
+      throw occupancyRefusal(
+        `properties[${i}].exitDate cannot be after tenant endDate`
       );
     }
 
@@ -825,23 +843,27 @@ function _validatePropertyWindows(tenant: AnyRecord): void {
       }
       const eBegin = e?.beginDate ? moment.utc(e.beginDate) : null;
       const eEnd = e?.endDate ? moment.utc(e.endDate) : null;
+      // As occupancyText: Greek only when the property has both its dates.
+      const expenseText =
+        entry && exit
+          ? `Ακίνητο #${i + 1}, δαπάνη «${e?.title || 'Πάγιο έξοδο'}»: οι ημερομηνίες πρέπει να είναι από ${dmy(entry.toDate())} έως ${dmy(exit.toDate())}, και το «Από» όχι μετά το «Έως».`
+          : null;
+      const expenseRefusal = (english: string) =>
+        expenseText ? refusal(expenseText, 422) : new ServiceError(english, 422);
       if (eBegin && eEnd && eBegin.isAfter(eEnd)) {
-        throw new ServiceError(
-          `properties[${i}].expenses[${j}].beginDate must be on or before endDate`,
-          422
+        throw expenseRefusal(
+          `properties[${i}].expenses[${j}].beginDate must be on or before endDate`
         );
       }
       // Expense window must sit within the property's window.
       if (entry && eBegin && eBegin.isBefore(entry)) {
-        throw new ServiceError(
-          `properties[${i}].expenses[${j}].beginDate cannot be before property entryDate`,
-          422
+        throw expenseRefusal(
+          `properties[${i}].expenses[${j}].beginDate cannot be before property entryDate`
         );
       }
       if (exit && eEnd && eEnd.isAfter(exit)) {
-        throw new ServiceError(
-          `properties[${i}].expenses[${j}].endDate cannot be after property exitDate`,
-          422
+        throw expenseRefusal(
+          `properties[${i}].expenses[${j}].endDate cannot be after property exitDate`
         );
       }
     }
@@ -903,8 +925,8 @@ function _validateOccupantPayload(
   ) {
     // Name both figures: "cannot exceed guaranty" alone left the landlord guessing
     // which number was wrong when the deposit had already been partly refunded.
-    throw new ServiceError(
-      `guarantyPayback (${Number(body.guarantyPayback)}) cannot exceed guaranty (${effectiveGuaranty})`,
+    throw refusal(
+      `Το ποσό επιστροφής εγγύησης (${euro(Number(body.guarantyPayback))}) δεν μπορεί να ξεπερνά την εγγύηση (${euro(effectiveGuaranty)}).`,
       422
     );
   }
@@ -1067,8 +1089,8 @@ async function _assertNoDoubleOccupancy(
       const overlaps =
         oFrom.isSameOrBefore(incomingW.to) && oTo.isSameOrAfter(incomingW.from);
       if (overlaps) {
-        throw new ServiceError(
-          `Property is already assigned to another tenant during this period: ${other.name}`,
+        throw refusal(
+          `Το ακίνητο είναι ήδη μισθωμένο στον ενοικιαστή ${other.name} σε αυτή την περίοδο.`,
           422
         );
       }
@@ -1258,7 +1280,10 @@ export async function add(req: Req, res: Res) {
     occupant.endDate &&
     moment(occupant.endDate).isSameOrBefore(moment(occupant.beginDate))
   ) {
-    throw new ServiceError('End date must be after begin date', 422);
+    throw refusal(
+      'Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης.',
+      422
+    );
   }
 
   // Wave-20 F7+F8: per-property date windows + duplicate propertyId guard.
@@ -1310,8 +1335,8 @@ export async function add(req: Req, res: Res) {
       0
     );
     if (Number(occupant.discount) > totalRent) {
-      throw new ServiceError(
-        `Discount (${occupant.discount}) cannot exceed total rent (${totalRent})`,
+      throw refusal(
+        `Η έκπτωση (${euro(occupant.discount)}) δεν μπορεί να ξεπερνά το σύνολο του ενοικίου (${euro(totalRent)}).`,
         422
       );
     }
@@ -1370,7 +1395,7 @@ export async function add(req: Req, res: Res) {
     // Contract.create throws on validation issues (bad frequency, empty
     // properties, termination out of range, end<=begin). These are
     // unprocessable entity (422), not concurrency conflicts (409).
-    throw new ServiceError(String(error), 422);
+    throw _contractRefusal(error);
   }
 
   const newOccupant: any = await Collections.Tenant.create({
@@ -1511,7 +1536,10 @@ export async function update(req: Req, res: Res) {
     newOccupant.endDate &&
     moment(newOccupant.endDate).isSameOrBefore(moment(newOccupant.beginDate))
   ) {
-    throw new ServiceError('End date must be after begin date', 422);
+    throw refusal(
+      'Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης.',
+      422
+    );
   }
 
   const originalOccupantDoc: any = await Collections.Tenant.findOne({
@@ -1539,8 +1567,8 @@ export async function update(req: Req, res: Res) {
     Number.isFinite(effPayback) &&
     effPayback > effGuaranty
   ) {
-    throw new ServiceError(
-      `guarantyPayback (${effPayback}) cannot exceed guaranty (${effGuaranty})`,
+    throw refusal(
+      `Το ποσό επιστροφής εγγύησης (${euro(effPayback)}) δεν μπορεί να ξεπερνά την εγγύηση (${euro(effGuaranty)}).`,
       422
     );
   }
@@ -1554,8 +1582,8 @@ export async function update(req: Req, res: Res) {
     originalOccupant.terminationDate &&
     Number(newOccupant.guaranty) !== Number(originalOccupant.guaranty || 0)
   ) {
-    throw new ServiceError(
-      'guaranty cannot be changed after the tenant lease has been terminated',
+    throw refusal(
+      'Η εγγύηση δεν μπορεί να αλλάξει μετά τον τερματισμό της μίσθωσης.',
       422
     );
   }
@@ -1613,8 +1641,10 @@ export async function update(req: Req, res: Res) {
       return !!(paidByPayments || paidBySettlement || hasSettlementDebt);
     });
     if (orphanPaid.length) {
-      throw new ServiceError(
-        `Cannot shrink endDate: ${orphanPaid.length} paid rent term(s) would be orphaned. Reverse those payments first.`,
+      throw refusal(
+        orphanPaid.length === 1
+          ? '1 μήνας με καταβολή μένει εκτός της νέας ημερομηνίας λήξης. Διαγράψτε πρώτα αυτή την καταβολή.'
+          : `${orphanPaid.length} μήνες με καταβολές μένουν εκτός της νέας ημερομηνίας λήξης. Διαγράψτε πρώτα αυτές τις καταβολές.`,
         422
       );
     }
@@ -1677,8 +1707,8 @@ export async function update(req: Req, res: Res) {
       0
     );
     if (Number(newOccupant.discount) > totalRent) {
-      throw new ServiceError(
-        `Discount (${newOccupant.discount}) cannot exceed total rent (${totalRent})`,
+      throw refusal(
+        `Η έκπτωση (${euro(newOccupant.discount)}) δεν μπορεί να ξεπερνά το σύνολο του ενοικίου (${euro(totalRent)}).`,
         422
       );
     }
@@ -1710,8 +1740,8 @@ export async function update(req: Req, res: Res) {
           (rent.debts || []).some((d: AnyRecord) => Number(d.amount) > 0)
       );
       if (hasRecorded) {
-        throw new ServiceError(
-          'Cannot change the lease frequency while recorded payments exist: the payment terms would be re-keyed and lost. Remove the recorded payments first, or keep the current frequency.',
+        throw refusal(
+          "Ο ενοικιαστής έχει καταχωρημένες καταβολές, γι' αυτό η μίσθωση δεν μπορεί να περάσει σε συμβόλαιο με άλλο τύπο προγράμματος. Διαλέξτε συμβόλαιο με τον ίδιο τύπο ή διαγράψτε πρώτα τις καταβολές.",
           422
         );
       }
@@ -1780,7 +1810,7 @@ export async function update(req: Req, res: Res) {
       // contract time frame, bad date ranges). These are 422, not 409.
       // 409 is reserved below for genuine optimistic-lock concurrency
       // conflicts (the __v mismatch).
-      throw new ServiceError(String(e), 422);
+      throw _contractRefusal(e);
     }
   } else {
     // R4 (destructive-write audit 2026-07): a rent counts as "has recorded
@@ -1801,8 +1831,8 @@ export async function update(req: Req, res: Res) {
     const hasPaidRents = (newOccupant.rents || []).some(_rentHasRecordedMoney);
 
     if (hasPaidRents) {
-      throw new ServiceError(
-        'impossible to update tenant some rents have been paid',
+      throw refusal(
+        "Ο ενοικιαστής έχει καταχωρημένες καταβολές, γι' αυτό κάθε ακίνητο της μίσθωσης χρειάζεται ενοίκιο και ημερομηνίες εγκατάστασης. Συμπληρώστε τα και αποθηκεύστε ξανά.",
         422
       );
     }
@@ -1814,8 +1844,8 @@ export async function update(req: Req, res: Res) {
       _rentHasRecordedMoney
     );
     if (originalHasPaidRents) {
-      throw new ServiceError(
-        'cannot clear rents: tenant has recorded payments. Restore property rent/entry/exit dates before saving.',
+      throw refusal(
+        "Ο ενοικιαστής έχει καταχωρημένες καταβολές, γι' αυτό κάθε ακίνητο της μίσθωσης χρειάζεται ενοίκιο και ημερομηνίες εγκατάστασης. Συμπληρώστε τα και αποθηκεύστε ξανά.",
         422
       );
     }
@@ -2429,13 +2459,16 @@ export async function extendLease(req: Req, res: Res) {
   const newBeginDate = _stringToDate(parsed.validityStart);
   const newEndDate = _stringToDate(parsed.validityEnd);
   if (!newBeginDate || !newEndDate) {
-    throw new ServiceError(
-      'Parsed lease is missing validityStart/validityEnd',
+    throw refusal(
+      'Στο PDF δεν βρέθηκαν οι ημερομηνίες έναρξης και λήξης της μίσθωσης.',
       422
     );
   }
   if (moment.utc(newEndDate).isSameOrBefore(moment.utc(newBeginDate))) {
-    throw new ServiceError('End date must be after begin date', 422);
+    throw refusal(
+      'Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης.',
+      422
+    );
   }
 
   // An extension makes the lease longer: its end is the one thing it moves.
@@ -2445,8 +2478,8 @@ export async function extendLease(req: Req, res: Res) {
       .utc(newEndDate)
       .isSameOrBefore(moment.utc(existingDoc.endDate), 'day')
   ) {
-    throw new ServiceError(
-      `The new end date (${moment.utc(newEndDate).format('DD/MM/YYYY')}) must be after the lease's current end date (${moment.utc(existingDoc.endDate).format('DD/MM/YYYY')})`,
+    throw refusal(
+      `Η νέα λήξη (${dmy(newEndDate)}) πρέπει να είναι μετά τη σημερινή λήξη της μίσθωσης (${dmy(existingDoc.endDate)}).`,
       422
     );
   }
@@ -2467,8 +2500,8 @@ export async function extendLease(req: Req, res: Res) {
     existingDoc.taxId &&
     String(parsedPrimaryTaxId).trim() !== String(existingDoc.taxId).trim()
   ) {
-    throw new ServiceError(
-      "Refusing to extend: the parsed PDF's primary taxId does not match this tenant. If the PDF refers to a co-tenant, use Replace in place or Create new.",
+    throw refusal(
+      'Ο κύριος ενοικιαστής του PDF έχει άλλο ΑΦΜ από αυτόν τον ενοικιαστή. Αν το PDF αφορά συνενοικιαστή, διαλέξτε «Αντικατάσταση» ή «Δημιουργία νέου ενοικιαστή».',
       422
     );
   }
@@ -2578,7 +2611,7 @@ export async function extendLease(req: Req, res: Res) {
       });
       computedRents = newContract.rents;
     } catch (e) {
-      throw new ServiceError(String(e), 422);
+      throw _contractRefusal(e);
     }
   }
 

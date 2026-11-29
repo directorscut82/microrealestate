@@ -582,7 +582,7 @@ test('«not longer is refused»: an end on the current end is a 422 and nothing 
     'an extension that does not make the lease longer'
   ).toBe(422);
   expect(await answer.text()).toContain(
-    `The new end date (${before.endDate}) must be after the lease's current end date (${before.endDate})`
+    `Η νέα λήξη (${before.endDate}) πρέπει να είναι μετά τη σημερινή λήξη της μίσθωσης (${before.endDate}).`
   );
 
   const after = await readTenant(api, tenantIds.refused);

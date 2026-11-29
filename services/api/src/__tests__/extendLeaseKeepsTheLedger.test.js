@@ -560,7 +560,7 @@ describe('an extension makes the lease longer or it is refused', () => {
       expect(error).not.toBeNull();
       expect(error.status).toBe(422);
       expect(error.message).toBe(
-        `The new end date (${end}) must be after the lease's current end date (31/12/2026)`
+        `Η νέα λήξη (${end}) πρέπει να είναι μετά τη σημερινή λήξη της μίσθωσης (31/12/2026).`
       );
       expect(m.findOneAndUpdate).not.toHaveBeenCalled();
     }
@@ -580,7 +580,7 @@ describe('an extension makes the lease longer or it is refused', () => {
         requestFor('01/02/2027', '31/12/2026'),
         makeRes()
       )
-    ).rejects.toThrow(/End date must be after begin date/);
+    ).rejects.toThrow(/Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης/);
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
@@ -603,7 +603,7 @@ describe('the double-occupancy guard', () => {
         requestFor('01/01/2027', '31/12/2027'),
         makeRes()
       )
-    ).rejects.toThrow(/already assigned to another tenant/);
+    ).rejects.toThrow(/είναι ήδη μισθωμένο στον ενοικιαστή/);
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
@@ -754,7 +754,7 @@ describe('a tenant stored without a begin date', () => {
         requestFor('01/01/2027', '31/12/2027'),
         makeRes()
       )
-    ).rejects.toThrow(/already assigned to another tenant/);
+    ).rejects.toThrow(/είναι ήδη μισθωμένο στον ενοικιαστή/);
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
