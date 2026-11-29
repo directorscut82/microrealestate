@@ -6,6 +6,18 @@ import { digest64 } from './txnId';
 
 const _round = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+// The parts of the key are joined with «|», which a reference may contain too: the
+// note goes in escaped (no «|» in it), behind a prefix no allocation has (those
+// start with a charge id). A lone surrogate cannot be percent-encoded and would
+// throw in the window: it gets a prefix of its own.
+const _notePart = (note) => {
+  try {
+    return `n=${encodeURIComponent(note)}`;
+  } catch {
+    return `u=${encodeURIComponent(JSON.stringify(note))}`;
+  }
+};
+
 /**
  * CONTENT-DERIVED idempotency key for one owner-payment submit.
  *
@@ -15,7 +27,7 @@ const _round = (n) => Math.round((Number(n) || 0) * 100) / 100;
  * caller), records only the not-yet-landed remainder — never double-recording.
  *
  * Deriving the key from STABLE payment content (owner + amount + date + type +
- * reference + allocation) rather than a random per-draft id is what makes the
+ * reference + allocation + note) rather than a random per-draft id is what makes the
  * retry durable: a resubmit of the SAME payment produces the SAME key even
  * across a dialog close/reopen, page refresh, second tab, or another device
  * (a random key had no cross-session durability — Step-7 round-5). Two
@@ -33,13 +45,18 @@ export function stableOwnerTxnId(ownerKey, payload) {
     .map((a) => `${a.ownerExpenseId}:${_round(a.amount)}`)
     .sort()
     .join(',');
+  // Cash has no reference, so the note is what tells two same-day cash payments
+  // apart. Appended only when there is one: a payment without a note must keep
+  // the key it had before the note counted (a retry of it must still match).
+  const note = String(payload?.description || '').trim();
   const basis = [
     ownerKey || '',
     _round(payload?.amount),
     payload?.date || '',
     payload?.type || '',
     (payload?.reference || '').trim(),
-    alloc
+    alloc,
+    ...(note ? [_notePart(note)] : [])
   ].join('|');
   // 64-bit two-pass digest — see utils/txnId.js for why 32 bits is too thin
   // for money. Shared with the building-coverage key so the two can't drift.
