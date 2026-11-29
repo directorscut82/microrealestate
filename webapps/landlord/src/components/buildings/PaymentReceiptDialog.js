@@ -374,7 +374,7 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       console.error('Payment receipt parse error:', error);
       // «Ο συνολικός όγκος των αρχείων υπερβαίνει τα 45MB…»: the server says it in Greek
       toast.error(
-        greekReasonOf(error, { statuses: [413, 422] }) ||
+        greekReasonOf(error, { statuses: [413, 422, 429] }) ||
           t('Failed to parse payment receipts')
       );
       setState('idle');
@@ -527,7 +527,11 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       // code or IBAN, a repair with no cost, a bill that is gone): show that.
       toast.error(
         greekReasonOf(error, { statuses: [404, 422] }) ||
-          t('Failed to confirm payment')
+          (confirmable.length > 1
+            ? t(
+                'Not all payments were recorded; some may already have been. Try again: those already recorded will be skipped.'
+              )
+            : t('Failed to confirm payment'))
       );
       setState('preview');
     }

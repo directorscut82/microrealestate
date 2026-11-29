@@ -40,10 +40,10 @@ import useTranslation from 'next-translate/useTranslation';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
-const optionalNumber = (min, max) =>
+const optionalNumber = (min, max, message) =>
   z.preprocess(
     (v) => (v === '' || v == null ? undefined : v),
-    z.coerce.number().min(min).max(max).optional()
+    z.coerce.number().min(min, message).max(max, message).optional()
   );
 
 const unitSchema = z.object({
@@ -53,13 +53,34 @@ const unitSchema = z.object({
   // server-side; the basement min was outside the API range entirely.
   floor: z.preprocess(
     (v) => (v === '' || v == null ? undefined : v),
-    z.coerce.number().int().min(-5).max(200).optional()
+    z.coerce
+      .number()
+      .int()
+      .min(-5, 'Floor: from -5 to 200.')
+      .max(200, 'Floor: from -5 to 200.')
+      .optional()
   ),
-  unitLabel: z.string().trim().max(120).optional(),
-  surface: optionalNumber(0, 1000000),
-  generalThousandths: optionalNumber(0, 1000),
-  heatingThousandths: optionalNumber(0, 1000),
-  elevatorThousandths: optionalNumber(0, 1000),
+  unitLabel: z
+    .string()
+    .trim()
+    .max(120, 'Unit label: up to 120 characters.')
+    .optional(),
+  surface: optionalNumber(0, 1000000, 'Surface (m²): from 0 to 100,000.'),
+  generalThousandths: optionalNumber(
+    0,
+    1000,
+    'General thousandths: from 0 to 1,000.'
+  ),
+  heatingThousandths: optionalNumber(
+    0,
+    1000,
+    'Heating thousandths: from 0 to 1,000.'
+  ),
+  elevatorThousandths: optionalNumber(
+    0,
+    1000,
+    'Elevator thousandths: from 0 to 1,000.'
+  ),
   isManaged: z.boolean(),
   occupancyType: z
     .enum(['rented', 'owner_occupied', 'vacant', 'parking'])
@@ -72,9 +93,19 @@ const unitSchema = z.object({
     .array(
       z.object({
         name: z.string().trim().min(1, 'Name is required').max(120),
-        taxId: z.string().trim().max(20).optional().or(z.literal('')),
+        taxId: z
+          .string()
+          .trim()
+          .max(20, 'Tax ID: up to 20 characters.')
+          .optional()
+          .or(z.literal('')),
         percentage: z.coerce.number().min(0).max(100),
-        phone: z.string().trim().max(30).optional().or(z.literal('')),
+        phone: z
+          .string()
+          .trim()
+          .max(30, 'Phone: up to 30 characters.')
+          .optional()
+          .or(z.literal('')),
         email: z
           .string()
           .trim()
@@ -82,11 +113,25 @@ const unitSchema = z.object({
           .max(120)
           .optional()
           .or(z.literal('')),
-        iban: z.string().trim().max(40).optional().or(z.literal(''))
+        iban: z
+          .string()
+          .trim()
+          .max(40, 'IBAN: up to 40 characters.')
+          .optional()
+          .or(z.literal(''))
       })
     )
     .optional()
 });
+
+// Under the floor goes the sentence of its range (min, max) only: the whole-number rule
+// has none, and zod's own English text must not reach the screen.
+const rangeMessageOf = (error) =>
+  error?.type === 'too_small' || error?.type === 'too_big'
+    ? error.message
+    : null;
+
+export { rangeMessageOf, unitSchema };
 
 // Wave-24 B4: turn propertyId from a free-text 24-hex input into a Select
 // over the realm's properties. The previous UX required the user to paste
@@ -94,7 +139,7 @@ const unitSchema = z.object({
 const UNLINKED_VALUE = '__unlinked__';
 
 function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
-  const { t } = useTranslation('common');
+  const { t, lang } = useTranslation('common');
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(false);
   const formRef = useRef();
@@ -271,6 +316,9 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
     (s, o) => s + (Number(o?.percentage) || 0),
     0
   );
+  const ownersPctText = new Intl.NumberFormat(lang, {
+    maximumFractionDigits: 1
+  }).format(ownersPctSum);
   // A named owner at 0% flips ownerSlicesOf to an equal split (its
   // everyDeclaredInRange test requires p > 0), silently re-dividing the other
   // owners' shares. Only counts an owner that is otherwise filled in — a blank
@@ -299,7 +347,10 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
       } catch (error) {
         // a refusal the server explains in Greek is shown as it is (a rented
         // apartment cannot be unlinked, owner occupancy needs an apartment)
-        toast.error(greekReasonOf(error) || t('Something went wrong'));
+        toast.error(
+          greekReasonOf(error, { statuses: [403, 409, 422] }) ||
+            t('Something went wrong')
+        );
       } finally {
         setIsLoading(false);
       }
@@ -333,15 +384,30 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
               <div className="space-y-2 flex-1">
                 <Label htmlFor="floor">{t('Floor')}</Label>
                 <Input id="floor" type="number" {...register('floor')} />
+                {rangeMessageOf(errors.floor) && (
+                  <p className="text-sm text-destructive">
+                    {t(errors.floor.message)}
+                  </p>
+                )}
               </div>
               <div className="space-y-2 flex-1">
                 <Label htmlFor="unitLabel">{t('Unit Label')}</Label>
                 <Input id="unitLabel" {...register('unitLabel')} />
+                {errors.unitLabel && (
+                  <p className="text-sm text-destructive">
+                    {t(errors.unitLabel.message)}
+                  </p>
+                )}
               </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="surface">{t('Surface (m²)')}</Label>
               <Input id="surface" type="number" {...register('surface')} />
+              {errors.surface && (
+                <p className="text-sm text-destructive">
+                  {t(errors.surface.message)}
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="generalThousandths">
@@ -353,6 +419,11 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                 step="0.01"
                 {...register('generalThousandths')}
               />
+              {errors.generalThousandths && (
+                <p className="text-sm text-destructive">
+                  {t(errors.generalThousandths.message)}
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="heatingThousandths">
@@ -364,6 +435,11 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                 step="0.01"
                 {...register('heatingThousandths')}
               />
+              {errors.heatingThousandths && (
+                <p className="text-sm text-destructive">
+                  {t(errors.heatingThousandths.message)}
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="elevatorThousandths">
@@ -375,6 +451,11 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                 step="0.01"
                 {...register('elevatorThousandths')}
               />
+              {errors.elevatorThousandths && (
+                <p className="text-sm text-destructive">
+                  {t(errors.elevatorThousandths.message)}
+                </p>
+              )}
             </div>
             {thousandthsShares.length > 0 && (
               <div className="rounded-md border border-oxide/40 bg-oxide-tint/40 p-3 text-sm text-ink space-y-1">
@@ -485,7 +566,7 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                       : 'text-ink-muted')
                   }
                 >
-                  {t('Total')}: {Math.round(ownersPctSum * 10) / 10}%
+                  {t('Total')}: {ownersPctText}%
                 </span>
               </div>
               {/* Two distinct failure modes, both silent until now. Order
@@ -515,8 +596,8 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
               {!ownersHaveZeroPct && ownersPctSum > 100.5 && (
                 <div className="rounded-md border border-oxide/40 bg-oxide-tint/40 p-2.5 text-sm text-ink">
                   {t(
-                    'Percentages total {{sum}}%, over 100%. The declared shares are then ignored and the charge is split EQUALLY. Fix the percentages.',
-                    { sum: Math.round(ownersPctSum * 10) / 10 }
+                    "The owners' percentages cannot exceed 100% (now {{sum}}%).",
+                    { sum: ownersPctText }
                   )}
                 </div>
               )}
@@ -556,11 +637,17 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                         </p>
                       )}
                     </div>
-                    <Input
-                      className="w-32"
-                      placeholder={t('Tax ID')}
-                      {...register(`owners.${idx}.taxId`)}
-                    />
+                    <div className="w-32 space-y-1">
+                      <Input
+                        placeholder={t('Tax ID')}
+                        {...register(`owners.${idx}.taxId`)}
+                      />
+                      {errors.owners?.[idx]?.taxId && (
+                        <p className="text-sm text-destructive">
+                          {t(errors.owners[idx].taxId.message)}
+                        </p>
+                      )}
+                    </div>
                     <div className="w-20">
                       <Input
                         type="number"
@@ -585,12 +672,18 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                       the owner-statement PDF) + IBAN for payment instructions.
                       It wraps because fixed phone + IBAN widths otherwise starve the flexible email field. */}
                   <div className="flex flex-wrap items-start gap-2">
-                    <Input
-                      className="w-40 shrink-0"
-                      type="tel"
-                      placeholder={t('Phone')}
-                      {...register(`owners.${idx}.phone`)}
-                    />
+                    <div className="w-40 shrink-0 space-y-1">
+                      <Input
+                        type="tel"
+                        placeholder={t('Phone')}
+                        {...register(`owners.${idx}.phone`)}
+                      />
+                      {errors.owners?.[idx]?.phone && (
+                        <p className="text-sm text-destructive">
+                          {t(errors.owners[idx].phone.message)}
+                        </p>
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1 basis-48 space-y-1">
                       <Input
                         type="email"
@@ -603,11 +696,17 @@ function UnitFormDialog({ open, setOpen, unit, buildingId, allUnits }) {
                         </p>
                       )}
                     </div>
-                    <Input
-                      className="w-56 max-w-full shrink-0"
-                      placeholder="IBAN"
-                      {...register(`owners.${idx}.iban`)}
-                    />
+                    <div className="w-56 max-w-full shrink-0 space-y-1">
+                      <Input
+                        placeholder="IBAN"
+                        {...register(`owners.${idx}.iban`)}
+                      />
+                      {errors.owners?.[idx]?.iban && (
+                        <p className="text-sm text-destructive">
+                          {t(errors.owners[idx].iban.message)}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -727,7 +826,10 @@ export default function UnitList({ building }) {
       await removeMutation.mutateAsync(unitToDelete._id);
     } catch (error) {
       // (the same: «Η μονάδα δεν μπορεί να διαγραφεί: υπάρχουν καταχωρημένες…»)
-      toast.error(greekReasonOf(error) || t('Something went wrong'));
+      toast.error(
+        greekReasonOf(error, { statuses: [403, 409, 422] }) ||
+          t('Something went wrong')
+      );
     }
   }, [unitToDelete, removeMutation, t]);
 

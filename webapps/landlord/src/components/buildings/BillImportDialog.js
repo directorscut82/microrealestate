@@ -39,6 +39,7 @@ import { Input } from '../ui/input';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
 import { parseGreekMoney } from '../../utils/numberformat';
+import { greekReasonOf, markedText } from '../../utils/serverReason';
 import ResponsiveDialog from '../ResponsiveDialog';
 import { Switch } from '../ui/switch';
 import { termMonthYearAccusative } from '../../utils/greekMonths';
@@ -1352,6 +1353,12 @@ export default function BillImportDialog({ open, setOpen, building }) {
             }
           )
         );
+        // Why, when the server marked its reason as written in Greek: one line per
+        // distinct reason. Any other (the 409 duplicate, a database sentence) stays
+        // out, the count above covers them.
+        new Set(
+          saveFailures.map((row) => markedText(row)).filter(Boolean)
+        ).forEach((reason) => toast.error(reason));
       } else if (chargeFailures.length > 0) {
         toast.warning(
           t(
@@ -1371,8 +1378,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
       // archive — they can re-attach it later).
       if (archiveFailures > 0) {
         toast.warning(
-          t('{{failed}} source file(s) could not be archived.', {
-            failed: archiveFailures
+          t('{{count}} source files could not be archived.', {
+            count: archiveFailures
           })
         );
       }
@@ -1406,7 +1413,9 @@ export default function BillImportDialog({ open, setOpen, building }) {
       }
     } catch (error) {
       console.error('Bill confirm error:', error);
-      toast.error(t('Failed to save bills'));
+      toast.error(
+        greekReasonOf(error, { statuses: [403] }) || t('Failed to save bills')
+      );
       setState('preview');
     }
   }, [

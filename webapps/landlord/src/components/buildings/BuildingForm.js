@@ -75,7 +75,7 @@ export const buildSchema = (currentAtakPrefix) =>
       .union([z.string(), z.number()])
       .optional()
       .refine(optionalFormat(isFloorCount), {
-        message: 'Total floors must be at least 1.'
+        message: 'Total floors must be between 1 and 200.'
       }),
     hasElevator: z.boolean(),
     hasCentralHeating: z.boolean(),

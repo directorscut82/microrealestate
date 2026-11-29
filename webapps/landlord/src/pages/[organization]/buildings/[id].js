@@ -27,6 +27,7 @@ import Page from '../../../components/Page';
 import PresenceBanner from '../../../components/PresenceBanner';
 import RepairList from '../../../components/buildings/RepairList';
 import { Button } from '../../../components/ui/button';
+import { greekReasonOf } from '../../../utils/serverReason';
 import { toast } from 'sonner';
 import UnitList from '../../../components/buildings/UnitList';
 import usePresence from '../../../hooks/usePresence';
@@ -92,7 +93,8 @@ function Building() {
       switch (status) {
         case 422:
           return toast.error(
-            t('Building cannot be deleted because units have active tenants')
+            greekReasonOf(error) ||
+              t('Building cannot be deleted because units have active tenants')
           );
         case 404:
           return toast.error(t('Building does not exist'));

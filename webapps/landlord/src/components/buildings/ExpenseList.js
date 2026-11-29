@@ -142,7 +142,13 @@ export default function ExpenseList({ building, onAddRepair }) {
       // delete" — a generic toast would hide the actionable guidance.
       const serverMessage =
         error?.response?.data?.error || error?.response?.data?.message;
-      toast.error(serverMessage || t('Something went wrong'));
+      toast.error(
+        error?.response?.status === 404 && expenseToDelete?._id
+          ? t('The expense «{{name}}» no longer exists. Reload the page.', {
+              name: expenseToDelete.name
+            })
+          : serverMessage || t('Something went wrong')
+      );
     } finally {
       setIsDeleting(false);
     }

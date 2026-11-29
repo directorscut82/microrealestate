@@ -159,14 +159,74 @@ describe('markedText: the text of a per-file result the server marked', () => {
   });
 });
 
+describe('the building screens show the server’s Greek reason (sheet 3, B18)', () => {
+  const components = (file) => read('components', 'buildings', file);
+  const SOMETHING =
+    /greekReasonOf\(error, \{ statuses: \[403, 409, 422\] \}\) \|\|\s+t\('Something went wrong'\)/g;
+
+  it('the unit window, on save and on removal: 403, 409, 422', () => {
+    expect(components('UnitList.js').match(SOMETHING)).toHaveLength(2);
+  });
+
+  it('the expense window: a gone expense by name, else 403 and 409', () => {
+    const code = components('ExpenseFormDialog.js');
+    expect(code).toMatch(
+      /status === 404 && expense\?\._id\s+\? t\('The expense «\{\{name\}\}» no longer exists\. Reload the page\.', \{\s*name: expense\.name\s*\}\)\s+: greekReasonOf\(error, \{ statuses: \[403, 409\] \}\) \|\|\s+t\('Something went wrong'\)/
+    );
+    expect(code).not.toContain(
+      'This expense was changed in another tab — please reopen and retry'
+    );
+  });
+
+  it('the expense list: a gone expense by name on removal', () => {
+    expect(components('ExpenseList.js')).toMatch(
+      /error\?\.response\?\.status === 404 && expenseToDelete\?\._id\s+\? t\('The expense «\{\{name\}\}» no longer exists\. Reload the page\.', \{\s*name: expenseToDelete\.name\s*\}\)\s+: serverMessage \|\| t\('Something went wrong'\)/
+    );
+  });
+
+  it('the repair window: a gone repair by title, on save and on removal', () => {
+    const code = components('RepairList.js');
+    expect(code).toMatch(
+      /error\?\.response\?\.status === 404 && selectedRepair\?\._id\s+\? t\('The repair «\{\{title\}\}» no longer exists\. Reload the page\.', \{\s*title: selectedRepair\.title\s*\}\)\s+: greekReasonOf\(error, \{ statuses: \[403, 409, 422\] \}\) \|\|\s+t\('Something went wrong'\)/
+    );
+    expect(code).toMatch(
+      /error\?\.response\?\.status === 404 && selectedRepair\?\._id\s+\? t\('The repair «\{\{title\}\}» no longer exists\. Reload the page\.', \{\s*title: selectedRepair\.title\s*\}\)\s+: greekReasonOf\(error, \{ statuses: \[403, 409\] \}\) \|\|\s+t\('Failed to remove repair'\)/
+    );
+  });
+
+  it('the month entry: 403, 409, 422 and the 503 of a rent that did not follow', () => {
+    expect(components('BuildingExpensePanel.js')).toMatch(
+      /greekReasonOf\(e, \{ statuses: \[403, 409, 422, 503\] \}\) \|\|\s+t\('Something went wrong'\)/
+    );
+  });
+
+  it('the bill import: 403 on confirm, and one line per distinct marked reason of a failed bill', () => {
+    const code = components('BillImportDialog.js');
+    expect(code).toMatch(
+      /greekReasonOf\(error, \{ statuses: \[403\] \}\) \|\| t\('Failed to save bills'\)/
+    );
+    expect(code).toMatch(
+      /new Set\(\s*saveFailures\.map\(\(row\) => markedText\(row\)\)\.filter\(Boolean\)\s*\)\.forEach\(\(reason\) => toast\.error\(reason\)\)/
+    );
+    expect(code).not.toContain('greekTextOf');
+  });
+
+  it('the building page: the server’s Greek on a refused removal, else its own line', () => {
+    const source = read('pages', '[organization]', 'buildings', '[id].js');
+    expect(source).toMatch(
+      /greekReasonOf\(error\) \|\|\s+t\('Building cannot be deleted because units have active tenants'\)/
+    );
+  });
+});
+
 describe('texts the app already had, now printed where they belong', () => {
   it('the receipts window shows the server’s Greek reason before its own generic line', () => {
     const source = read('components', 'buildings', 'PaymentReceiptDialog.js');
     expect(source).toMatch(
-      /greekReasonOf\(error, \{ statuses: \[413, 422\] \}\) \|\|\s+t\('Failed to parse payment receipts'\)/
+      /greekReasonOf\(error, \{ statuses: \[413, 422, 429\] \}\) \|\|\s+t\('Failed to parse payment receipts'\)/
     );
     expect(source).toMatch(
-      /greekReasonOf\(error, \{ statuses: \[404, 422\] \}\) \|\|\s+t\('Failed to confirm payment'\)/
+      /greekReasonOf\(error, \{ statuses: \[404, 422\] \}\) \|\|\s+\(confirmable\.length > 1\s+\? t\(\s*'Not all payments were recorded; some may already have been\. Try again: those already recorded will be skipped\.'\s*\)\s+: t\('Failed to confirm payment'\)\)/
     );
   });
 

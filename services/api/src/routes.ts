@@ -50,6 +50,16 @@ if (typeof (_uploadRateLimitsGcTimer as any).unref === 'function') {
   (_uploadRateLimitsGcTimer as any).unref();
 }
 
+// multer hands a file's name over as Latin-1 bytes, so a Greek name arrives as
+// mojibake. Only for the texts of refusals: the name that is stored or read
+// elsewhere is left as it came.
+export function nameForText(name: unknown): string {
+  const s = String(name ?? '');
+  if (/[\u0100-\uffff]/.test(s)) return s;
+  const decoded = Buffer.from(s, 'latin1').toString('utf8');
+  return decoded.includes('\uFFFD') ? s : decoded;
+}
+
 function uploadRateLimit(req: any, res: any, next: any) {
   // L12: assert realm presence before keying. A missing realm would
   // serialise to the literal string 'undefined:<email>', collapsing
@@ -72,9 +82,12 @@ function uploadRateLimit(req: any, res: any, next: any) {
     return next();
   }
   if (entry.count >= UPLOAD_RATE_MAX) {
-    return res
-      .status(429)
-      .json({ message: 'Too many uploads, please try again later' });
+    return res.status(429).json({
+      // answered here, not through the error handler: marked by hand
+      el: true,
+      message:
+        'Έγιναν πολλά ανεβάσματα σε λίγο χρόνο. Δοκιμάστε ξανά σε ένα λεπτό.'
+    });
   }
   entry.count++;
   return next();
@@ -96,7 +109,7 @@ function verifyPdfContent(req: any, res: any, next: any) {
         // `status` and broke client error parsing for this one path.
         return next(
           new ServiceError(
-            `Invalid PDF file content: ${file.originalname || 'unknown'}`,
+            `Invalid PDF file content: ${nameForText(file.originalname) || 'unknown'}`,
             422
           )
         );
@@ -129,7 +142,8 @@ export default function routes(): express.Router {
     if (role && role !== 'administrator') {
       return res.status(403).json({
         status: 403,
-        message: 'Insufficient role for write operation'
+        el: true,
+        message: 'Ο ρόλος σας δεν επιτρέπει αυτή την αλλαγή.'
       });
     }
     return next();
@@ -455,7 +469,7 @@ export default function routes(): express.Router {
         'image/webp'
       ];
       if (allowed.includes(file.mimetype)) cb(null, true);
-      else cb(new ServiceError('Only PDF or image files allowed', 422));
+      else cb(refusal('Γίνονται δεκτά μόνο αρχεία PDF, JPG, PNG ή WEBP.', 422));
     }
   });
 
@@ -498,8 +512,10 @@ export default function routes(): express.Router {
         h.toString('ascii', 8, 12) === 'WEBP';
       if (!isPdf && !isJpeg && !isPng && !isWebp) {
         return next(
-          new ServiceError(
-            `Invalid file content: ${file.originalname || 'unknown'}`,
+          refusal(
+            `Το περιεχόμενο του αρχείου «${
+              nameForText(file.originalname) || 'unknown'
+            }» δεν είναι PDF, JPG, PNG ή WEBP.`,
             422
           )
         );
@@ -507,6 +523,19 @@ export default function routes(): express.Router {
     }
     return next();
   }
+
+  // Four arguments, so express treats it as an error handler of the route.
+  const tooManyBillFiles = (err: any, _req: any, _res: any, next: any) =>
+    next(
+      err?.name === 'MulterError' &&
+        (err.code === 'LIMIT_UNEXPECTED_FILE' ||
+          err.code === 'LIMIT_FILE_COUNT')
+        ? refusal(
+            'Ανεβάσατε πάρα πολλά αρχεία μαζί. Ανεβάστε λιγότερα τη φορά.',
+            422
+          )
+        : err
+    );
 
   const billsRouter = express.Router();
   billsRouter.get('/', Middlewares.asyncWrapper(billManager.list as any));
@@ -516,6 +545,7 @@ export default function routes(): express.Router {
     uploadRateLimit,
     billBatchByteCap,
     uploadBill.array('bills', 20) as any,
+    tooManyBillFiles,
     verifyBillContent,
     Middlewares.asyncWrapper(billManager.parseBills as any)
   );
@@ -530,6 +560,7 @@ export default function routes(): express.Router {
     uploadRateLimit,
     billBatchByteCap,
     uploadBill.array('bills', 10) as any,
+    tooManyBillFiles,
     verifyBillContent,
     Middlewares.asyncWrapper(billManager.parsePaymentReceipts as any)
   );

@@ -60,6 +60,7 @@ import {
 import moment from 'moment';
 import { orgNow, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
+import { num } from '../utils/greektext.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Req = ServiceRequest<any, any, any>;
@@ -265,8 +266,8 @@ export async function _saveBuildingWithVersionCheck(b: any): Promise<void> {
     await b.save();
   } catch (err: any) {
     if (err && err.name === 'VersionError') {
-      throw new ServiceError(
-        'Building was modified concurrently. Please retry.',
+      throw refusal(
+        'Το κτίριο τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
         409
       );
     }
@@ -957,7 +958,8 @@ export async function add(req: Req, res: Res) {
   });
   validateFiniteNumber(req.body.totalFloors, 'totalFloors', {
     min: 1,
-    max: 200
+    max: 200,
+    message: 'Οι συνολικοί όροφοι πρέπει να είναι από 1 έως 200.'
   });
   if (req.body.heatingType !== undefined && req.body.heatingType !== '') {
     validateEnum(
@@ -1155,8 +1157,8 @@ export function validateSharedMeters(
     // is broken", which is the exact symptom this feature exists to remove.
     const digits = digitsOf(supplyNumber);
     if (!/^\d{9,12}$/.test(digits)) {
-      throw new ServiceError(
-        `sharedMeters: «${supplyNumber}» is not a valid supply number (9-12 digits expected)`,
+      throw refusal(
+        `Ο αριθμός παροχής ${supplyNumber} πρέπει να έχει 9 έως 12 ψηφία.`,
         422
       );
     }
@@ -1175,8 +1177,8 @@ export function validateSharedMeters(
     // ONE apartment. Precisely what this feature exists to prevent.
     const key = bodyOf(digits);
     if (seen.has(key)) {
-      throw new ServiceError(
-        `sharedMeters: «${supplyNumber}» is already listed (same supply number)`,
+      throw refusal(
+        `Ο αριθμός παροχής ${supplyNumber} υπάρχει δύο φορές στους κοινόχρηστους μετρητές.`,
         422
       );
     }
@@ -1188,13 +1190,13 @@ export function validateSharedMeters(
       return s && bodyOf(s) === key;
     });
     if (unitCollision) {
-      throw new ServiceError(
-        `sharedMeters: «${supplyNumber}» is already the supply number of apartment «${
+      throw refusal(
+        `Ο αριθμός παροχής ${supplyNumber} είναι ήδη ο μετρητής της μονάδας «${
           unitCollision.name ||
           unitCollision.unitLabel ||
           unitCollision.atakNumber ||
           '—'
-        }». A shared meter cannot be the same as an apartment's meter.`,
+        }». Ένας κοινόχρηστος μετρητής δεν μπορεί να είναι και μετρητής μονάδας.`,
         422
       );
     }
@@ -1313,7 +1315,8 @@ export async function update(req: Req, res: Res) {
   if (req.body.totalFloors !== undefined) {
     validateFiniteNumber(req.body.totalFloors, 'totalFloors', {
       min: 1,
-      max: 200
+      max: 200,
+      message: 'Οι συνολικοί όροφοι πρέπει να είναι από 1 έως 200.'
     });
   }
   if (req.body.heatingType !== undefined && req.body.heatingType !== '') {
@@ -1424,8 +1427,10 @@ export async function remove(req: Req, res: Res) {
         const names = (activeTenants as any[])
           .map(({ name }: any) => name)
           .join(', ');
-        throw new ServiceError(
-          `Building cannot be deleted because units have active tenants: ${names}`,
+        throw refusal(
+          (activeTenants as any[]).length === 1
+            ? `Το κτίριο δεν μπορεί να διαγραφεί, γιατί μονάδα του έχει ή είχε ενοικιαστή: ${names}.`
+            : `Το κτίριο δεν μπορεί να διαγραφεί, γιατί μονάδες του έχουν ή είχαν ενοικιαστές: ${names}.`,
           422
         );
       }
@@ -2512,12 +2517,28 @@ function _validateUnitOwners(rawOwners: any): any[] | undefined {
   });
   // Allow a tiny rounding slack over 100.
   if (sum > 100.5) {
-    throw new ServiceError(
-      `owner percentages sum to ${sum}% (must be ≤ 100%)`,
+    throw refusal(
+      `Τα ποσοστά των ιδιοκτητών δεν μπορούν να ξεπερνούν το 100% (τώρα ${num(
+        Math.round(sum * 10) / 10,
+        1
+      )}%).`,
       422
     );
   }
   return owners;
+}
+
+const THOUSANDTHS_LABEL_EL: Record<string, string> = {
+  generalThousandths: 'γενικά χιλιοστά',
+  heatingThousandths: 'χιλιοστά θέρμανσης',
+  elevatorThousandths: 'χιλιοστά ανελκυστήρα'
+};
+
+function _thousandthsOverflowText(field: string, total: number): string {
+  return `Τα ${THOUSANDTHS_LABEL_EL[field]} του κτιρίου δεν μπορούν να ξεπερνούν τα 1.000‰ (τώρα ${num(
+    total,
+    2
+  )}‰).`;
 }
 
 export async function addUnit(req: Req, res: Res) {
@@ -2542,7 +2563,11 @@ export async function addUnit(req: Req, res: Res) {
     min: 0,
     max: 1000
   });
-  validateFiniteNumber(req.body.surface, 'surface', { min: 0, max: 100000 });
+  validateFiniteNumber(req.body.surface, 'surface', {
+    min: 0,
+    max: 100000,
+    message: 'Επιφάνεια (τ.μ.): από 0 έως 100.000.'
+  });
   validateFiniteNumber(req.body.floor, 'floor', { min: -5, max: 200 });
   // Manual co-owner editor: validate + normalise owners[] (name + % ≤ 100).
   const validatedOwnersAdd = _validateUnitOwners(req.body.owners);
@@ -2572,8 +2597,8 @@ export async function addUnit(req: Req, res: Res) {
     (u: any) => u.atakNumber === req.body.atakNumber
   );
   if (existingUnit) {
-    throw new ServiceError(
-      'Unit with this ATAK number already exists in building',
+    throw refusal(
+      'Αυτός ο αριθμός ΑΤΑΚ ανήκει ήδη σε άλλη μονάδα του κτιρίου.',
       422
     );
   }
@@ -2588,8 +2613,8 @@ export async function addUnit(req: Req, res: Res) {
       'units.propertyId': req.body.propertyId
     }).lean();
     if (otherBuilding && String((otherBuilding as any)._id) !== String(id)) {
-      throw new ServiceError(
-        'Property is already linked to a unit in another building. Remove that unit first.',
+      throw refusal(
+        'Το ακίνητο είναι ήδη συνδεδεμένο με μονάδα άλλου κτιρίου. Αφαιρέστε πρώτα εκείνη τη μονάδα.',
         422
       );
     }
@@ -2657,8 +2682,8 @@ export async function addUnit(req: Req, res: Res) {
     }));
     const overflow = sums.find((s) => s.total > 1000);
     if (overflow) {
-      throw new ServiceError(
-        `${overflow.field} sum (${overflow.total}) exceeds 1000`,
+      throw refusal(
+        _thousandthsOverflowText(overflow.field, overflow.total),
         422
       );
     }
@@ -2696,7 +2721,11 @@ export async function updateUnit(req: Req, res: Res) {
     min: 0,
     max: 1000
   });
-  validateFiniteNumber(req.body.surface, 'surface', { min: 0, max: 100000 });
+  validateFiniteNumber(req.body.surface, 'surface', {
+    min: 0,
+    max: 100000,
+    message: 'Επιφάνεια (τ.μ.): από 0 έως 100.000.'
+  });
   validateFiniteNumber(req.body.floor, 'floor', { min: -5, max: 200 });
   // Manual co-owner editor: validate + normalise owners[] (name + % ≤ 100).
   const validatedOwnersUpd = _validateUnitOwners(req.body.owners);
@@ -2740,8 +2769,8 @@ export async function updateUnit(req: Req, res: Res) {
         u.atakNumber === req.body.atakNumber
     );
     if (collision) {
-      throw new ServiceError(
-        'ATAK number is already used by another unit in this building',
+      throw refusal(
+        'Αυτός ο αριθμός ΑΤΑΚ ανήκει ήδη σε άλλη μονάδα του κτιρίου.',
         422
       );
     }
@@ -2875,8 +2904,8 @@ export async function updateUnit(req: Req, res: Res) {
     }));
     const overflow = sums.find((s) => s.total > 1000);
     if (overflow) {
-      throw new ServiceError(
-        `${overflow.field} sum (${overflow.total}) exceeds 1000`,
+      throw refusal(
+        _thousandthsOverflowText(overflow.field, overflow.total),
         422
       );
     }
@@ -2972,8 +3001,8 @@ export async function removeUnit(req: Req, res: Res) {
     }).lean();
 
     if ((tenants as any[]).length) {
-      throw new ServiceError(
-        'Unit cannot be removed because it has active tenants',
+      throw refusal(
+        'Η μονάδα δεν μπορεί να αφαιρεθεί, γιατί έχει ή είχε ενοικιαστή.',
         422
       );
     }
@@ -3433,7 +3462,10 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
 
   const units = (building as any).units;
   if (!units.length) {
-    throw new ServiceError('Building has no units', 422);
+    throw refusal(
+      'Το κτίριο δεν έχει μονάδες. Προσθέστε μονάδες στην καρτέλα «Μονάδες» για να καταχωρίσετε τον μήνα.',
+      422
+    );
   }
 
   // Audit B2: build a plain-object snapshot of the building and attach
@@ -3473,14 +3505,20 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       if (!entry?.expenseId) continue;
       const exp = (building as any).expenses.id(entry.expenseId);
       if (!exp) {
-        throw new ServiceError(`Unknown expenseId: ${entry.expenseId}`, 422);
+        throw refusal(
+          typeof entry.description === 'string' && entry.description
+            ? `Η δαπάνη «${entry.description}» δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.`
+            : `Unknown expenseId: ${entry.expenseId}`,
+          422
+        );
       }
       // An omitted amount means "leave this row alone"; only a PRESENT value is
       // checked, so the panel can post a partial set without inventing zeros.
       if (entry.amount !== undefined && entry.amount !== null) {
         validateFiniteNumber(entry.amount, `${label}[${i}].amount`, {
           min: 0,
-          max: 10000000
+          max: 10000000,
+          message: `${exp.name}: από 0,00 € έως 10.000.000,00 €.`
         });
       }
     }
@@ -4014,8 +4052,10 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     }
   }
   if (recomputeFailures.length) {
-    throw new ServiceError(
-      `Statement saved, but rent recompute failed for ${recomputeFailures.length} unit(s). Retry to reconcile.`,
+    throw refusal(
+      recomputeFailures.length === 1
+        ? 'Τα ποσά του μήνα αποθηκεύτηκαν, αλλά το ενοίκιο 1 μονάδας δεν ενημερώθηκε. Αποθηκεύστε ξανά για να ενημερωθεί.'
+        : `Τα ποσά του μήνα αποθηκεύτηκαν, αλλά τα ενοίκια ${recomputeFailures.length} μονάδων δεν ενημερώθηκαν. Αποθηκεύστε ξανά για να ενημερωθούν.`,
       503
     );
   }
@@ -5213,8 +5253,8 @@ export async function updateExpense(req: Req, res: Res) {
       if (!stillExists) {
         throw new ServiceError('Building does not exist', 404);
       }
-      throw new ServiceError(
-        'Building was modified concurrently. Please retry.',
+      throw refusal(
+        'Το κτίριο τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
         409
       );
     }
@@ -5395,7 +5435,9 @@ export async function removeExpense(req: Req, res: Res) {
       // ACTUAL dialog button («Τερματισμός από τον τρέχοντα μήνα»), not the
       // developer-facing mode=soft parameter.
       throw refusal(
-        `Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: ${paidLinkedBills} συνδεδεμένος/οι λογαριασμός/οί έχουν καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.`,
+        paidLinkedBills === 1
+          ? 'Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: 1 συνδεδεμένος λογαριασμός έχει καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.'
+          : `Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: ${paidLinkedBills} συνδεδεμένοι λογαριασμοί έχουν καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.`,
         422
       );
     }
@@ -8514,11 +8556,13 @@ export async function addRepair(req: Req, res: Res) {
   }
   validateFiniteNumber(req.body.estimatedCost, 'estimatedCost', {
     min: 0,
-    max: 10000000
+    max: 10000000,
+    message: 'Εκτιμώμενο Κόστος: από 0,00 € έως 10.000.000,00 €.'
   });
   validateFiniteNumber(req.body.actualCost, 'actualCost', {
     min: 0,
-    max: 10000000
+    max: 10000000,
+    message: 'Πραγματικό Κόστος: από 0,00 € έως 10.000.000,00 €.'
   });
   validateFiniteNumber(
     req.body.tenantSharePercentage,
@@ -8623,11 +8667,13 @@ export async function updateRepair(req: Req, res: Res) {
 
   validateFiniteNumber(req.body.estimatedCost, 'estimatedCost', {
     min: 0,
-    max: 10000000
+    max: 10000000,
+    message: 'Εκτιμώμενο Κόστος: από 0,00 € έως 10.000.000,00 €.'
   });
   validateFiniteNumber(req.body.actualCost, 'actualCost', {
     min: 0,
-    max: 10000000
+    max: 10000000,
+    message: 'Πραγματικό Κόστος: από 0,00 € έως 10.000.000,00 €.'
   });
   validateFiniteNumber(
     req.body.tenantSharePercentage,
@@ -8692,8 +8738,8 @@ export async function updateRepair(req: Req, res: Res) {
       if (!stillExists) {
         throw new ServiceError('Building does not exist', 404);
       }
-      throw new ServiceError(
-        'Building was modified concurrently. Please retry.',
+      throw refusal(
+        'Το κτίριο τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
         409
       );
     }

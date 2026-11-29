@@ -32,6 +32,7 @@ import useTranslation from 'next-translate/useTranslation';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { StoreContext } from '../../store';
 import { formatDecimal } from '../../utils/numberformat';
+import { greekReasonOf } from '../../utils/serverReason';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
@@ -49,10 +50,15 @@ const expenseSchema = z
     // touched would overwrite the legacy "absent" state that still governs old rows.
     isVariable: z.boolean().optional(),
     trackOwnerExpense: z.boolean().optional().default(false),
-    ownerAmount: z.coerce.number().min(0).max(10000000).optional().default(0),
+    ownerAmount: z.coerce
+      .number()
+      .min(0, 'Owner monthly amount: from €0.00 to €10,000,000.00.')
+      .max(10000000, 'Owner monthly amount: from €0.00 to €10,000,000.00.')
+      .optional()
+      .default(0),
     chargeOwnerWhenVacant: z.boolean().optional().default(false),
     startFromCurrentMonth: z.boolean().optional().default(true),
-    notes: z.string().max(5000).optional(),
+    notes: z.string().max(5000, 'Notes: up to 5,000 characters.').optional(),
     billingId: z.string().optional(),
     customAllocations: z
       .array(
@@ -821,15 +827,15 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
         // our load and save (optimistic lock). It is RETRYABLE and no data
         // was lost — tell the user that specifically instead of a generic
         // failure that reads like data loss.
-        if (error?.response?.status === 409) {
-          toast.error(
-            t(
-              'This expense was changed in another tab — please reopen and retry'
-            )
-          );
-        } else {
-          toast.error(t('Something went wrong'));
-        }
+        const status = error?.response?.status;
+        toast.error(
+          status === 404 && expense?._id
+            ? t('The expense «{{name}}» no longer exists. Reload the page.', {
+                name: expense.name
+              })
+            : greekReasonOf(error, { statuses: [403, 409] }) ||
+                t('Something went wrong')
+        );
       } finally {
         setIsLoading(false);
       }
@@ -1263,6 +1269,11 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                   className="w-40"
                   {...register('ownerAmount')}
                 />
+                {errors.ownerAmount && (
+                  <p className="text-sm text-destructive">
+                    {t(errors.ownerAmount.message)}
+                  </p>
+                )}
                 {isRecurring && (
                   <p className="text-xs text-muted-foreground">
                     {t('Set to 0 for variable — enter actual amounts monthly.')}
@@ -1274,6 +1285,11 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
             <div className="space-y-2">
               <Label htmlFor="notes">{t('Notes')}</Label>
               <Textarea id="notes" rows={3} {...register('notes')} />
+              {errors.notes && (
+                <p className="text-sm text-destructive">
+                  {t(errors.notes.message)}
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="billingId">

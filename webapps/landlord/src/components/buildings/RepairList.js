@@ -46,6 +46,7 @@ import moment from 'moment';
 import { toast } from 'sonner';
 import { apiFetcher, uploadDocument } from '../../utils/fetch';
 import FileDownload from 'js-file-download';
+import { greekReasonOf } from '../../utils/serverReason';
 import { landsOnAClosedMonth } from '../../utils/repairMonth';
 import { termMonthYearNominative } from '../../utils/greekMonths';
 import { useForm } from 'react-hook-form';
@@ -107,8 +108,14 @@ const schema = z.object({
   category: z.string().min(1),
   status: z.string().min(1),
   urgency: z.string().min(1),
-  estimatedCost: z.coerce.number().min(0).optional(),
-  actualCost: z.coerce.number().min(0).optional(),
+  estimatedCost: z.coerce
+    .number()
+    .min(0, 'Estimated cost: from €0.00 to €10,000,000.00.')
+    .optional(),
+  actualCost: z.coerce
+    .number()
+    .min(0, 'Actual cost: from €0.00 to €10,000,000.00.')
+    .optional(),
   chargeableTo: z.string().min(1),
   tenantSharePercentage: z.coerce.number().min(0).max(100).optional(),
   allocationMethod: z.string().optional(),
@@ -641,7 +648,14 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
       }
       await removeMutation.mutateAsync(selectedRepair._id);
     } catch (error) {
-      toast.error(t('Failed to remove repair'));
+      toast.error(
+        error?.response?.status === 404 && selectedRepair?._id
+          ? t('The repair «{{title}}» no longer exists. Reload the page.', {
+              title: selectedRepair.title
+            })
+          : greekReasonOf(error, { statuses: [403, 409] }) ||
+              t('Failed to remove repair')
+      );
     }
   }, [selectedRepair, removeMutation, t]);
 
@@ -757,7 +771,14 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
         pendingInvoiceKeyRef.current = null;
         handleClose();
       } catch (error) {
-        toast.error(t('Something went wrong'));
+        toast.error(
+          error?.response?.status === 404 && selectedRepair?._id
+            ? t('The repair «{{title}}» no longer exists. Reload the page.', {
+                title: selectedRepair.title
+              })
+            : greekReasonOf(error, { statuses: [403, 409, 422] }) ||
+                t('Something went wrong')
+        );
       }
     },
     [
@@ -956,6 +977,11 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
                     step="0.01"
                     {...register('estimatedCost')}
                   />
+                  {errors.estimatedCost && (
+                    <p className="text-label text-oxide">
+                      {t(errors.estimatedCost.message)}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2 flex-1">
@@ -1455,4 +1481,5 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
   );
 });
 
+export { schema as repairSchema };
 export default RepairList;

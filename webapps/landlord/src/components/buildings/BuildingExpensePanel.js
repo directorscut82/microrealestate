@@ -28,6 +28,7 @@ import NumberFormat from '../NumberFormat';
 import useFormatNumber from '../../hooks/useFormatNumber';
 import { StoreContext } from '../../store';
 import { formatDecimal } from '../../utils/numberformat';
+import { greekReasonOf } from '../../utils/serverReason';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 import moment from 'moment';
@@ -621,7 +622,10 @@ export default function BuildingExpensePanel({ building }) {
         dirtyKeys.current = new Set();
         toast.success(t('Monthly statement saved'));
       } catch (e) {
-        toast.error(t('Something went wrong'));
+        toast.error(
+          greekReasonOf(e, { statuses: [403, 409, 422, 503] }) ||
+            t('Something went wrong')
+        );
       } finally {
         setSaving(false);
       }

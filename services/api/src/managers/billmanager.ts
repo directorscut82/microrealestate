@@ -29,6 +29,7 @@ import {
 import { validateObjectId } from '../validators.js';
 import { orgNow } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
+import { euro } from '../utils/greektext.js';
 import axios from 'axios';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1076,7 +1077,9 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       );
       if (!expenseExists) {
         throw refusal(
-          `Η δαπάνη ${expenseId} δεν βρέθηκε στο κτίριο`,
+          typeof expenseName === 'string' && expenseName
+            ? `Η δαπάνη «${expenseName}» δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.`
+            : `Η δαπάνη ${expenseId} δεν βρέθηκε στο κτίριο`,
           404
         );
       }
@@ -1119,8 +1122,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // or repair bill, so it never rejects a legitimate figure but stops an
       // absurd misread from poisoning dashboards and the tenant-charge bridge.
       if (_ta > 1_000_000) {
-        throw new ServiceError(
-          `Bill totalAmount is implausibly large (got ${totalAmount}); check for an OCR misread`,
+        throw refusal(
+          `Το ποσό του λογαριασμού (${euro(_ta)}) ξεπερνά τα 1.000.000,00 €. Ελέγξτε μήπως διαβάστηκε λάθος.`,
           422
         );
       }
@@ -1186,16 +1189,22 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       if (issueDate !== undefined && issueDate !== null && issueDate !== '') {
         const _id = new Date(issueDate);
         if (Number.isNaN(_id.getTime())) {
-          throw new ServiceError('Bill issueDate must be a valid date', 422);
+          throw refusal(
+            'Οι ημερομηνίες έκδοσης και λήξης του λογαριασμού δεν είναι σωστές.',
+            422
+          );
         }
         if (dueDate !== undefined && dueDate !== null && dueDate !== '') {
           const _dd = new Date(dueDate);
           if (Number.isNaN(_dd.getTime())) {
-            throw new ServiceError('Bill dueDate must be a valid date', 422);
+            throw refusal(
+              'Οι ημερομηνίες έκδοσης και λήξης του λογαριασμού δεν είναι σωστές.',
+              422
+            );
           }
           if (_id.getTime() > _dd.getTime()) {
-            throw new ServiceError(
-              'Bill issueDate must be on or before dueDate',
+            throw refusal(
+              'Οι ημερομηνίες έκδοσης και λήξης του λογαριασμού δεν είναι σωστές.',
               422
             );
           }
@@ -1217,7 +1226,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         );
       }
       if (!billingId || !String(billingId).trim()) {
-        throw new ServiceError('Bill billingId is required', 422);
+        throw refusal('Δεν βρέθηκε το αναγνωριστικό λογαριασμού.', 422);
       }
 
       // If replacing, remove existing bill for same term+expense. Safe now that
