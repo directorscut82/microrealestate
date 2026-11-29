@@ -20,6 +20,7 @@ import useFormatNumber from '../../hooks/useFormatNumber';
 import ExpressPaymentDialog from './ExpressPaymentDialog';
 import NewPaymentDialog from '../payment/NewPaymentDialog';
 import RentHistoryDialog from './RentHistoryDialog';
+import { priorBalanceBuckets } from '../../utils/rentHistory';
 import { Separator } from '../ui/separator';
 import { StoreContext } from '../../store';
 import { TbCashRegister } from 'react-icons/tb';
@@ -240,61 +241,16 @@ function PaymentBreakdown({ rent, t }) {
 }
 
 // Wave-26: hover on Previous balance shows where the carry-in came from.
-// When 0–6 contributing prior months: list each. When more, bucket into
-// 3- or 6-month chunks so the tooltip stays compact. The breakdown comes
-// from rent.priorRents (added server-side in rentmanager.ts), which lists
-// ONLY months that contributed a non-zero new-balance.
-function _bucketPriorRents(priorRents) {
-  // Wave-26 round-3d adaptive chunking:
-  //   ≤3 months → list each month
-  //   4–12 months → 3-month chunks
-  //   >12 months → 6-month chunks
-  if (priorRents.length <= 3) {
-    return priorRents.map((pr) => {
-      const term = String(pr.term);
-      return {
-        key: term,
-        label: moment(`${term.slice(0, 4)}-${term.slice(4, 6)}-01`).format(
-          'MMM YYYY'
-        ),
-        amount: -(Number(pr.newBalance) || 0)
-      };
-    });
-  }
-  const chunkSize = priorRents.length <= 12 ? 3 : 6;
-  const buckets = [];
-  for (let i = 0; i < priorRents.length; i += chunkSize) {
-    const slice = priorRents.slice(i, i + chunkSize);
-    const sum = slice.reduce((s, pr) => s - (Number(pr.newBalance) || 0), 0);
-    const startTerm = String(slice[0].term);
-    const endTerm = String(slice[slice.length - 1].term);
-    const startLabel = moment(
-      `${startTerm.slice(0, 4)}-${startTerm.slice(4, 6)}-01`
-    ).format('MMM YYYY');
-    const endLabel = moment(
-      `${endTerm.slice(0, 4)}-${endTerm.slice(4, 6)}-01`
-    ).format('MMM YYYY');
-    // Wave-26 round-3h: collapse single-month buckets to one label so the
-    // tooltip doesn't read 'Apr 2026 – Apr 2026' when the slice is one month.
-    const label =
-      startTerm === endTerm || startLabel === endLabel
-        ? startLabel
-        : `${startLabel} – ${endLabel}`;
-    buckets.push({
-      key: startTerm,
-      label,
-      amount: sum
-    });
-  }
-  return buckets;
-}
-
+// One line per earlier month — what that month added to the debt, or took off —
+// bucketed into 3- or 6-month groups when there are many (utils/rentHistory.js).
+// The list comes from rent.priorRents (added server-side in rentmanager.ts).
 function PriorBalanceBreakdown({ rent }) {
   const { t } = useTranslation('common');
   const balance = Number(rent.balance) || 0;
-  const priorRents = Array.isArray(rent.priorRents) ? rent.priorRents : [];
+  const buckets = priorBalanceBuckets(rent.priorRents, balance);
 
-  if (priorRents.length === 0) {
+  // No lines that add up to the carried figure: the total alone.
+  if (!buckets) {
     if (Math.abs(balance) < 0.005) {
       return (
         <div className="text-xs text-muted-foreground min-w-[200px]">
@@ -315,7 +271,6 @@ function PriorBalanceBreakdown({ rent }) {
     );
   }
 
-  const buckets = _bucketPriorRents(priorRents);
   return (
     <div className="text-xs space-y-1 min-w-[240px]">
       {buckets.map((b) => (

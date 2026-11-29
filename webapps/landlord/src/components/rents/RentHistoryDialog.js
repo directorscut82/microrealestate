@@ -10,6 +10,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { Button } from '../ui/button';
 import { cn, getPeriod } from '../../utils';
 import { fetchTenantRents } from '../../utils/restcalls';
+import { yearTotals } from '../../utils/rentHistory';
 import Loading from '../Loading';
 import moment from 'moment';
 import NewPaymentDialog from '../payment/NewPaymentDialog';
@@ -89,56 +90,29 @@ function RentListItem({ rent, tenant, onClick }) {
 }
 
 // Wave-26 round-3n: per-year totals shown next to the year in the
-// accordion header. Two figures: collected (sum of rent.total.payment
-// for terms in this year, but capped at grandTotal so a credit
-// carry-forward doesn't inflate the number) and remaining-owed
-// (sum of max(0, grandTotal - payment) for past + current terms only).
+// accordion header. Two figures: collected (the money recorded in the year)
+// and remaining-owed (what the last month of the year that has come leaves
+// unpaid — every month's total already holds the months before it, so adding
+// them up counts the same debt again).
 //
 // For future years no figures are shown — the rent grandTotal is a
 // projection at that point and quoting "owed" before the term lands
 // would be misleading.
 function YearTotals({ tenant, year }) {
   const { t } = useTranslation('common');
-  const totals = useMemo(() => {
-    const currentTermNum = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
-    );
-    const yearStr = String(year);
-    const yearRents = (tenant?.rents || []).filter(
-      (r) => String(r.term).slice(0, 4) === yearStr
-    );
-    if (yearRents.length === 0) return null;
-
-    // Year vs. today: future years suppress numbers.
-    const yearStartTerm = Number(`${yearStr}010100`);
-    if (yearStartTerm > currentTermNum) {
-      return { future: true };
-    }
-
-    let collected = 0;
-    let owed = 0;
-    yearRents.forEach((r) => {
-      // Wave-26 round-3q: frontdata.toRentData flattens rent.total.*
-      // onto rentToReturn (totalAmount = grandTotal, payment, etc.).
-      // Reading r.total.grandTotal directly returned undefined for the
-      // entire API response — the prior implementation silently summed
-      // 0,00 € for every year. Use the flattened fields instead.
-      const grand = Number(r?.totalAmount) || 0;
-      const paid = Number(r?.payment) || 0;
-      collected += Math.min(paid, Math.max(grand, 0));
-      // Only past + current terms contribute to owed; future months
-      // within the current year have not "matured" as debt yet.
-      const termNum = Number(r.term);
-      if (termNum <= currentTermNum) {
-        owed += Math.max(0, grand - paid);
-      }
-    });
-    return { future: false, collected, owed };
+  const totals = useMemo(
+    () =>
+      yearTotals(
+        tenant?.rents,
+        year,
+        Number(moment.utc().startOf('month').format('YYYYMMDDHH'))
+      ),
     // Wave-26 round-3o: depend on the rents array specifically, not on
     // the tenant object reference. If a parent ever memoises `tenant`
     // (a routine perf optimisation), shallow [tenant, year] would go
     // stale even when tenant.rents updates with new payment data.
-  }, [tenant?.rents, year]);
+    [tenant?.rents, year]
+  );
 
   if (!totals || totals.future) return null;
 
