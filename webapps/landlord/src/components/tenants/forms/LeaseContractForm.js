@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
@@ -23,6 +24,12 @@ import { LuChevronDown, LuChevronRight, LuPlus, LuTrash2 } from 'react-icons/lu'
 import moment from 'moment';
 import { nanoid } from 'nanoid';
 import useTranslation from 'next-translate/useTranslation';
+import {
+  followLeaseDates,
+  givenWindow,
+  loadWindowState,
+  rememberLeaseDates
+} from '../../../utils/leaseWindows';
 
 const expenseSchema = z.object({
   key: z.string().optional(),
@@ -142,7 +149,7 @@ function Section({ label, visible = true, children }) {
 //     card now).
 //   - Closed by default. Auto-opens only when current values differ from
 //     the lease's own begin/end (i.e. there's actually a handover gap).
-function PropertyHandoverDates({ index, property, beginDate, endDate, readOnly, register, setValue, t }) {
+function PropertyHandoverDates({ index, property, beginDate, endDate, readOnly, register, setValue, onWindowGiven, t }) {
   const custom =
     (property.entryDate && property.entryDate !== beginDate) ||
     (property.exitDate && property.exitDate !== endDate);
@@ -151,10 +158,10 @@ function PropertyHandoverDates({ index, property, beginDate, endDate, readOnly, 
   // The engine bills each term against the PER-PROPERTY window, not the lease
   // window (1_base.ts:1003). So a lease date moved outward while entry/exit
   // stays put produces months that are created, shown as «paid», and billed
-  // €0 — invisible everywhere because countMonthNotPaid stays 0. Only
-  // onPropertyChange syncs the pair; onLeaseChange and the raw endDate input
-  // do not. A SHORTER window is legitimate (mid-lease handover), so warn +
-  // offer the fix rather than forcing it.
+  // €0 — invisible everywhere because countMonthNotPaid stays 0. A window that
+  // reached a lease date follows it when the date is changed (the form's
+  // `followLeaseDates` effect); a SHORTER window the landlord made on purpose is
+  // legitimate (mid-lease handover), so warn + offer the fix rather than forcing it.
   const _m = (d) => (d ? moment(d) : null);
   // Count months ARITHMETICALLY. `diff(…,'months')` counts whole ELAPSED months
   // and loses one whenever the day-of-month doesn't reach — and month-end lease
@@ -208,6 +215,7 @@ function PropertyHandoverDates({ index, property, beginDate, endDate, readOnly, 
             onClick={() => {
               setValue(`properties.${index}.entryDate`, beginDate);
               setValue(`properties.${index}.exitDate`, endDate);
+              onWindowGiven(index, { entryDate: beginDate, exitDate: endDate });
               setOpen(true);
             }}
           >
@@ -371,6 +379,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
     control,
     watch,
     setValue,
+    getValues,
     formState: { errors, isSubmitting }
   } = useForm({
     resolver: zodResolver(schema),
@@ -385,6 +394,31 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
   const endDate = watch('endDate');
   const terminated = watch('terminated');
   const properties = watch('properties');
+
+  // The apartments' own windows follow a lease date that is moved (utils/leaseWindows.js).
+  // `windowState` says, for every window side, whether it follows the lease and the date it
+  // was given: decided when the form is loaded (opening it, and again when the tenant is read
+  // anew after a save) — loading is a starting point, not a change. `lastDates` is the last
+  // complete date each lease field held: a field emptied or half typed changes nothing.
+  const windowState = useRef({});
+  const lastDates = useRef({ beginDate: initialValues.beginDate, endDate: initialValues.endDate });
+  useEffect(() => {
+    const loaded = { beginDate: initialValues.beginDate, endDate: initialValues.endDate };
+    windowState.current = loadWindowState(initialValues.properties, loaded);
+    lastDates.current = loaded;
+  }, [initialValues]);
+  useEffect(() => {
+    const next = { beginDate, endDate };
+    const followed = followLeaseDates(windowState.current, getValues('properties'), lastDates.current, next);
+    followed.edits.forEach(({ name, value }) => setValue(name, value));
+    windowState.current = followed.state;
+    lastDates.current = rememberLeaseDates(lastDates.current, next);
+  }, [beginDate, endDate, getValues, setValue]);
+  // An apartment's window was set to the lease's dates (the button, choosing the apartment,
+  // adding one): it follows them from now on.
+  const onWindowGiven = useCallback((index, given) => {
+    windowState.current = givenWindow(windowState.current, getValues(`properties.${index}.key`), given);
+  }, [getValues]);
 
   const availableLeases = useMemo(() =>
     leases.map(({ _id, name, active }) => ({ id: _id, value: _id, label: name, disabled: !active })),
@@ -430,8 +464,9 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
       setValue(`properties.${index}.rent`, property.price || 0);
       setValue(`properties.${index}.entryDate`, beginDate);
       setValue(`properties.${index}.exitDate`, endDate);
+      onWindowGiven(index, { entryDate: beginDate, exitDate: endDate });
     }
-  }, [propertyItems, setValue, beginDate, endDate]);
+  }, [propertyItems, setValue, beginDate, endDate, onWindowGiven]);
 
   const _onSubmit = useCallback(async (lease) => {
     await onSubmit({
@@ -563,6 +598,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
               readOnly={readOnly}
               register={register}
               setValue={setValue}
+              onWindowGiven={onWindowGiven}
               t={t}
             />
 
@@ -597,7 +633,11 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
           </div>
         ))}
         {!readOnly && (
-          <Button type="button" variant="outline" onClick={() => appendProperty({ ...emptyProperty(), expenses: [], entryDate: beginDate, exitDate: endDate })} data-cy="addPropertiesItem">
+          <Button type="button" variant="outline" onClick={() => {
+            const added = { ...emptyProperty(), expenses: [], entryDate: beginDate, exitDate: endDate };
+            appendProperty(added);
+            windowState.current = givenWindow(windowState.current, added.key, added);
+          }} data-cy="addPropertiesItem">
             <LuPlus className="size-4 mr-1" />{t('Add a property')}
           </Button>
         )}

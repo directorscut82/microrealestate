@@ -847,6 +847,56 @@ case this writer exists for.
 **Declined by the owner, not built:** hiding months that have not started, freezing
 past months, correcting payments or keeping a surplus.
 
+## D-13 — A lease made longer bills the months it adds — RESOLVED (2026-11-29)
+
+**What was decided.** An extension makes the lease longer, and nothing else: the import's
+«Επέκταση» (`occupantmanager.ts` `extendLease`) and a later end date in the tenant's form
+(`LeaseContractForm.js`, rule in `utils/leaseWindows.js`).
+
+1. The begin never moves. The months before the renewal stay in the ledger with what
+   they carry, and a month that holds a payment no longer makes the import fail. (A
+   tenant stored with no begin date at all still gets the renewal's start.)
+2. An extension whose end is not after the stored end is refused (422, nothing written).
+3. Each apartment whose own window reached the old end (its exit date is in the month of
+   the old end, or later) gets the new end, and so do its own expenses that ended in the
+   month of its old exit or later. One that left earlier, and an expense that ended
+   earlier, stay as the landlord set them. An expense moves only WITH its apartment (in
+   the same step, on the same side) and only if its own window is a real span: its begin
+   month before its end month (the server also moves one with no begin date). A charge of
+   one month, or with its dates the wrong way round or not dates, is never moved — it
+   would start billing in the months the lease gains. Only date fields are written.
+4. The form does the same when the lease's begin or end date is changed: an apartment
+   whose window started in the month of the old begin or earlier follows the new begin.
+   A window made narrower on purpose is not touched, and the form's box «… μήνες αυτής
+   της μίσθωσης θα χρεωθούν 0 €» still says so. A date is typed in steps (the month,
+   then the year) and every step is a complete date, so a window is not judged by what
+   its value equals at a step: a narrower window can equal a date the field passes
+   through. Each window side (an apartment's entry and exit, an expense's begin and end)
+   has a small state `{ follows, given }`. When the form is loaded (opened, or read anew
+   after a save) the month rule decides `follows` once, against the lease dates it was
+   loaded with, and `given` is the loaded value. When a lease date changes, a side that
+   follows moves while its value is exactly what it was given; one whose value is
+   something else was typed by hand and stops following for good. The button «Εξίσωση με
+   τις ημερομηνίες μίσθωσης», choosing an apartment and «Προσθήκη ακινήτου» set a window
+   to the lease's dates and make it follow again. A side with no state never moves.
+   An expense has one state for both its dates `{ follows, begins, ends, givenBegin,
+   givenEnd }`: it follows only while BOTH are what the form loaded or the rule last gave
+   it; any other value on either side (typed, or set by «Εφάπαξ» / «Μηνιαίο») ends its
+   following on both sides until the next load. The rule never writes an expense outside
+   its apartment's window: an expense whose window, with the move, would begin before the
+   entry or end after the exit is not moved.
+
+**Why the month is the unit.** The engine bills a month only inside the apartment's
+window, at month granularity (`businesslogic/tasks/1_base.ts`, `isBetween(…, 'months',
+'[]')`). The rule asks the same question: an apartment that leaves on another day of the
+old end's month reached the end, one that left the month before did not.
+
+**What stays open.** A tenant already stored with a short window is not repaired.
+`PATCH /tenants/:id` (`update`) is not changed: it accepts a short window from any other
+client, and the form's box is the only warning. In the form, a date typed digit by digit
+passes through the years 0002, 0020 and 0202; those are not read as lease dates (years
+1900–2999 are). An expense added in the form has no state and does not follow the lease's dates.
+
 ---
 
 When a deferred decision becomes urgent, move it from this file to an

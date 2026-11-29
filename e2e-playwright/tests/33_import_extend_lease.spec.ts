@@ -7,10 +7,10 @@
  *  - H6 stale-__v 409 path (existing __v - 1)
  *  - H6 happy-path 200 — endDate updated, leaseHistory.length += 1,
  *    terminationDate $unset, mongo readback confirms.
- *  - H7 atomic write: when Contract.update throws (newBegin moved past a
- *    paid term so _checkLostPayments fires) the route MUST 422 AND the
- *    tenant document MUST be untouched (beginDate unchanged, leaseHistory
- *    length unchanged, __v unchanged).
+ *  - an extension never moves the lease's begin: a renewal whose period
+ *    starts after a paid month is accepted (it used to 422 when Contract.update
+ *    threw on the orphaned payment), the begin and the paid month stay and the
+ *    end moves (spec 80 covers the refusal of an end that is not later).
  *  - GET tenant after extend exposes leaseHistory[] — surrogate for the
  *    classifyAgainstExisting kind='extension' contract since we don't have
  *    a stable AADE PDF fixture in CI.
@@ -37,7 +37,13 @@
  *    can exercise the radio-default behaviour deterministically without
  *    coupling to local file system PDF state.
  */
-import { test, expect, request, APIRequestContext, Page } from '@playwright/test';
+import {
+  test,
+  expect,
+  request,
+  APIRequestContext,
+  Page
+} from '@playwright/test';
 import { ensureSeedLease, ensureSeedProperty, LeaseSeed } from './lib/api';
 import { mongoExec } from './lib/mongoExec';
 
@@ -144,14 +150,19 @@ test.beforeAll(async () => {
     const _afmDigits2 = [2, 3, 4, 5, 6, 7, 8, 9];
     let _afmSum2 = 0;
     for (let i = 0; i < 8; i++) _afmSum2 += _afmDigits2[i] * Math.pow(2, 8 - i);
-    const taxId = _afmDigits2.join('') + (((_afmSum2 % 11) % 10).toString());
+    const taxId = _afmDigits2.join('') + ((_afmSum2 % 11) % 10).toString();
     const tenantName = 'E2E-ExtendLease-Tenant';
 
     // Drop a stale fixture if it exists from a prior failed run, so this
     // run's __v / leaseHistory invariants aren't poisoned by leakage.
-    const tenantsResp = await apiCtx.get(`${GATEWAY}/api/v2/tenants`, { headers });
+    const tenantsResp = await apiCtx.get(`${GATEWAY}/api/v2/tenants`, {
+      headers
+    });
     expect(tenantsResp.status(), 'list tenants for fixture cleanup').toBe(200);
-    const tenants = (await tenantsResp.json()) as Array<{ _id: string; name: string }>;
+    const tenants = (await tenantsResp.json()) as Array<{
+      _id: string;
+      name: string;
+    }>;
     const stale = tenants.find((t) => t.name === tenantName);
     if (stale) {
       await apiCtx
@@ -264,9 +275,7 @@ test('33A · POST extend-lease without __v returns 422 with the H6 lock message'
           validityStart: _seed.endApi,
           validityEnd: toDDMMYYYY(newEndIso),
           declarationNumber: 'E2E-NO-VV',
-          tenants: [
-            { name: _seed.tenantName, taxId: _seed.taxId }
-          ]
+          tenants: [{ name: _seed.tenantName, taxId: _seed.taxId }]
         }
       }
     );
@@ -283,10 +292,9 @@ test('33A · POST extend-lease without __v returns 422 with the H6 lock message'
     // Doc-untouched assertion — H7 also covers this for the Contract.update
     // branch, but the __v guard sits BEFORE any mongo write, so a regression
     // that read it as a soft-warning instead of a 422 would still pass H7.
-    const after = await api.get(
-      `${GATEWAY}/api/v2/tenants/${_seed.tenantId}`,
-      { headers: auth(_seed) }
-    );
+    const after = await api.get(`${GATEWAY}/api/v2/tenants/${_seed.tenantId}`, {
+      headers: auth(_seed)
+    });
     expect(after.status(), 'fetch tenant post-422').toBe(200);
     const afterDoc = (await after.json()) as {
       __v: number;
@@ -348,10 +356,9 @@ test('33B · POST extend-lease with stale __v returns 409 (concurrent-modify)', 
     ).toBe(409);
 
     // Sanity: the doc's __v must NOT have advanced (no write happened).
-    const after = await api.get(
-      `${GATEWAY}/api/v2/tenants/${_seed.tenantId}`,
-      { headers: auth(_seed) }
-    );
+    const after = await api.get(`${GATEWAY}/api/v2/tenants/${_seed.tenantId}`, {
+      headers: auth(_seed)
+    });
     expect(after.status(), 'fetch tenant post-409').toBe(200);
     const afterDoc = (await after.json()) as { __v: number };
     expect(afterDoc.__v, '__v unchanged after 409').toBe(beforeDoc.__v);
@@ -361,10 +368,12 @@ test('33B · POST extend-lease with stale __v returns 409 (concurrent-modify)', 
 });
 
 // ---------------------------------------------------------------------------
-// API: H7 — Contract.update throws on a paid past term moved out of window;
-//          route MUST 422 AND the tenant doc MUST be untouched (atomic).
+// API: an extension never moves the lease's begin. A renewal whose period starts
+//      after a month that holds a payment used to be refused (the new begin would
+//      have orphaned the paid month: 422 from Contract.update); it is now accepted,
+//      the begin and the paid month stay, and only the end moves.
 // ---------------------------------------------------------------------------
-test('33C · POST extend-lease that would orphan a paid past term 422s and leaves doc untouched (H7)', async () => {
+test('33C · POST extend-lease whose period starts after a paid month is accepted: the begin and the paid month stay, the end moves', async () => {
   if (!_seed) throw new Error('seed not ready');
   const api = await request.newContext();
   try {
@@ -389,9 +398,7 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
         headers: auth(_seed),
         data: {
           _id: _seed.tenantId,
-          payments: [
-            { amount: 500, type: 'cash', date: pastTermDateApi }
-          ]
+          payments: [{ amount: 500, type: 'cash', date: pastTermDateApi }]
         }
       }
     );
@@ -407,7 +414,7 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
       `${GATEWAY}/api/v2/tenants/${_seed.tenantId}`,
       { headers: auth(_seed) }
     );
-    expect(before.status(), 'fetch tenant pre-H7-422').toBe(200);
+    expect(before.status(), 'fetch tenant pre-extend').toBe(200);
     const beforeDoc = (await before.json()) as {
       __v: number;
       beginDate: string;
@@ -415,30 +422,24 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
       leaseHistory?: Array<unknown>;
     };
     const historyLenBefore = (beforeDoc.leaseHistory || []).length;
-    const beginBefore = beforeDoc.beginDate;
-    const endBefore = beforeDoc.endDate;
     const versionBefore = beforeDoc.__v;
 
-    // Move the begin date to 1 month ago — that orphans the paid term we
-    // just seeded, which lives 2 months ago. Contract.update calls
-    // _checkLostPayments which throws "Some payments will be lost..." and
-    // the route translates that to 422 BEFORE the atomic findOneAndUpdate
-    // runs, so __v must not advance and leaseHistory must not grow.
+    // The renewal's period starts 1 month ago — AFTER the paid month 2 months
+    // ago. Before 2026-11 that moved the lease's begin onto it and orphaned the
+    // payment (422). The end is two months after the stored one: an extension has
+    // to make the lease longer.
     const newBeginDate = new Date(
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)
     );
     const newBeginApi =
       `01/${String(newBeginDate.getUTCMonth() + 1).padStart(2, '0')}/` +
       String(newBeginDate.getUTCFullYear());
-    // End: 6 months in the future, well after the new begin so the
-    // begin<end guard is satisfied and we hit Contract.update cleanly.
     const newEndDate = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 6, 0)
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 9, 0)
     );
-    const newEndApi =
-      `${String(newEndDate.getUTCDate()).padStart(2, '0')}/${String(
-        newEndDate.getUTCMonth() + 1
-      ).padStart(2, '0')}/${newEndDate.getUTCFullYear()}`;
+    const newEndApi = `${String(newEndDate.getUTCDate()).padStart(2, '0')}/${String(
+      newEndDate.getUTCMonth() + 1
+    ).padStart(2, '0')}/${newEndDate.getUTCFullYear()}`;
 
     const resp = await api.post(
       `${GATEWAY}/api/v2/tenants/${_seed.tenantId}/extend-lease`,
@@ -455,36 +456,45 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
     );
     expect(
       resp.status(),
-      'POST that orphans a paid past term must 422 (Contract.update threw)'
-    ).toBe(422);
+      `POST after a paid month must be accepted (body=${await resp
+        .text()
+        .catch(() => '')})`
+    ).toBe(200);
 
-    // ----- doc-untouched assertions (H7 atomic-write contract) -----
-    const after = await api.get(
-      `${GATEWAY}/api/v2/tenants/${_seed.tenantId}`,
-      { headers: auth(_seed) }
-    );
-    expect(after.status(), 'fetch tenant post-H7-422').toBe(200);
+    // ----- the begin did not move, the end did -----
+    const after = await api.get(`${GATEWAY}/api/v2/tenants/${_seed.tenantId}`, {
+      headers: auth(_seed)
+    });
+    expect(after.status(), 'fetch tenant post-extend').toBe(200);
     const afterDoc = (await after.json()) as {
       __v: number;
       beginDate: string;
       endDate: string;
       leaseHistory?: Array<unknown>;
     };
-    expect(afterDoc.__v, '__v unchanged on H7 422 (no atomic write happened)').toBe(
-      versionBefore
+    expect(afterDoc.beginDate, 'beginDate is the stored begin').toBe(
+      beforeDoc.beginDate
     );
-    expect(
-      afterDoc.beginDate,
-      'beginDate unchanged on H7 422 (Contract.update threw before write)'
-    ).toBe(beginBefore);
-    expect(
-      afterDoc.endDate,
-      'endDate unchanged on H7 422 (Contract.update threw before write)'
-    ).toBe(endBefore);
-    expect(
-      (afterDoc.leaseHistory || []).length,
-      'leaseHistory length unchanged on H7 422 (no $push happened)'
-    ).toBe(historyLenBefore);
+    expect(afterDoc.endDate, 'endDate is the new end').toBe(newEndApi);
+    expect((afterDoc.leaseHistory || []).length, 'leaseHistory grew by 1').toBe(
+      historyLenBefore + 1
+    );
+    expect(afterDoc.__v, '__v advanced by exactly 1').toBe(versionBefore + 1);
+
+    // ----- the paid month is still in the ledger, with its payment -----
+    const ledger = await api.get(
+      `${GATEWAY}/api/v2/rents/tenant/${_seed.tenantId}`,
+      { headers: auth(_seed) }
+    );
+    expect(ledger.status(), 'fetch the ledger').toBe(200);
+    const paidMonth = (
+      (
+        (await ledger.json()) as {
+          rents?: Array<{ term: number; payment: number }>;
+        }
+      ).rents || []
+    ).find((r) => String(r.term) === pastTerm);
+    expect(paidMonth?.payment, 'the paid month keeps its 500').toBe(500);
 
     // Mongo readback — bypasses FD.toOccupantData formatting and confirms
     // raw __v, root-level dates, and leaseHistory length.
@@ -495,8 +505,8 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
         v: t.__v,
         begin: t.beginDate ? t.beginDate.toISOString() : null,
         end: t.endDate ? t.endDate.toISOString() : null,
-        historyLen: (t.leaseHistory || []).length,
-        terminationDate: t.terminationDate ? t.terminationDate.toISOString() : null
+        exit: t.properties && t.properties[0] && t.properties[0].exitDate ? t.properties[0].exitDate.toISOString() : null,
+        historyLen: (t.leaseHistory || []).length
       }));
     `);
     if (mongoOut && mongoOut !== 'null') {
@@ -504,13 +514,25 @@ test('33C · POST extend-lease that would orphan a paid past term 422s and leave
         v: number;
         begin: string | null;
         end: string | null;
+        exit: string | null;
         historyLen: number;
       };
-      expect(m.v, 'mongo __v unchanged on H7 422').toBe(versionBefore);
+      expect(m.v, 'mongo __v advanced by 1').toBe(versionBefore + 1);
       expect(
-        m.historyLen,
-        'mongo leaseHistory length unchanged on H7 422'
-      ).toBe(historyLenBefore);
+        (m.begin || '').substring(0, 10),
+        'mongo beginDate is still the seeded begin'
+      ).toBe(_seed.beginIso);
+      expect(
+        (m.end || '').substring(0, 10),
+        'mongo endDate is the new end'
+      ).toBe(newEndDate.toISOString().substring(0, 10));
+      expect(
+        (m.exit || '').substring(0, 10),
+        'mongo: the apartment follows the new end'
+      ).toBe(newEndDate.toISOString().substring(0, 10));
+      expect(m.historyLen, 'mongo leaseHistory length grew by 1').toBe(
+        historyLenBefore + 1
+      );
     }
     // If mongoOut is null (no portainer-token) we fall back silently to
     // the API-level assertions above. Same pattern as readRent in lib.
@@ -666,10 +688,9 @@ test('33D · POST extend-lease happy path: 200, endDate moves, leaseHistory grow
 
     // ----- GET round-trip — proves the write committed and the dialog's
     //       fetchTenant() will see the new state.
-    const after = await api.get(
-      `${GATEWAY}/api/v2/tenants/${_seed.tenantId}`,
-      { headers: auth(_seed) }
-    );
+    const after = await api.get(`${GATEWAY}/api/v2/tenants/${_seed.tenantId}`, {
+      headers: auth(_seed)
+    });
     expect(after.status(), 'fetch tenant post-extend').toBe(200);
     const afterDoc = (await after.json()) as {
       __v: number;
@@ -854,18 +875,13 @@ test('33E · ImportTenantDialog radio defaults to "Extend lease" for kind=extens
   );
   await page.locator('button[data-cy=parseLease]').first().click();
   const parseR = await parseRespP;
-  expect(
-    parseR.status(),
-    'mocked parse response must come back 200'
-  ).toBe(200);
+  expect(parseR.status(), 'mocked parse response must come back 200').toBe(200);
 
   // Wait for the preview pane to render — the matched-tenant section only
   // appears once existingTenants resolves AND matchInfos picks up the row.
   // The "Lease extension detected" label is the strongest signal.
   await expect(
-    page
-      .locator('text=/Lease extension detected|Ανίχνευση παράτασης/i')
-      .first()
+    page.locator('text=/Lease extension detected|Ανίχνευση παράτασης/i').first()
   ).toBeVisible({ timeout: 15_000 });
 
   // ----- the actual H6/dialog assertion -----

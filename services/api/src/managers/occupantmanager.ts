@@ -2331,9 +2331,65 @@ export async function overview(req: Req, res: Res) {
   res.json(result);
 }
 
+// The calendar month (UTC) of a stored date, as a number that orders; null when it
+// holds no date. The engine bills a month inside an apartment's window at this
+// granularity (businesslogic/tasks/1_base.ts, `isBetween(…, 'months', '[]')`).
+function _monthOf(date: unknown): number | null {
+  if (!date) return null;
+  const m = moment.utc(date as moment.MomentInput);
+  return m.isValid() ? m.year() * 12 + m.month() : null;
+}
+
+// An extension makes the lease longer; an apartment whose own window reached the old
+// end follows it (and so do its own expenses that ran to that end). One that left
+// earlier stays as the landlord set it. Returns the properties as they are to be
+// billed, and the date fields to write — only those: a property object holds a
+// snapshot of the apartment that nothing here may touch. The input is not changed.
+function _followTheNewEnd(
+  properties: any[],
+  oldEnd: Date | undefined,
+  newEnd: Date
+): { properties: any[]; patch: AnyRecord } {
+  const endMonth = _monthOf(oldEnd);
+  if (!Array.isArray(properties) || endMonth === null) {
+    return { properties, patch: {} };
+  }
+  const patch: AnyRecord = {};
+  const followed = properties.map((property, i) => {
+    const exitMonth = _monthOf(property.exitDate);
+    if (exitMonth === null || exitMonth < endMonth) return property;
+    patch[`properties.${i}.exitDate`] = newEnd;
+    return {
+      ...property,
+      exitDate: newEnd,
+      ...(Array.isArray(property.expenses)
+        ? {
+            expenses: property.expenses.map((expense: AnyRecord, j: number) => {
+              const endsIn = _monthOf(expense.endDate);
+              const beganIn = _monthOf(expense.beginDate);
+              // Only a real span follows: its begin month is before its end month, or it
+              // has no begin date. A charge of one month, or with its dates the wrong
+              // way round, would start billing in the added months.
+              const isSpan = expense.beginDate
+                ? beganIn !== null && endsIn !== null && beganIn < endsIn
+                : true;
+              if (endsIn === null || endsIn < exitMonth || !isSpan) {
+                return expense;
+              }
+              patch[`properties.${i}.expenses.${j}.endDate`] = newEnd;
+              return { ...expense, endDate: newEnd };
+            })
+          }
+        : {})
+    };
+  });
+  return { properties: followed, patch };
+}
+
 // PDF-import-as-lease-extension handler. Snapshots the existing tenant's
 // root-level lease window into leaseHistory[] and overwrites the root with
-// the parsed PDF's new dates / declaration. Triggers the rent recompute
+// the parsed PDF's new end date / declaration (the begin stays: an extension
+// never moves it). Triggers the rent recompute
 // pipeline for the new term so the rent ledger picks up the extended end
 // date in a single round-trip.
 //
@@ -2380,6 +2436,19 @@ export async function extendLease(req: Req, res: Res) {
   }
   if (moment.utc(newEndDate).isSameOrBefore(moment.utc(newBeginDate))) {
     throw new ServiceError('End date must be after begin date', 422);
+  }
+
+  // An extension makes the lease longer: its end is the one thing it moves.
+  if (
+    existingDoc.endDate &&
+    moment
+      .utc(newEndDate)
+      .isSameOrBefore(moment.utc(existingDoc.endDate), 'day')
+  ) {
+    throw new ServiceError(
+      `The new end date (${moment.utc(newEndDate).format('DD/MM/YYYY')}) must be after the lease's current end date (${moment.utc(existingDoc.endDate).format('DD/MM/YYYY')})`,
+      422
+    );
   }
 
   // F5-tenant: refuse to extend onto a tenant whose primary taxId does
@@ -2433,8 +2502,10 @@ export async function extendLease(req: Req, res: Res) {
     supersededByDeclarationNumber: parsed.declarationNumber || undefined
   };
 
+  // An extension never moves the begin; a tenant stored with none still gets the renewal's.
+  const leaseBegin = existingDoc.beginDate || newBeginDate;
   const setPatch: AnyRecord = {
-    beginDate: newBeginDate,
+    beginDate: leaseBegin,
     endDate: newEndDate,
     leaseId,
     declarationNumber: parsed.declarationNumber || undefined,
@@ -2445,6 +2516,15 @@ export async function extendLease(req: Req, res: Res) {
     originalLeaseStartDate:
       existingDoc.originalLeaseStartDate || existingDoc.beginDate
   };
+
+  // The apartments' own windows follow the new end. They are what the engine bills,
+  // what the buildings are read for and what the double-occupancy guard checks; only
+  // their date fields are written.
+  const followed = _followTheNewEnd(
+    existingDoc.properties,
+    existingDoc.endDate,
+    newEndDate
+  );
 
   // Validate-then-write: run Contract.update on a clone BEFORE we touch
   // mongo. Contract.update is a pure function (deep-clones inputs in
@@ -2467,8 +2547,8 @@ export async function extendLease(req: Req, res: Res) {
         .filter(Boolean);
       const buildings = await _fetchBuildingsForProperties(
         realm!._id,
-        existingDoc.properties,
-        { _id: tenantId, properties: existingDoc.properties }
+        followed.properties,
+        { _id: tenantId, properties: followed.properties }
       );
       const contract = {
         begin: existingDoc.beginDate,
@@ -2490,10 +2570,10 @@ export async function extendLease(req: Req, res: Res) {
         rents: existingDoc.rents || []
       };
       const newContract = Contract.update(contract as any, {
-        begin: newBeginDate,
+        begin: existingDoc.beginDate,
         end: newEndDate,
         termination: undefined,
-        properties: existingDoc.properties,
+        properties: followed.properties,
         frequency: termFrequency
       });
       computedRents = newContract.rents;
@@ -2511,8 +2591,8 @@ export async function extendLease(req: Req, res: Res) {
   await _assertNoDoubleOccupancy(
     realm!._id,
     {
-      properties: existingDoc.properties,
-      beginDate: newBeginDate,
+      properties: followed.properties,
+      beginDate: leaseBegin,
       endDate: newEndDate,
       terminationDate: undefined
     },
@@ -2524,7 +2604,11 @@ export async function extendLease(req: Req, res: Res) {
   // updateOne is gone — there is one mongo round-trip and one __v bump.
   const updateOps: AnyRecord = {
     $push: { leaseHistory: historyEntry },
-    $set: { ...setPatch, ...(computedRents ? { rents: computedRents } : {}) },
+    $set: {
+      ...setPatch,
+      ...followed.patch,
+      ...(computedRents ? { rents: computedRents } : {})
+    },
     $unset: { terminationDate: '' },
     $inc: { __v: 1 }
   };
