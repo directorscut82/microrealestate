@@ -325,7 +325,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
       if (anyAlreadyRecorded) {
         toast.warning(
           t(
-            'This exact payment was already recorded. To record a separate one, change the reference or date.'
+            'This exact payment was already recorded. To record a separate one, change the note, the reference or the date.'
           )
         );
       } else if (anyReconciled) {
