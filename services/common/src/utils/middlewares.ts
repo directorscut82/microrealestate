@@ -28,6 +28,8 @@ export interface RevocationStore {
 type ErrorBodyType = {
   status: number;
   message: string;
+  // The server wrote `message` in Greek (an error that carries el === true).
+  el?: true;
   stack?: string;
 };
 
@@ -89,6 +91,15 @@ export function errorHandler(
     status,
     message
   };
+
+  // Only the boolean, only as the error's own property: the screens print a server's text
+  // on the strength of this mark.
+  if (
+    Object.prototype.hasOwnProperty.call(error, 'el') &&
+    anyErr.el === true
+  ) {
+    responseBody.el = true;
+  }
 
   // Stack is gated by an explicit DEBUG_ERRORS=true flag rather than the
   // implicit NODE_ENV !== 'production' check. The stricter gate prevents

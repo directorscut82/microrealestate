@@ -28,6 +28,7 @@ import {
 } from './billparser/matching.js';
 import { validateObjectId } from '../validators.js';
 import { orgNow } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 import axios from 'axios';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -681,7 +682,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
 
   const files = (req as any).files as Express.Multer.File[];
   if (!files || files.length === 0) {
-    throw new ServiceError('Δεν βρέθηκαν αρχεία PDF', 422);
+    throw refusal('Δεν βρέθηκαν αρχεία PDF', 422);
   }
 
   // NOTE: the old "at least one expense in the realm has a billingId" precheck
@@ -705,7 +706,9 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       results.push({
         filename: file.originalname,
         success: false,
-        error: err?.message || 'Αποτυχία ανάλυσης λογαριασμού'
+        error: err?.message || 'Αποτυχία ανάλυσης λογαριασμού',
+        // Greek when the error says so, or when the literal Greek fallback is what is sent
+        ...(!err?.message || err.el === true ? { el: true } : {})
       });
       continue;
     }
@@ -1005,7 +1008,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
 
   const { bills } = req.body;
   if (!bills || !Array.isArray(bills) || bills.length === 0) {
-    throw new ServiceError('Δεν βρέθηκαν λογαριασμοί για αποθήκευση', 422);
+    throw refusal('Δεν βρέθηκαν λογαριασμοί για αποθήκευση', 422);
   }
 
   const saved = [];
@@ -1055,7 +1058,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         realmId
       }).lean();
       if (!building) {
-        throw new ServiceError(`Το κτίριο ${buildingId} δεν βρέθηκε`, 404);
+        throw refusal(`Το κτίριο ${buildingId} δεν βρέθηκε`, 404);
       }
 
       // Verify expense exists on this building
@@ -1063,7 +1066,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // reported «Η δαπάνη undefined δεν βρέθηκε στο κτίριο» — the landlord reads
       // that as "the expense vanished" when in fact no expense was ever selected.
       if (!expenseId) {
-        throw new ServiceError(
+        throw refusal(
           'Δεν επιλέχθηκε δαπάνη για αυτόν τον λογαριασμό.',
           422
         );
@@ -1072,7 +1075,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         (e: any) => String(e._id) === expenseId
       );
       if (!expenseExists) {
-        throw new ServiceError(
+        throw refusal(
           `Η δαπάνη ${expenseId} δεν βρέθηκε στο κτίριο`,
           404
         );
@@ -1561,7 +1564,12 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       logger.error(
         `confirmBills failed for one bill (building ${buildingId}, expense ${expenseId}, term ${term}): ${reason}`
       );
-      saved.push({ saveFailed: true, status, error: reason });
+      saved.push({
+        saveFailed: true,
+        status,
+        error: reason,
+        ...(err?.el === true ? { el: true } : {})
+      });
     }
   }
 
@@ -1586,12 +1594,12 @@ export async function attachBillSource(req: Req, res: Res): Promise<void> {
 
   const bill: any = await Collections.Bill.findOne({ _id: id, realmId });
   if (!bill) {
-    throw new ServiceError('Ο λογαριασμός δεν βρέθηκε', 404);
+    throw refusal('Ο λογαριασμός δεν βρέθηκε', 404);
   }
 
   const file = (req as any).file as Express.Multer.File | undefined;
   if (!file?.buffer?.length) {
-    throw new ServiceError('Δεν βρέθηκε αρχείο πηγής', 422);
+    throw refusal('Δεν βρέθηκε αρχείο πηγής', 422);
   }
 
   const b2Config = (req.realm as any)?.thirdParties?.b2;
@@ -1742,7 +1750,7 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
 
   const files = (req as any).files as Express.Multer.File[];
   if (!files || files.length === 0) {
-    throw new ServiceError('Δεν βρέθηκαν αρχεία', 422);
+    throw refusal('Δεν βρέθηκαν αρχεία', 422);
   }
 
   // Candidate set — UNIFIED across two kinds, because a receipt may pay a
@@ -2006,7 +2014,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
   }
 
   if (!Array.isArray(payments) || payments.length === 0) {
-    throw new ServiceError('Δεν βρέθηκαν πληρωμές', 422);
+    throw refusal('Δεν βρέθηκαν πληρωμές', 422);
   }
 
   // Every installment MUST carry an explicit positive amount. The old code
@@ -2025,7 +2033,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
   };
   const badAmounts = payments.filter((p: any) => Number.isNaN(parseAmount(p)));
   if (badAmounts.length) {
-    throw new ServiceError(
+    throw refusal(
       'Κάθε πληρωμή πρέπει να έχει ποσό μεγαλύτερο του μηδενός. Συμπληρώστε το ποσό της απόδειξης.',
       422
     );
@@ -2042,7 +2050,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
     const text = String(p?.ocrText || '');
     for (const m of text.match(/\bRF[0-9]{2}[A-Z0-9]{1,21}\b/gi) || []) {
       if (!isValidRF(m)) {
-        throw new ServiceError(
+        throw refusal(
           `Ο κωδικός πληρωμής «${m}» δεν είναι έγκυρος (λάθος ψηφίο ελέγχου). Ελέγξτε τον κωδικό της απόδειξης.`,
           422
         );
@@ -2052,7 +2060,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
       // Skip anything that is an RF (handled above) — RF is not an IBAN.
       if (/^RF/i.test(m)) continue;
       if (!isValidIBAN(m)) {
-        throw new ServiceError(
+        throw refusal(
           `Ο IBAN «${m}» δεν είναι έγκυρος. Ελέγξτε τον IBAN της απόδειξης.`,
           422
         );
@@ -2172,7 +2180,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
       // fully paid from the repairs fund. parsePaymentReceipts already excludes
       // 0-cost repairs as candidates, but a direct confirm call would not.
       if (cost <= 0) {
-        throw new ServiceError(
+        throw refusal(
           'Η επισκευή δεν έχει καταχωρημένο κόστος — καταχωρήστε το πραγματικό κόστος πρώτα.',
           422
         );
@@ -2206,7 +2214,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
         logger.error(
           `confirmPayment: repair ${p.repairId} save failed: ${err?.message || err}`
         );
-        throw new ServiceError(
+        throw refusal(
           `Αποτυχία αποθήκευσης πληρωμής επισκευής: ${err?.message || err}`,
           500
         );
@@ -2318,7 +2326,7 @@ export async function pollRecapture(req: Req, res: Res): Promise<void> {
   const { getSession } = await import('./recapturesession.js');
   const s = getSession(String(req.params.id), Date.now());
   if (!s || String(s.realmId) !== String(realmId)) {
-    throw new ServiceError('Η συνεδρία λήψης δεν βρέθηκε', 404);
+    throw refusal('Η συνεδρία λήψης δεν βρέθηκε', 404);
   }
   res.json({ status: s.status, value: s.value, target: s.target });
 }
@@ -2369,7 +2377,7 @@ export async function one(req: Req, res: Res): Promise<void> {
   }).lean();
 
   if (!bill) {
-    throw new ServiceError('Ο λογαριασμός δεν βρέθηκε', 404);
+    throw refusal('Ο λογαριασμός δεν βρέθηκε', 404);
   }
 
   res.json(bill);

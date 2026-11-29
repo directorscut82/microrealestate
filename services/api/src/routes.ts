@@ -16,6 +16,7 @@ import express from 'express';
 import multer from 'multer';
 import { logger } from '@microrealestate/common';
 import { parseImportedPdf } from './managers/pdfimportmanager.js';
+import { refusal } from './utils/refusal.js';
 
 // Simple in-memory rate limiter for upload endpoints (no external dep)
 const uploadRateLimits = new Map<string, { count: number; resetAt: number }>();
@@ -474,7 +475,7 @@ export default function routes(): express.Router {
     const declared = Number(req.headers['content-length'] || 0);
     if (declared && declared > MAX_BILL_BATCH_BYTES) {
       return next(
-        new ServiceError(
+        refusal(
           `Ο συνολικός όγκος των αρχείων υπερβαίνει τα ${Math.floor(
             MAX_BILL_BATCH_BYTES / (1024 * 1024)
           )}MB. Ανεβάστε λιγότερα αρχεία τη φορά.`,

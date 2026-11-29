@@ -1,12 +1,18 @@
-// A reason the server gives in Greek is shown; English validation text is not.
+// A reason the server gives is shown when the server SAYS it wrote it in Greek (the
+// body carries el: true); nothing else is shown, whatever letters it holds.
 // (The unit window's cases are in unitRemoval.test.js; these are the callers that
 // accept other answers than 422, and the three places of 2026-11-29 that print a
 // text the app already had.)
 import fs from 'fs';
 import path from 'path';
-import { greekReasonOf } from '../utils/serverReason';
+import { greekReasonOf, markedText } from '../utils/serverReason';
 
+// the answer of a refusal the server wrote in Greek: its error body carries el: true
 const refusal = (status, message) => ({
+  response: { status, data: { message, el: true } }
+});
+// the answer of any other error: no mark
+const unmarked = (status, message) => ({
   response: { status, data: { message } }
 });
 const read = (...parts) =>
@@ -41,8 +47,115 @@ describe('which answers a caller accepts a reason from', () => {
 
   it('English stays out, whatever the status', () => {
     expect(
-      greekReasonOf(refusal(413, 'File too large'), { statuses: [413, 422] })
+      greekReasonOf(unmarked(413, 'File too large'), { statuses: [413, 422] })
     ).toBeNull();
+  });
+});
+
+describe('only the mark makes a server text printable', () => {
+  const greek = 'Το ακίνητο είναι μισθωμένο.';
+
+  it('Greek text WITHOUT the mark is not shown', () => {
+    expect(greekReasonOf(unmarked(422, greek))).toBeNull();
+    expect(
+      greekReasonOf({ response: { status: 422, data: { message: greek, el: false } } })
+    ).toBeNull();
+    expect(
+      greekReasonOf({ response: { status: 422, data: { error: greek } } })
+    ).toBeNull();
+  });
+
+  it('English that quotes Greek is not shown, marked false or absent', () => {
+    expect(greekReasonOf(unmarked(422, 'Invalid category: Α'))).toBeNull();
+    expect(
+      greekReasonOf({
+        response: {
+          status: 422,
+          data: { message: 'Invalid category: Α', el: false }
+        }
+      })
+    ).toBeNull();
+    expect(
+      greekReasonOf(
+        unmarked(
+          422,
+          'Bill validation failed: ocrText: Cast to string failed for value "ΔΟΚΙΜΗ"'
+        )
+      )
+    ).toBeNull();
+  });
+
+  it('only the boolean true is a mark', () => {
+    for (const el of ['true', 1, {}, [], 'el']) {
+      expect(
+        greekReasonOf({
+          response: { status: 422, data: { message: greek, el } }
+        })
+      ).toBeNull();
+    }
+  });
+
+  it('marked + an allowed status → the text, from message or from error', () => {
+    expect(greekReasonOf(refusal(422, greek))).toBe(greek);
+    expect(
+      greekReasonOf({
+        response: { status: 422, data: { error: greek, el: true } }
+      })
+    ).toBe(greek);
+  });
+
+  it('marked + a status the caller did not allow → null', () => {
+    expect(greekReasonOf(refusal(409, greek))).toBeNull();
+    expect(greekReasonOf(refusal(404, greek))).toBeNull();
+    expect(greekReasonOf(refusal(422, greek), { statuses: [404] })).toBeNull();
+  });
+
+  it('a marked 500 is shown only where 500 is allowed', () => {
+    expect(greekReasonOf(refusal(500, greek))).toBeNull();
+    expect(greekReasonOf(refusal(500, greek), { statuses: [500] })).toBe(greek);
+  });
+
+  it('a marked body with no text, or a body that is no object, is null', () => {
+    expect(greekReasonOf(refusal(422, ''))).toBeNull();
+    expect(greekReasonOf(refusal(422, undefined))).toBeNull();
+    expect(greekReasonOf({ response: { status: 422, data: greek } })).toBeNull();
+    expect(greekReasonOf({ response: { status: 422, data: null } })).toBeNull();
+    expect(greekReasonOf({ response: { status: 422 } })).toBeNull();
+    expect(greekReasonOf(new Error('Network Error'))).toBeNull();
+    expect(greekReasonOf(undefined)).toBeNull();
+  });
+});
+
+describe('markedText: the text of a per-file result the server marked', () => {
+  it('is the entry\'s error when el is true', () => {
+    expect(markedText({ error: 'Κείμενο.', el: true })).toBe('Κείμενο.');
+    expect(markedText({ saveFailed: true, status: 404, error: 'Κείμενο.', el: true })).toBe(
+      'Κείμενο.'
+    );
+  });
+
+  it('is null without the mark, whatever the text', () => {
+    expect(markedText({ error: 'Κείμενο.' })).toBeNull();
+    expect(markedText({ error: 'Κείμενο.', el: false })).toBeNull();
+    expect(markedText({ error: 'Κείμενο.', el: 'true' })).toBeNull();
+    expect(markedText({ error: 'Κείμενο.', el: 1 })).toBeNull();
+    expect(
+      markedText({ error: 'Bill validation failed: ocrText: Cast to string failed' })
+    ).toBeNull();
+  });
+
+  it('is null for a marked entry with no usable text', () => {
+    expect(markedText({ error: '', el: true })).toBeNull();
+    expect(markedText({ el: true })).toBeNull();
+    expect(markedText({ error: 42, el: true })).toBeNull();
+    expect(markedText({ error: null, el: true })).toBeNull();
+  });
+
+  it('is null for what is no entry', () => {
+    expect(markedText(null)).toBeNull();
+    expect(markedText(undefined)).toBeNull();
+    expect(markedText('Κείμενο.')).toBeNull();
+    expect(markedText(42)).toBeNull();
   });
 });
 

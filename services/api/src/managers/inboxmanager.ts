@@ -22,6 +22,7 @@ import { buildE9Preview } from './buildingmanager.js';
 import { classifyAgainstExisting } from './pdfimportmanager.js';
 import { confirmBills } from './billmanager.js';
 import { findDuplicateBillByIdentity } from './billidentity.js';
+import { refusal } from '../utils/refusal.js';
 import { validateObjectId } from '../validators.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -192,18 +193,18 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     if (processing) {
       // Kind-neutral: this fires for a μισθωτήριο and an Ε9 too, and calling
       // either «ο λογαριασμός» names the wrong document.
-      throw new ServiceError(
+      throw refusal(
         'Το αρχείο διαβάζεται ακόμα — δοκιμάστε σε λίγο.',
         409
       );
     }
-    throw new ServiceError('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
   }
   // kind:'notice' items carry no parsed bill — running them through the
   // confirmBills pipeline would insert a garbage Bill. Dismiss is the only
   // write a notice accepts.
   if (item.kind === 'notice') {
-    throw new ServiceError(
+    throw refusal(
       'Μια ειδοποίηση δεν μπορεί να καταχωρηθεί ως λογαριασμός',
       422
     );
@@ -361,10 +362,13 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     }
     // Surface the per-bill failure as a proper HTTP error — the item stays
     // pending so the landlord can amend and retry (or dismiss).
-    throw new ServiceError(
-      row?.error || 'Η αποθήκευση του λογαριασμού απέτυχε',
-      row?.status || 500
-    );
+    // The row's text is Greek only when the row says so; a technical sentence of the
+    // database layer (that may quote Greek data) goes on as it was, unmarked.
+    const status = row?.status || 500;
+    if (row?.error && row.el !== true) {
+      throw new ServiceError(row.error, status);
+    }
+    throw refusal(row?.error || 'Η αποθήκευση του λογαριασμού απέτυχε', status);
   }
 
   await Collections.InboxItem.updateOne(
@@ -394,7 +398,7 @@ export async function dismiss(req: Req, res: Res): Promise<void> {
     { $set: { status: 'dismissed', updatedDate: new Date() } }
   );
   if (!updated.matchedCount) {
-    throw new ServiceError('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
   }
   res.json({ ok: true });
 }
@@ -425,7 +429,7 @@ export async function getImportPayload(req: Req, res: Res): Promise<void> {
     kind: { $in: ['leaseImport', 'e9Import'] }
   }).lean();
   if (!item?.importDoc?.parsed) {
-    throw new ServiceError('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
   }
 
   if (item.kind === 'leaseImport') {
@@ -478,7 +482,7 @@ export async function getOriginal(req: Req, res: Res): Promise<void> {
     realmId
   }).lean();
   if (!item) {
-    throw new ServiceError('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
   }
 
   let buffer: Buffer | null = null;
@@ -496,7 +500,7 @@ export async function getOriginal(req: Req, res: Res): Promise<void> {
     );
   }
   if (!buffer) {
-    throw new ServiceError('Το αρχικό αρχείο δεν είναι διαθέσιμο', 404);
+    throw refusal('Το αρχικό αρχείο δεν είναι διαθέσιμο', 404);
   }
 
   const name = item.sourceFileName || 'document.pdf';

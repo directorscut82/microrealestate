@@ -148,9 +148,11 @@ describe('the reason the server gives for a refusal', () => {
   it('is shown when it is in Greek', () => {
     const text =
       'Το ακίνητο είναι μισθωμένο. Η αποσύνδεση θα σταματούσε τις χρεώσεις του ενοικιαστή για το κτίριο.';
-    expect(greekReasonOf(refusal(422, { message: text }))).toBe(text);
-    expect(greekReasonOf(refusal(422, { error: text }))).toBe(text);
-    expect(greekReasonOf(refusal(422, text))).toBe(text);
+    expect(greekReasonOf(refusal(422, { message: text, el: true }))).toBe(text);
+    expect(greekReasonOf(refusal(422, { error: text, el: true }))).toBe(text);
+    expect(
+      greekReasonOf(refusal(422, { status: 422, message: text, el: true }))
+    ).toBe(text);
   });
 
   it('is not shown when it is English validation text', () => {
@@ -164,8 +166,8 @@ describe('the reason the server gives for a refusal', () => {
   });
 
   it('is not taken from an answer that is no refusal of the request', () => {
-    expect(greekReasonOf(refusal(500, { message: 'Κάτι' }))).toBeNull();
-    expect(greekReasonOf(refusal(409, { message: 'Κάτι' }))).toBeNull();
+    expect(greekReasonOf(refusal(500, { message: 'Κάτι', el: true }))).toBeNull();
+    expect(greekReasonOf(refusal(409, { message: 'Κάτι', el: true }))).toBeNull();
     expect(greekReasonOf(new Error('Network Error'))).toBeNull();
     expect(greekReasonOf(null)).toBeNull();
     expect(greekReasonOf(refusal(422, null))).toBeNull();

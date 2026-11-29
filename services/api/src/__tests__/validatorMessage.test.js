@@ -3,7 +3,7 @@ import { jest } from '@jest/globals';
 jest.mock('winston');
 jest.mock('express-winston');
 
-import { validateFiniteNumber, validateStringField, validateStringLength } from '../validators.js';
+import { validateFiniteNumber, validateStringField, validateStringLength, validateTypeAllocationCompatible } from '../validators.js';
 
 const MESSAGE = 'Μήνυμα.';
 
@@ -100,6 +100,58 @@ describe('validator message option', () => {
       expect(validateStringField('  abc ', 'name', { min: 2, max: 6 })).toBe('abc');
       expect(validateStringField('  abc ', 'name', { min: 2, max: 6, message: MESSAGE })).toBe('abc');
       expect(validateStringField(undefined, 'name', { max: 3, message: MESSAGE })).toBeUndefined();
+    });
+  });
+
+  describe('the mark (the caller\'s text is the Greek one the screens may show)', () => {
+    const withMessage = [
+      ['validateFiniteNumber min', () => validateFiniteNumber(-1, 'surface', { min: 0, message: MESSAGE })],
+      ['validateFiniteNumber max', () => validateFiniteNumber(100001, 'surface', { max: 100000, message: MESSAGE })],
+      ['validateStringLength minLength', () => validateStringLength('a', 100, 'x', { minLength: 2, message: MESSAGE })],
+      ['validateStringLength maxLength', () => validateStringLength('abcdef', 5, 'x', { message: MESSAGE })],
+      ['validateStringField min', () => validateStringField('a', 'name', { min: 2, message: MESSAGE })],
+      ['validateStringField max', () => validateStringField('abcd', 'name', { max: 3, message: MESSAGE })]
+    ];
+    const withoutMessage = [
+      ['validateFiniteNumber min', () => validateFiniteNumber(-1, 'surface', { min: 0 })],
+      ['validateFiniteNumber max', () => validateFiniteNumber(100001, 'surface', { max: 100000 })],
+      ['validateStringLength minLength', () => validateStringLength('a', 100, 'x', { minLength: 2 })],
+      ['validateStringLength maxLength', () => validateStringLength('abcdef', 5, 'x')],
+      ['validateStringField min', () => validateStringField('a', 'name', { min: 2 })],
+      ['validateStringField max', () => validateStringField('abcd', 'name', { max: 3 })]
+    ];
+
+    it.each(withMessage)('%s: the caller\'s text is thrown as a marked refusal', (_name, fn) => {
+      const err = thrown(fn);
+      expect(err.message).toBe(MESSAGE);
+      expect(err.statusCode).toBe(422);
+      expect(err.el).toBe(true);
+    });
+
+    it.each(withoutMessage)('%s: without message the refusal is English and unmarked', (_name, fn) => {
+      const err = thrown(fn);
+      expect(err.statusCode).toBe(422);
+      expect(err.el).toBeUndefined();
+      expect('el' in err).toBe(false);
+    });
+
+    it('the validators\' own English refusals stay unmarked even when a message is given', () => {
+      for (const fn of [
+        () => validateFiniteNumber(null, 'surface', { required: true, message: MESSAGE }),
+        () => validateFiniteNumber('abc', 'surface', { min: 0, message: MESSAGE }),
+        () => validateStringLength(null, 5, 'x', { required: true, message: MESSAGE }),
+        () => validateStringLength(12345, 5, 'x', { minLength: 2, message: MESSAGE }),
+        () => validateStringField('   ', 'name', { required: true, message: MESSAGE }),
+        () => validateStringField(12, 'name', { min: 2, message: MESSAGE })
+      ]) {
+        expect(thrown(fn).el).toBeUndefined();
+      }
+    });
+
+    it('validateTypeAllocationCompatible (English with one Greek word) stays unmarked', () => {
+      const err = thrown(() => validateTypeAllocationCompatible('water_private', 'general_thousandths'));
+      expect(err.statusCode).toBe(422);
+      expect(err.el).toBeUndefined();
     });
   });
 });

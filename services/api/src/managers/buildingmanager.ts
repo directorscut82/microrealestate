@@ -59,6 +59,7 @@ import {
 } from '../businesslogic/tasks/1_base.js';
 import moment from 'moment';
 import { orgNow, orgToday } from '../utils/orgclock.js';
+import { refusal } from '../utils/refusal.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Req = ServiceRequest<any, any, any>;
@@ -2600,7 +2601,7 @@ export async function addUnit(req: Req, res: Res) {
   // owner never sees the cost they genuinely owe, with no Αχρέωτα warning.
   // Reject at the write side (mirrors the B-C guard's placement).
   if (req.body.occupancyType === 'owner_occupied' && !req.body.propertyId) {
-    throw new ServiceError(
+    throw refusal(
       'Η ιδιοκατοίκηση απαιτεί συνδεδεμένο ακίνητο — συνδέστε πρώτα το ακίνητο της μονάδας.',
       422
     );
@@ -2617,7 +2618,7 @@ export async function addUnit(req: Req, res: Res) {
       currentTerm
     );
     if (occupiedNow.has(String(req.body.propertyId))) {
-      throw new ServiceError(
+      throw refusal(
         'Η μονάδα είναι ενοικιασμένη — τερματίστε πρώτα τη μίσθωση πριν την ορίσετε ως ιδιοκατοίκηση.',
         422
       );
@@ -2765,7 +2766,7 @@ export async function updateUnit(req: Req, res: Res) {
     const effectivePropertyId =
       req.body.propertyId !== undefined ? req.body.propertyId : oldPropertyId;
     if (effectiveOccupancy === 'owner_occupied' && !effectivePropertyId) {
-      throw new ServiceError(
+      throw refusal(
         'Η ιδιοκατοίκηση απαιτεί συνδεδεμένο ακίνητο — συνδέστε πρώτα το ακίνητο της μονάδας.',
         422
       );
@@ -2792,7 +2793,7 @@ export async function updateUnit(req: Req, res: Res) {
     );
     const pidToCheck = String(req.body.propertyId || oldPropertyId);
     if (occupiedNow.has(pidToCheck)) {
-      throw new ServiceError(
+      throw refusal(
         'Η μονάδα είναι ενοικιασμένη — τερματίστε πρώτα τη μίσθωση πριν την ορίσετε ως ιδιοκατοίκηση.',
         422
       );
@@ -2825,7 +2826,7 @@ export async function updateUnit(req: Req, res: Res) {
     if (
       _rentedFromTermOn(tenancies as any[], String(oldPropertyId), currentTerm)
     ) {
-      throw new ServiceError(
+      throw refusal(
         'Το ακίνητο είναι μισθωμένο. Η αποσύνδεση θα σταματούσε τις χρεώσεις του ενοικιαστή για το κτίριο.',
         422
       );
@@ -2999,7 +3000,7 @@ export async function removeUnit(req: Req, res: Res) {
     (r.payments || []).some((p: any) => Number(p && p.amount) > 0);
   const settledScoped = scopedOwnerRows.filter(isSettlementBearing);
   if (settledScoped.length) {
-    throw new ServiceError(
+    throw refusal(
       'Η μονάδα δεν μπορεί να διαγραφεί: υπάρχουν καταχωρημένες καταβολές ιδιοκτήτη σε χρεώσεις της. Τακτοποιήστε ή ακυρώστε τις πρώτα.',
       422
     );
@@ -5393,7 +5394,7 @@ export async function removeExpense(req: Req, res: Res) {
       // User-facing message (surfaces as a toast): Greek, and it names the
       // ACTUAL dialog button («Τερματισμός από τον τρέχοντα μήνα»), not the
       // developer-facing mode=soft parameter.
-      throw new ServiceError(
+      throw refusal(
         `Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: ${paidLinkedBills} συνδεδεμένος/οι λογαριασμός/οί έχουν καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.`,
         422
       );

@@ -1,4 +1,5 @@
 import { ServiceError } from '@microrealestate/common';
+import { refusal } from './utils/refusal.js';
 
 // ---------------------------------------------------------------------------
 // Shared validation helpers for API handlers
@@ -149,6 +150,14 @@ export function validateTerm(term: unknown, fieldName = 'term'): number {
   return n;
 }
 
+// The refusal of a range or a length: a caller's own `message` is its Greek text (marked as such),
+// the default sentence is English and stays unmarked.
+function rangeRefusal(message: string | undefined, fallback: string): ServiceError {
+  return message == null
+    ? new ServiceError(fallback, 422)
+    : refusal(message, 422);
+}
+
 export function validateFiniteNumber(
   value: unknown,
   fieldName: string,
@@ -171,16 +180,10 @@ export function validateFiniteNumber(
     throw new ServiceError(`${fieldName} must be a valid number`, 422);
   }
   if (min != null && n < min) {
-    throw new ServiceError(
-      message ?? `${fieldName} must be at least ${min}`,
-      422
-    );
+    throw rangeRefusal(message, `${fieldName} must be at least ${min}`);
   }
   if (max != null && n > max) {
-    throw new ServiceError(
-      message ?? `${fieldName} must be at most ${max}`,
-      422
-    );
+    throw rangeRefusal(message, `${fieldName} must be at most ${max}`);
   }
   return n;
 }
@@ -297,16 +300,15 @@ export function validateStringLength(
   }
   const s = value;
   if (opts.minLength && s.trim().length < opts.minLength) {
-    throw new ServiceError(
-      opts.message ??
-        `${fieldName} must be at least ${opts.minLength} characters`,
-      422
+    throw rangeRefusal(
+      opts.message,
+      `${fieldName} must be at least ${opts.minLength} characters`
     );
   }
   if (s.length > maxLength) {
-    throw new ServiceError(
-      opts.message ?? `${fieldName} must be at most ${maxLength} characters`,
-      422
+    throw rangeRefusal(
+      opts.message,
+      `${fieldName} must be at most ${maxLength} characters`
     );
   }
   return s;
@@ -342,17 +344,13 @@ export function validateStringField(
     throw new ServiceError(`${fieldName} is required`, 422);
   }
   if (min != null && trimmed.length < min) {
-    throw new ServiceError(
-      message ??
-        `${fieldName} must be at least ${min} character${min === 1 ? '' : 's'}`,
-      422
+    throw rangeRefusal(
+      message,
+      `${fieldName} must be at least ${min} character${min === 1 ? '' : 's'}`
     );
   }
   if (max != null && value.length > max) {
-    throw new ServiceError(
-      message ?? `${fieldName} must be at most ${max} characters`,
-      422
-    );
+    throw rangeRefusal(message, `${fieldName} must be at most ${max} characters`);
   }
   return trimmed;
 }
