@@ -24,7 +24,13 @@ import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import useTranslation from 'next-translate/useTranslation';
 import useFormatNumber from '../../hooks/useFormatNumber';
-import { terminateLease, unpaidAtTermination } from '../../utils/leaseArrears';
+import {
+  creditAtTermination,
+  currentYearMonth,
+  refundAboveDeposit,
+  terminateLease,
+  unpaidAtTermination
+} from '../../utils/leaseArrears';
 
 const schema = z.object({
   tenantId: z.string().min(1),
@@ -151,7 +157,7 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
   // lives behind GET /rents/tenant/:id (routes.ts:253 → rentManager.rentsOfOccupant).
   // The first version of this panel read `tenant.rents`, so every figure below the
   // deposit was permanently zero and the whole warning silently never rendered.
-  const { data: ledger } = useQuery({
+  const { data: ledger, isFetching: ledgerIsFetching } = useQuery({
     queryKey: [QueryKeys.RENTS, 'tenant', tenantId],
     queryFn: () => fetchTenantRents(tenantId),
     enabled: !!open && !!tenantId
@@ -184,7 +190,14 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
     //     page — counting such a row offered to write off money already received;
     //   · a month can be covered by a credit carried in from an earlier one —
     //     counting such a row listed it as unpaid when nothing is owed on it.
-    const { kept, dropped } = unpaidAtTermination(rents, cutTerm);
+    // Only the months that have come count; the month is read once, here, and the
+    // write-off is sent for the same one, so what is offered is what is written.
+    const nowYearMonth = currentYearMonth();
+    const { kept, dropped } = unpaidAtTermination(
+      rents,
+      cutTerm,
+      nowYearMonth
+    );
     const keptMonths = kept.months;
     const keptAmount = kept.amount;
     const droppedMonths = dropped.months;
@@ -200,6 +213,8 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
       droppedMonths,
       droppedAmount: Math.round(droppedAmount * 100) / 100,
       depositHeld: depositHeld > 0.005 ? depositHeld : 0,
+      credit: creditAtTermination(rents, cutTerm),
+      nowYearMonth,
       hasAnything:
         keptMonths > 0 || droppedMonths > 0 || depositHeld > 0.005
     };
@@ -226,6 +241,20 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
       guarantyPayback: tenantPart.guarantyPayback || 0
     };
 
+    // The server refuses a refund above the deposit, but only after the write-offs
+    // below have been saved: say so before anything is sent.
+    if (refundAboveDeposit(updatedTenant.guarantyPayback, tenant?.guaranty)) {
+      return toast.error(
+        t(
+          'The deposit refund ({{refund}}) cannot exceed the deposit ({{deposit}}).',
+          {
+            refund: fmt(updatedTenant.guarantyPayback),
+            deposit: fmt(tenant?.guaranty)
+          }
+        )
+      );
+    }
+
     try {
       // Write off first when the box is ticked, then terminate — one request per
       // unpaid month, each from a fresh read of the ledger, and every request sent
@@ -237,6 +266,7 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
         cutYearMonth: Number(
           moment(tenantPart.terminationDate).format('YYYYMM')
         ),
+        nowYearMonth: outstanding.nowYearMonth,
         note: t('Written off on lease termination'),
         memory: memory.current,
         io: {
@@ -327,6 +357,15 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
               {errors.terminationDate && <p className="text-sm text-destructive">{errors.terminationDate.message}</p>}
             </div>
             <div className="space-y-2">
+              {/* Not while the ledger is read again: what is held is the answer before it. */}
+              {!ledgerIsFetching && outstanding.credit > 0 && (
+                <p className="text-label text-ink-muted">
+                  {t(
+                    'The tenant has a credit of {{amount}}. Take it into account when refunding the deposit.',
+                    { amount: fmt(outstanding.credit) }
+                  )}
+                </p>
+              )}
               <Label htmlFor="guarantyPayback">{t('Amount of the deposit refund')}</Label>
               <Input id="guarantyPayback" type="number" {...register('guarantyPayback')} />
               {outstanding.depositHeld > 0 && (

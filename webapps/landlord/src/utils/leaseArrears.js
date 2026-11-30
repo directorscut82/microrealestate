@@ -1,6 +1,12 @@
+import moment from 'moment';
+
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const yearMonth = (term) => Math.floor(Number(term || 0) / 10000);
+
+// The calendar month of the landlord's own browser, YYYYMM. The browser keeps the
+// organisation's clock, and the ledger names no «current month» of its own.
+export const currentYearMonth = () => Number(moment().format('YYYYMM'));
 
 // A stored amount is a figure when it is a finite number, or text holding one.
 const figure = (value) => {
@@ -105,8 +111,20 @@ const keptRows = (rents, cutYearMonth) =>
  * `dropped` is read after it: what the months that stay leave over (an
  * overpayment) does cover the months after them, so a later month an earlier
  * overpayment already covers is not listed as a debt the termination deletes.
+ *
+ * What each month leaves unpaid is worked out over ALL the months that stay, with
+ * all the money recorded on them (a payment on December faces December's total,
+ * which carries what September to November left unpaid, and so pays it, whether or
+ * not December has come). Only THEN are the months that have come taken from that
+ * result — those up to `nowYearMonth` (YYYYMM; the browser's own month when not
+ * given): a month that has not come is never counted and never written off, and
+ * `dropped` is only the months after the termination that have come.
  */
-export function unpaidAtTermination(rents, cutYearMonth) {
+export function unpaidAtTermination(
+  rents,
+  cutYearMonth,
+  nowYearMonth = currentYearMonth()
+) {
   const months = monthsOf(rents);
   const stays = (m) =>
     cutYearMonth === null ||
@@ -117,7 +135,11 @@ export function unpaidAtTermination(rents, cutYearMonth) {
     months.filter((m) => !stays(m)),
     kept.left
   );
-  return { kept: tally(kept.unpaid), dropped: tally(dropped.unpaid) };
+  const come = (m) => yearMonth(m.term) <= nowYearMonth;
+  return {
+    kept: tally(kept.unpaid.filter(come)),
+    dropped: tally(dropped.unpaid.filter(come))
+  };
 }
 
 /**
@@ -140,11 +162,44 @@ export function recordedAfterTermination(rents, cutYearMonth) {
 }
 
 /**
+ * The credit the tenant is left with when the lease ends in `cutYearMonth`: what the
+ * last month that stays (the greatest term up to it) leaves over — its `newBalance`,
+ * positive = in credit — or 0. The landlord settles the deposit with it in mind;
+ * nothing is calculated into the refund, and a month that has not come yet is no
+ * exception (a payment ahead is a credit all the same).
+ */
+export function creditAtTermination(rents, cutYearMonth) {
+  if (cutYearMonth === null || cutYearMonth === undefined) return 0;
+  const last = keptRows(rents, cutYearMonth).reduce(
+    (latest, r) =>
+      !latest || Number(r.term) > Number(latest.term) ? r : latest,
+    null
+  );
+  const credit = figure(last?.newBalance);
+  return credit !== null && credit > 0.005 ? round2(credit) : 0;
+}
+
+/**
+ * True when the refund typed is more than the deposit, which the server refuses
+ * (services/api/src/managers/occupantmanager.ts `_validateOccupantPayload`:
+ * `guarantyPayback > guaranty`, both as numbers) — so that nothing is written off for
+ * a termination it will refuse. `guaranty` is what the tenant copy holds, as the body
+ * the window sends carries it: null and '' read as 0 (`Number(null)`), a missing one
+ * as the stored one, which is the same copy: none. A deposit or a refund that is no
+ * number is not compared: the server refuses that for what it is, in its own words.
+ */
+export function refundAboveDeposit(refund, guaranty) {
+  const deposit = guaranty === undefined ? 0 : Number(guaranty);
+  const paid = Number(refund);
+  return Number.isFinite(deposit) && Number.isFinite(paid) && paid > deposit;
+}
+
+/**
  * The next month to write off when a lease is terminated in `cutYearMonth`, and
  * the amount, from a FRESH read of the ledger: `{ term, amount }`, or null when
  * nothing is left. `done` holds the terms already written off in this run; each
- * month is written off once. Only the months that stay are read (see
- * unpaidAtTermination).
+ * month is written off once. Only the months that stay are read, and only those that
+ * have come (up to `nowYearMonth`) are named (see unpaidAtTermination).
  *
  * Read the ledger again before every write-off. A write-off on a month changes
  * what every later month carries in, and on a VAT lease it can land a cent off
@@ -156,9 +211,17 @@ export function recordedAfterTermination(rents, cutYearMonth) {
  *     of that rounding) is added to the next one, whose total carries it, so the
  *     lease does not end owing it.
  */
-export function nextWriteOff(rents, cutYearMonth, done) {
+export function nextWriteOff(
+  rents,
+  cutYearMonth,
+  done,
+  nowYearMonth = currentYearMonth()
+) {
   const kept = unpaidByMonth(keptRows(rents, cutYearMonth));
-  const next = kept.find((m) => !done.has(m.term) && m.unpaid > 0.005);
+  const next = kept.find(
+    (m) =>
+      !done.has(m.term) && m.unpaid > 0.005 && yearMonth(m.term) <= nowYearMonth
+  );
   if (!next) return null;
   const leftBehind = kept
     .filter((m) => done.has(m.term))
@@ -250,6 +313,7 @@ export function writeOffRequest(row, amount, { tenantId, note }) {
  */
 export async function writeOffUpToTermination({
   cutYearMonth,
+  nowYearMonth = currentYearMonth(),
   readLedger,
   record,
   tenantId,
@@ -260,7 +324,7 @@ export async function writeOffUpToTermination({
   for (;;) {
     const rows = (await readLedger()) || [];
     if (recordedAfterTermination(rows, cutYearMonth)) break;
-    const next = nextWriteOff(rows, cutYearMonth, done);
+    const next = nextWriteOff(rows, cutYearMonth, done, nowYearMonth);
     if (!next) break;
     done.add(next.term);
     if (next.amount <= 0.005) continue;
@@ -282,6 +346,10 @@ export async function writeOffUpToTermination({
  *                                 server's answer, which names the version it
  *                                 left the tenant at (`_tenantVersion`)
  *   io.terminate(tenant)          the tenant update that ends the lease
+ *
+ * `nowYearMonth` (YYYYMM; the browser's own month when not given) is the month the
+ * figures offered were read for, passed on to every write-off of the run: only the
+ * months up to it are written off, whatever the termination date is.
  *
  * Write off FIRST: once the lease is terminated the months after it are gone,
  * and a write-off recorded before it survives the rebuild (it is a settlement
@@ -311,7 +379,7 @@ export async function writeOffUpToTermination({
  * `memory` — `{ wroteOffFor: null, version: null }` to start with, kept for as
  * long as the window is open — holds the version the last confirmed write-off
  * left, for a LATER press: when the first press wrote off and was then refused
- * (a refund above the deposit, say), the second has nothing left to write off,
+ * (an invalid phone number, say), the second has nothing left to write off,
  * and the copy the window holds is still the old one. If the window has been
  * handed the tenant again since, and that copy is at least as new, the copy is
  * sent as it is. When any request is refused as stale (409) the window no
@@ -325,6 +393,7 @@ export async function terminateLease({
   writeOff,
   cutYearMonth,
   note,
+  nowYearMonth = currentYearMonth(),
   memory,
   io
 }) {
@@ -342,6 +411,7 @@ export async function terminateLease({
     if (writeOff) {
       await writeOffUpToTermination({
         cutYearMonth,
+        nowYearMonth,
         tenantId: tenant._id,
         note,
         readLedger: async () => (await io.readLedger())?.rents || [],

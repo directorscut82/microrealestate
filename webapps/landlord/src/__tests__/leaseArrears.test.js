@@ -1,12 +1,22 @@
+import moment from 'moment';
 import {
+  creditAtTermination,
+  currentYearMonth,
   nextWriteOff,
   recordedAfterTermination,
+  refundAboveDeposit,
   terminateLease,
   unpaidAtTermination,
   unpaidByMonth,
   writeOffRequest,
   writeOffUpToTermination
 } from '../utils/leaseArrears';
+import {
+  nextWriteOffOnNas,
+  terminateLeaseOnNas,
+  unpaidAtTerminationOnNas,
+  writeOffUpToTerminationOnNas
+} from './leaseArrearsOnNas';
 
 // The terminate window asks «how much does this tenant still owe, and on which
 // months?» so it can offer to write that off. It used to ask each month's row
@@ -650,7 +660,8 @@ function fakeServer(
         payments: copy(s.payments),
         promo: s.discount,
         extracharge: s.extracharge,
-        description: s.note
+        description: s.note,
+        newBalance: round2(payment - totalToPay)
       };
       carried = round2(totalToPay - payment);
       return row;
@@ -686,8 +697,9 @@ function fakeServer(
 }
 
 describe('writeOffUpToTermination', () => {
-  const run = (server, cutYearMonth) =>
+  const run = (server, cutYearMonth, nowYearMonth) =>
     writeOffUpToTermination({
+      nowYearMonth,
       cutYearMonth,
       readLedger: server.readLedger,
       record: server.record,
@@ -808,7 +820,7 @@ describe('writeOffUpToTermination', () => {
 
   it('a ledger of 650 months is written off to its end', async () => {
     const server = fakeServer(Array.from({ length: 650 }, () => ({ own: 10 })));
-    const written = await run(server, 999912);
+    const written = await run(server, 999912, 999912);
     expect(written).toHaveLength(650);
     expect(new Set(written).size).toBe(650);
     expect(stillOwed(server.rows()[649])).toBe(0);
@@ -1010,12 +1022,13 @@ describe('terminateLease', () => {
   const press = (
     o,
     memory,
-    { writeOff, refund = 0, id = 'tenant-1', holds = FIRST, cut = 999912 }
+    { writeOff, refund = 0, id = 'tenant-1', holds = FIRST, cut = 999912, now }
   ) =>
     terminateLease({
       tenant: { _id: id, ...holds, guarantyPayback: refund, cut },
       writeOff,
       cutYearMonth: cut,
+      nowYearMonth: now,
       note: 'Written off',
       memory,
       io: o.io
@@ -1529,5 +1542,731 @@ describe('terminateLease', () => {
         ]);
       }
     }
+  });
+
+  it('writes off the months that have come and no others, then terminates: the months up to a later termination keep their bills', async () => {
+    // Eight months billed, «today» is in the fifth, the lease ends in the eighth.
+    const o = office(Array.from({ length: 8 }, () => ({ own: 400 })));
+    await expect(
+      press(o, nothing(), {
+        writeOff: true,
+        cut: o.server.yearMonth(7),
+        now: o.server.yearMonth(4)
+      })
+    ).resolves.toBe('terminated');
+    expect(o.server.discounts()).toEqual([400, 400, 400, 400, 400, 0, 0, 0]);
+    // the version travels as it always did: five write-offs, then the termination
+    expect(pinnedAt(o)).toEqual([7, 8, 9, 10, 11]);
+    expect(o.sent).toEqual([{ __v: 12, guarantyPayback: 0 }]);
+    expect(o.tenant.terminated).toBe(true);
+    // the three months after «today» still bill their rent, untouched
+    expect(
+      o.server
+        .rows()
+        .slice(5)
+        .map((r) => round2(r.totalToPay - r.balance))
+    ).toEqual([400, 400, 400]);
+  });
+
+  it('the «now» it is given is the one used from the first write-off to the end, whatever the clock says', async () => {
+    // Every month of this ledger is in the year 2000: by the clock all six have come.
+    const o = office(Array.from({ length: 6 }, () => ({ own: 400 })));
+    await press(o, nothing(), { writeOff: true, now: o.server.yearMonth(1) });
+    expect(o.server.discounts()).toEqual([400, 400, 0, 0, 0, 0]);
+    expect(pinnedAt(o)).toEqual([7, 8]);
+  });
+
+  it('a termination that is not in the future sends exactly what the chain on nas sent (200 ledgers)', async () => {
+    // `leaseArrearsOnNas.js` holds the chain as it was before «only the months that
+    // have come»: same stand-in server, same tenant, same presses — the requests, their
+    // versions, the termination and the outcome must be the same.
+    let seed = 20261130;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const outcome = (promise) =>
+      promise.then(
+        (value) => ['resolved', value],
+        (error) => ['rejected', error?.response?.status ?? error?.message]
+      );
+    for (let n = 0; n < 200; n++) {
+      const length = 2 + Math.floor(rnd() * 8);
+      const nowIndex = Math.floor(rnd() * (length + 2));
+      const cutIndex = Math.floor(rnd() * (nowIndex + 1));
+      const months = Array.from({ length }, (_, i) => ({
+        own: round2(50 + rnd() * 600),
+        // nothing recorded after the termination month: that refusal is not what is compared
+        paid: i <= cutIndex && rnd() < 0.5 ? round2(rnd() * 900) : 0
+      }));
+      const now = fakeServer(months).yearMonth(nowIndex);
+      const cut = fakeServer(months).yearMonth(cutIndex);
+      const refund = rnd() < 0.3 ? 900 : 0;
+      const writeOff = rnd() < 0.8;
+      const a = office(months);
+      const b = office(months);
+      const memoryA = nothing();
+      const memoryB = nothing();
+      const asPressed = (o, memory) => ({
+        tenant: {
+          _id: 'tenant-1',
+          ...FIRST,
+          guarantyPayback: refund,
+          cut
+        },
+        writeOff,
+        cutYearMonth: cut,
+        note: 'Written off',
+        memory,
+        io: o.io
+      });
+      const where = `ledger ${n}: ${length} months, now ${nowIndex}, termination ${cutIndex}, refund ${refund}, write off ${writeOff}`;
+      const newChain = await outcome(
+        terminateLease({ ...asPressed(a, memoryA), nowYearMonth: now })
+      );
+      const oldChain = await outcome(
+        terminateLeaseOnNas(asPressed(b, memoryB))
+      );
+      expect([where, newChain]).toEqual([where, oldChain]);
+      expect([where, a.server.requests]).toEqual([where, b.server.requests]);
+      expect([where, a.sent]).toEqual([where, b.sent]);
+      expect([where, memoryA]).toEqual([where, memoryB]);
+      expect([where, a.tenant]).toEqual([where, b.tenant]);
+    }
+  });
+});
+
+// ── Only the months that have come ────────────────────────────────────────────────────────
+// A termination dated in the future used to write off, and to count, every month up
+// to it — rent that was not due yet — and its «after the termination» line counted every
+// month to the end of the lease. Now both read the months that stay AND have come (up
+// to the browser's own month), and after the termination only the months that have come.
+// Every «now» below is given: none of these tests reads the clock, but the two that say so.
+
+// `count` rows of a ledger from `firstYearMonth` (YYYYMM), month by month on the real
+// calendar (the `ledger` helper adds 10000 to the term, which is right inside one year
+// only), each with the `newBalance` the API gives it: what was paid less what it totals.
+const calendarTerm = (firstYearMonth, i) => {
+  const index =
+    Math.floor(firstYearMonth / 100) * 12 + (firstYearMonth % 100) - 1 + i;
+  return (Math.floor(index / 12) * 100 + (index % 12) + 1) * 10000 + 100;
+};
+const calendar = (firstYearMonth, months) =>
+  ledger(months).map((row, i) => ({
+    ...row,
+    term: calendarTerm(firstYearMonth, i),
+    newBalance: round2(row.payment - row.totalToPay)
+  }));
+const unpaidRent = (count, own = 500) =>
+  Array.from({ length: count }, () => ({ own }));
+
+describe('only the months that have come', () => {
+  const NOV = 202611;
+  const none = { months: 0, amount: 0 };
+  // July 2026 … June 2027 at 500 €, nothing paid; «today» is in November.
+  const lease = calendar(202607, unpaidRent(12));
+  const lines = (cut, now = NOV, rows = lease) =>
+    unpaidAtTermination(rows, cut, now);
+
+  it('a termination in the future: the first line is the months that have come, the second line has nothing', () => {
+    // July to November are due (five months); December to February are not due yet.
+    expect(lines(202702)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+    expect(lines(202706)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+  });
+
+  it('a termination this month: the same five months, and nothing after it', () => {
+    expect(lines(NOV)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+  });
+
+  it('a termination in the past: the months after it that have come, not the ones to come', () => {
+    expect(lines(202609)).toEqual({
+      kept: { months: 3, amount: 1500 },
+      dropped: { months: 2, amount: 1000 }
+    });
+    expect(lines(202607)).toEqual({
+      kept: { months: 1, amount: 500 },
+      dropped: { months: 4, amount: 2000 }
+    });
+    expect(lines(202610)).toEqual({
+      kept: { months: 4, amount: 2000 },
+      dropped: { months: 1, amount: 500 }
+    });
+  });
+
+  it('with no date picked yet, the months that have come', () => {
+    expect(lines(null)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+    expect(lines(undefined)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+  });
+
+  it.each([
+    // [what, first month of the lease, today, termination month, kept, dropped]
+    ['December, termination in March', 202609, 202612, 202703, 4, 0],
+    ['December, termination in December', 202609, 202612, 202612, 4, 0],
+    ['December, termination in November', 202609, 202612, 202611, 3, 1],
+    [
+      'January, termination in December of the year before',
+      202610,
+      202701,
+      202612,
+      3,
+      1
+    ],
+    ['January, termination in January', 202610, 202701, 202701, 4, 0],
+    ['January, termination in March', 202610, 202701, 202703, 4, 0],
+    ['January, termination in October', 202610, 202701, 202610, 1, 3]
+  ])('across the year: %s', (_what, first, now, cut, kept, dropped) => {
+    const rows = calendar(first, unpaidRent(12));
+    expect(lines(cut, now, rows)).toEqual({
+      kept: kept ? { months: kept, amount: kept * 500 } : none,
+      dropped: dropped ? { months: dropped, amount: dropped * 500 } : none
+    });
+  });
+
+  it('money recorded on a month that stays but has not come pays what the ledger puts it against', () => {
+    // 1.200 € were paid on January's page. The ledger carries what July to December left unpaid
+    // into January's total, so that payment faces it: it settles July, August and 200 € of
+    // September, however far from today January is. Only what is still unpaid on the months
+    // that have come is counted: September's 300 €, October and November.
+    const rows = calendar(
+      202607,
+      unpaidRent(12).map((m, i) => (i === 6 ? { ...m, paid: 1200 } : m))
+    );
+    expect(lines(202702, NOV, rows)).toEqual({
+      kept: { months: 3, amount: 1300 },
+      dropped: none
+    });
+    // the same payment on a month that has come settles the same months
+    const paidInOctober = calendar(
+      202607,
+      unpaidRent(12).map((m, i) => (i === 3 ? { ...m, paid: 1200 } : m))
+    );
+    expect(lines(202702, NOV, paidInOctober).kept).toEqual({
+      months: 3,
+      amount: 1300
+    });
+  });
+
+  it('a month that has not come is never counted, even when its money is', () => {
+    // 4.000 € on December's page, lease from September, termination at the end of January,
+    // «today» in November: September to November are paid by it, December and January are not
+    // yet due. Nothing is unpaid that has come.
+    const rows = calendar(202609, [
+      ...unpaidRent(3),
+      { own: 500, paid: 4000 },
+      ...unpaidRent(2)
+    ]);
+    expect(lines(202701, NOV, rows)).toEqual({ kept: none, dropped: none });
+    // 300 € only: September owes 200, October and November 500 each — December and January are not counted
+    const little = calendar(202609, [
+      ...unpaidRent(3),
+      { own: 500, paid: 300 },
+      ...unpaidRent(2)
+    ]);
+    expect(lines(202701, NOV, little)).toEqual({
+      kept: { months: 3, amount: 1200 },
+      dropped: none
+    });
+  });
+
+  it('a credit on a month that stays but has not come settles the oldest bills, as every credit does', () => {
+    // December's own bill is −100 (a discount on a month with no rent): it is money in the
+    // tenant's favour, and it settles July's bill first.
+    const rows = calendar(202607, [
+      ...unpaidRent(5),
+      { own: -100 },
+      ...unpaidRent(6)
+    ]);
+    expect(lines(202702, NOV, rows).kept).toEqual({ months: 5, amount: 2400 });
+  });
+
+  it('an overpayment on a month that has come covers the months after the termination that have come, and only those', () => {
+    // 1.300 € on July's page, termination in July: August is covered and September owes 200;
+    // October and November have come and owe; December to June have not come.
+    const rows = calendar(
+      202607,
+      unpaidRent(12).map((m, i) => (i === 0 ? { ...m, paid: 1300 } : m))
+    );
+    expect(lines(202607, NOV, rows)).toEqual({
+      kept: none,
+      dropped: { months: 3, amount: 1200 }
+    });
+  });
+
+  it('the month of the browser is the one used when no «now» is given', () => {
+    // The one test here that reads the clock: the ledger is built from it, so it holds on
+    // any day of any year.
+    const first = Number(moment().subtract(4, 'months').format('YYYYMM'));
+    const cut = Number(moment().add(3, 'months').format('YYYYMM'));
+    const rows = calendar(first, unpaidRent(12));
+    expect(currentYearMonth()).toBe(Number(moment().format('YYYYMM')));
+    expect(unpaidAtTermination(rows, cut)).toEqual({
+      kept: { months: 5, amount: 2500 },
+      dropped: none
+    });
+    expect(nextWriteOff(rows, cut, new Set())).toMatchObject({
+      term: calendarTerm(first, 0)
+    });
+    const done = new Set(rows.slice(0, 5).map((r) => r.term));
+    expect(nextWriteOff(rows, cut, done)).toBeNull();
+  });
+
+  it('nextWriteOff names the months that have come, oldest first, and then nothing', () => {
+    const done = new Set();
+    const terms = [];
+    for (
+      let next = nextWriteOff(lease, 202702, done, NOV);
+      next;
+      next = nextWriteOff(lease, 202702, done, NOV)
+    ) {
+      terms.push(next.term);
+      done.add(next.term);
+    }
+    expect(terms).toEqual([
+      2026070100, 2026080100, 2026090100, 2026100100, 2026110100
+    ]);
+    // a termination in the past stops where it always did
+    expect(
+      nextWriteOff(lease, 202609, new Set([2026070100, 2026080100]), NOV)
+    ).toMatchObject({ term: 2026090100 });
+    expect(
+      nextWriteOff(
+        lease,
+        202609,
+        new Set([2026070100, 2026080100, 2026090100]),
+        NOV
+      )
+    ).toBeNull();
+  });
+
+  describe('what the chain sends', () => {
+    const run = (server, cutYearMonth, nowYearMonth) =>
+      writeOffUpToTermination({
+        cutYearMonth,
+        nowYearMonth,
+        readLedger: server.readLedger,
+        record: server.record,
+        tenantId: 'tenant-1',
+        note: 'Written off'
+      });
+    const asked = (server) =>
+      server.requests.map(({ term, payment }) => [
+        Number(term),
+        payment.promo ||
+          round2(payment.payments.reduce((x, p) => x + (p.promo || 0), 0))
+      ]);
+
+    it('lease from four months before «now», nothing paid, termination three months after it: five write-offs, none later', async () => {
+      const server = fakeServer(unpaidRent(8, 400));
+      const written = await run(
+        server,
+        server.yearMonth(7),
+        server.yearMonth(4)
+      );
+      expect(asked(server)).toEqual([
+        [2000010100, 400],
+        [2000020100, 400],
+        [2000030100, 400],
+        [2000040100, 400],
+        [2000050100, 400]
+      ]);
+      expect(written).toHaveLength(5);
+      expect(server.discounts()).toEqual([400, 400, 400, 400, 400, 0, 0, 0]);
+      // the months between «now» and the termination keep their bills
+      expect(
+        server
+          .rows()
+          .slice(5)
+          .map((r) => round2(r.totalToPay - r.balance))
+      ).toEqual([400, 400, 400]);
+    });
+
+    it('a termination this month, and one in the past, write off up to it as before', async () => {
+      const thisMonth = fakeServer(unpaidRent(8, 400));
+      await run(thisMonth, thisMonth.yearMonth(4), thisMonth.yearMonth(4));
+      expect(thisMonth.discounts()).toEqual([400, 400, 400, 400, 400, 0, 0, 0]);
+      const past = fakeServer(unpaidRent(8, 400));
+      await run(past, past.yearMonth(2), past.yearMonth(4));
+      expect(past.discounts()).toEqual([400, 400, 400, 0, 0, 0, 0, 0]);
+    });
+
+    it('money recorded on a month that stays but has not come settles the oldest months, and only what is still owed that has come is written off', async () => {
+      // 1.200 € on the sixth month: it pays the first three; the fourth and fifth have come and owe.
+      const server = fakeServer([
+        ...unpaidRent(5, 400),
+        { own: 400, paid: 1200 },
+        ...unpaidRent(2, 400)
+      ]);
+      await run(server, server.yearMonth(7), server.yearMonth(4));
+      expect(asked(server)).toEqual([
+        [2000040100, 400],
+        [2000050100, 400]
+      ]);
+    });
+
+    it('«now» in December and in January, across the year', async () => {
+      // 2000-12 is the twelfth month of the stand-in's calendar, 2001-01 the thirteenth.
+      const december = fakeServer(unpaidRent(14, 400));
+      await run(december, december.yearMonth(13), december.yearMonth(11));
+      expect(december.discounts().filter((d) => d > 0)).toHaveLength(12);
+      expect(Number(december.requests[11].term)).toBe(2000120100);
+      const january = fakeServer(unpaidRent(14, 400));
+      await run(january, january.yearMonth(13), january.yearMonth(12));
+      expect(january.discounts().filter((d) => d > 0)).toHaveLength(13);
+      expect(Number(january.requests[12].term)).toBe(2001010100);
+    });
+
+    describe('a tenant who has paid on December, a month that stays and has not come (30 November)', () => {
+      // Lease September to August at 500 €, «today» is in November, the lease is ended at the
+      // end of January. The ledger carries what September to November leave unpaid into
+      // December's total, so whatever is paid on December pays it.
+      const lease = (paidOnDecember) =>
+        fakeServer([
+          ...unpaidRent(3, 500),
+          { own: 500, paid: paidOnDecember },
+          ...unpaidRent(8, 500)
+        ]);
+      const CUT = 4;
+      const NOW = 2;
+      const lastThatStays = (server) =>
+        server
+          .rows()
+          .filter((r) => Math.floor(r.term / 10000) <= server.yearMonth(CUT))
+          .pop();
+      const sentence = (server) =>
+        creditAtTermination(server.rows(), server.yearMonth(CUT));
+      const offered = (server) =>
+        unpaidAtTermination(
+          server.rows(),
+          server.yearMonth(CUT),
+          server.yearMonth(NOW)
+        );
+
+      it('4.000 € paid: nothing is offered, the sentence says 1.500 €, and the saved ledger ends with that credit', async () => {
+        const server = lease(4000);
+        expect(offered(server)).toEqual({ kept: none, dropped: none });
+        expect(sentence(server)).toBe(1500);
+        await run(server, server.yearMonth(CUT), server.yearMonth(NOW));
+        expect(server.requests).toEqual([]);
+        expect(lastThatStays(server).newBalance).toBe(1500);
+      });
+
+      it('2.000 € paid: nothing is offered, the sentence says nothing, and the saved ledger ends owing 500 € on January', async () => {
+        const server = lease(2000);
+        expect(offered(server)).toEqual({ kept: none, dropped: none });
+        expect(sentence(server)).toBe(0);
+        await run(server, server.yearMonth(CUT), server.yearMonth(NOW));
+        expect(server.requests).toEqual([]);
+        expect(lastThatStays(server).newBalance).toBe(-500);
+      });
+
+      it('300 € paid: September\u2019s remainder and October and November are offered, December and January stay owed', async () => {
+        const server = lease(300);
+        expect(offered(server)).toEqual({
+          kept: { months: 3, amount: 1200 },
+          dropped: none
+        });
+        expect(sentence(server)).toBe(0);
+        await run(server, server.yearMonth(CUT), server.yearMonth(NOW));
+        expect(asked(server)).toEqual([
+          [2000010100, 200],
+          [2000020100, 500],
+          [2000030100, 500]
+        ]);
+        expect(server.discounts().slice(0, 5)).toEqual([200, 500, 500, 0, 0]);
+        // what is owed after it: December's 500 and January's 500
+        expect(lastThatStays(server).newBalance).toBe(-1000);
+      });
+    });
+
+    it('on random ledgers, random terminations and random «now» (400 runs): no month after «now» is written off, the amount written off is the first line, what is written is what the chain on nas wrote for the months that have come, and a credit in the sentence means nothing offered and no credit beyond it after the chain has run', async () => {
+      let seed = 20261129;
+      const rnd = () => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed / 2147483648;
+      };
+      for (let n = 0; n < 400; n++) {
+        const length = 2 + Math.floor(rnd() * 13);
+        const nowIndex = Math.floor(rnd() * (length + 2));
+        const cutIndex = Math.floor(rnd() * (length + 2));
+        const months = Array.from({ length }, (_, i) => ({
+          own: round2(50 + rnd() * 600),
+          // nothing recorded after the termination month, except now and then
+          paid:
+            (i <= cutIndex || rnd() < 0.05) && rnd() < 0.5
+              ? round2(rnd() * 900)
+              : 0
+        }));
+        const calendarOf = fakeServer(months);
+        const now = calendarOf.yearMonth(nowIndex);
+        const cut = calendarOf.yearMonth(cutIndex);
+        const where = `ledger ${n}: ${length} months, now ${nowIndex}, termination ${cutIndex}`;
+
+        const rows = calendarOf.rows();
+        const server = fakeServer(months);
+        const written = await run(server, cut, now);
+
+        // never a month after «now»
+        expect([
+          where,
+          server.requests.every(
+            ({ term }) => Math.floor(Number(term) / 10000) <= now
+          )
+        ]).toEqual([where, true]);
+        // what is written off is what the first line says (nothing when the server will refuse the termination)
+        const total = round2(
+          server.requests.reduce(
+            (sum, { payment }) => sum + (payment.promo || 0),
+            0
+          )
+        );
+        const first = unpaidAtTermination(rows, cut, now).kept.amount;
+        expect([
+          where,
+          recordedAfterTermination(rows, cut) ? 0 : first
+        ]).toEqual([where, total]);
+        // the months after «now» keep what they billed
+        server.rows().forEach((row, i) => {
+          if (Math.floor(row.term / 10000) > now) {
+            expect([where, i, server.discounts()[i]]).toEqual([where, i, 0]);
+          }
+        });
+
+        // what is written is what the chain on nas wrote for the months that have come: the
+        // same oldest-first amounts, whatever money lies on the months that have not
+        const before = fakeServer(months);
+        const writtenBefore = await writeOffUpToTerminationOnNas({
+          cutYearMonth: cut,
+          readLedger: before.readLedger,
+          record: before.record,
+          tenantId: 'tenant-1',
+          note: 'Written off'
+        });
+        const cameBefore = before.requests.filter(
+          ({ term }) => Math.floor(Number(term) / 10000) <= now
+        );
+        expect([where, server.requests]).toEqual([where, cameBefore]);
+        expect([where, written]).toEqual([
+          where,
+          writtenBefore.filter((term) => Math.floor(term / 10000) <= now)
+        ]);
+        // the first line is what is still unpaid on those months, as the chain on nas reads it
+        const unpaidThatCame = unpaidByMonth(
+          rows.filter((r) => Math.floor(r.term / 10000) <= cut)
+        ).filter((m) => m.unpaid > 0.005 && Math.floor(m.term / 10000) <= now);
+        expect([
+          where,
+          unpaidAtTermination(rows, cut, now).kept.months,
+          unpaidAtTermination(rows, cut, now).kept.amount
+        ]).toEqual([
+          where,
+          unpaidThatCame.length,
+          round2(unpaidThatCame.reduce((sum, m) => sum + m.unpaid, 0))
+        ]);
+        // wherever no month lies between «now» and the termination, it is the old chain whole
+        const inBetween = rows.some((r) => {
+          const ym = Math.floor(r.term / 10000);
+          return ym > now && ym <= cut;
+        });
+        if (!inBetween) {
+          expect([where, written]).toEqual([where, writtenBefore]);
+          expect([where, server.requests]).toEqual([where, before.requests]);
+          // … and so are the figures, and the next month it names
+          expect([where, unpaidAtTermination(rows, cut, now).kept]).toEqual([
+            where,
+            unpaidAtTerminationOnNas(rows, cut).kept
+          ]);
+          expect([where, nextWriteOff(rows, cut, new Set(), now)]).toEqual([
+            where,
+            nextWriteOffOnNas(rows, cut, new Set())
+          ]);
+        }
+        // a credit in the sentence ⇒ nothing is offered and nothing is written off; and what
+        // the last month that stays holds after the chain has run is that credit — never more
+        const credit = creditAtTermination(rows, cut);
+        const stay = server
+          .rows()
+          .filter((r) => Math.floor(r.term / 10000) <= cut);
+        const lastAfter = stay.length ? stay[stay.length - 1].newBalance : 0;
+        if (credit > 0) {
+          expect([where, unpaidAtTermination(rows, cut, now).kept]).toEqual([
+            where,
+            none
+          ]);
+          expect([where, server.requests]).toEqual([where, []]);
+          expect([where, lastAfter]).toEqual([where, credit]);
+        }
+        expect([where, Math.max(0, lastAfter) <= credit + 0.005]).toEqual([
+          where,
+          true
+        ]);
+        // when every month has come, all of it is the old one
+        if (rows.every((r) => Math.floor(r.term / 10000) <= now)) {
+          expect([where, unpaidAtTermination(rows, cut, now)]).toEqual([
+            where,
+            unpaidAtTerminationOnNas(rows, cut)
+          ]);
+        }
+      }
+    });
+  });
+});
+
+describe('refundAboveDeposit', () => {
+  // The server's rule (services/api/src/managers/occupantmanager.ts, `_validateOccupantPayload`):
+  // `guarantyPayback > guaranty`, both read as numbers. The window sends the whole tenant
+  // copy, so the deposit is the copy's `guaranty`: when the body names one (null and '' too)
+  // it is `Number(guaranty)`, when it names none the stored one is used, which for this
+  // copy is none = 0. A deposit that is no number is not compared at all: the server
+  // refuses it for what it is, in its own words.
+  it.each([
+    ['300 on a deposit of 100', 300, 100, true],
+    ['100 on a deposit of 100', 100, 100, false],
+    ['one cent above the deposit', 100.01, 100, true],
+    ['one cent below the deposit', 99.99, 100, false],
+    ['nothing on nothing', 0, 0, false],
+    ['nothing on a deposit of 100', 0, 100, false],
+    ['an empty refund is nothing', '', 100, false],
+    ['a deposit that is text holding a number', 150, '100', true],
+    ['… and not above it', 100, '100', false]
+  ])('%s', (_what, refund, deposit, above) => {
+    expect(refundAboveDeposit(refund, deposit)).toBe(above);
+  });
+
+  it('a deposit that is missing is none: any refund is above it', () => {
+    expect(refundAboveDeposit(0.01, undefined)).toBe(true);
+    expect(refundAboveDeposit(0, undefined)).toBe(false);
+  });
+
+  it('a deposit that is null or empty text reads as 0, as the server reads it', () => {
+    expect(refundAboveDeposit(0.01, null)).toBe(true);
+    expect(refundAboveDeposit(0, null)).toBe(false);
+    expect(refundAboveDeposit(1, '')).toBe(true);
+    expect(refundAboveDeposit(0, '')).toBe(false);
+  });
+
+  it('a deposit that is not a number is not compared: the server refuses it in its own words', () => {
+    expect(refundAboveDeposit(500, 'abc')).toBe(false);
+    expect(refundAboveDeposit(500, NaN)).toBe(false);
+    expect(refundAboveDeposit(500, Infinity)).toBe(false);
+  });
+
+  it('a refund that is not a number is not above anything', () => {
+    expect(refundAboveDeposit(NaN, 100)).toBe(false);
+    expect(refundAboveDeposit('abc', 100)).toBe(false);
+    expect(refundAboveDeposit(-5, 100)).toBe(false);
+  });
+});
+
+describe('creditAtTermination', () => {
+  // Rent 500, September to December 2026; rows as the API gives them (`newBalance` = paid
+  // less the month's total, which includes what it carried in).
+  const SEP = 202609;
+  const NOV = 202611;
+  const OVER120 = calendar(SEP, [
+    { own: 500, paid: 500 },
+    { own: 500, paid: 500 },
+    { own: 500, paid: 620 },
+    { own: 500 }
+  ]);
+  const AHEAD_NOV = calendar(SEP, [
+    { own: 500, paid: 500 },
+    { own: 500, paid: 500 },
+    { own: 500, paid: 2000 },
+    { own: 500 }
+  ]);
+  const EARLYDEBT = calendar(SEP, [
+    { own: 500 },
+    { own: 500 },
+    { own: 500, paid: 1700 },
+    { own: 500 }
+  ]);
+  const MIDPAY = calendar(SEP, [
+    { own: 500 },
+    { own: 500, paid: 1200 },
+    { own: 500 },
+    { own: 500 }
+  ]);
+
+  it('five tenants, the last month that stays decides', () => {
+    expect(creditAtTermination(OVER120, NOV)).toBe(120);
+    // three months paid ahead: November, December and January are paid, 1.500 € remain
+    expect(creditAtTermination(AHEAD_NOV, NOV)).toBe(1500);
+    // two months in debt and then one payment that covered them and a little more
+    expect(creditAtTermination(EARLYDEBT, NOV)).toBe(200);
+    // in credit after October, owing after November: no line
+    expect(creditAtTermination(MIDPAY, NOV)).toBe(0);
+    // a tenant who owes
+    expect(creditAtTermination(calendar(SEP, unpaidRent(4)), NOV)).toBe(0);
+  });
+
+  it('the figure follows the date: it is read from the last row that stays for THAT date', () => {
+    expect(creditAtTermination(MIDPAY, 202610)).toBe(200);
+    expect(creditAtTermination(MIDPAY, NOV)).toBe(0);
+    expect(creditAtTermination(OVER120, 202610)).toBe(0);
+    expect(creditAtTermination(OVER120, NOV)).toBe(120);
+    // December owes 380: the last row of the ledger is not the one that decides
+    expect(creditAtTermination(OVER120, 202612)).toBe(0);
+    // and the credit after December is not the one after November
+    expect(creditAtTermination(AHEAD_NOV, 202612)).toBe(1000);
+  });
+
+  it('a termination date in the future: the last month that stays, whether it has come or not', () => {
+    // October's page took 3.000 €: November, December and January are paid ahead.
+    const ahead = calendar(SEP, [
+      { own: 500, paid: 500 },
+      { own: 500, paid: 3000 },
+      ...unpaidRent(3)
+    ]);
+    expect(creditAtTermination(ahead, 202612)).toBe(1500);
+  });
+
+  it('a credit of less than half a cent is no credit', () => {
+    const row = (newBalance) => [
+      { term: 2026110100, totalToPay: 500, payment: 500, newBalance }
+    ];
+    expect(creditAtTermination(row(0.004), NOV)).toBe(0);
+    expect(creditAtTermination(row(0.005), NOV)).toBe(0);
+    expect(creditAtTermination(row(0.006), NOV)).toBe(0.01);
+    expect(creditAtTermination(row(-120), NOV)).toBe(0);
+    expect(creditAtTermination(row(0), NOV)).toBe(0);
+  });
+
+  it('says nothing when it cannot tell', () => {
+    expect(creditAtTermination(OVER120, null)).toBe(0);
+    expect(creditAtTermination(OVER120, undefined)).toBe(0);
+    expect(creditAtTermination(undefined, NOV)).toBe(0);
+    expect(creditAtTermination([], NOV)).toBe(0);
+    // no month stays
+    expect(creditAtTermination(OVER120, 202601)).toBe(0);
+    // a row that names no figure
+    expect(creditAtTermination([{ term: 2026110100 }], NOV)).toBe(0);
+    expect(
+      creditAtTermination([{ term: 2026110100, newBalance: 'soon' }], NOV)
+    ).toBe(0);
+  });
+
+  it('reads the rows in month order, and a figure that arrives as text', () => {
+    const shuffled = [OVER120[3], OVER120[1], OVER120[2], OVER120[0]];
+    expect(creditAtTermination(shuffled, NOV)).toBe(120);
+    const text = OVER120.map((r) => ({
+      ...r,
+      newBalance: String(r.newBalance)
+    }));
+    expect(creditAtTermination(text, NOV)).toBe(120);
   });
 });

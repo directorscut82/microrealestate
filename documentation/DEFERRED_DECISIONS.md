@@ -255,9 +255,20 @@ be a debt, and a row could be read on its own:
   total still shows, and writes nothing when a month after the termination carries
   something the server will not delete — a payment, a discount, an extra charge or
   a note (`recordedAfterTermination`, the mirror of `contract.ts` `_isPayment`).
-  The server can still refuse a termination for another reason (a refund above the
-  deposit) AFTER the write-offs have landed; they stay, the window then shows the
-  ledger as it stands, and a second press terminates (`terminateLease`). Every
+  Only the months that have come count (those up to the browser's own calendar
+  month; owner, 29/11/2026): what each month that stays leaves unpaid is worked out
+  over ALL the months that stay with all the money recorded on them (a payment on a
+  month that has not come still pays the older ones: the ledger carries their debt
+  into it), and only then the write-off, the first line and the offer take the months
+  up to today from that result; the months between today and a termination dated in
+  the future keep their bills. A refund above the deposit is checked before the first
+  write-off and refused in the window with the server's own sentence
+  (`refundAboveDeposit`). The server can still refuse a termination for another
+  reason AFTER the write-offs have landed: a termination date on the lease's very
+  first day, say, which the contract does not take (measured 30/11/2026: first press =
+  one write-off + 422, second press with the next day = 200 and no write-off). The
+  write-offs stay, the window then shows the ledger as it stands, and a second press,
+  with the reason put right, terminates (`terminateLease`). Every
   request of the run — each write-off and the termination — is sent at the version
   this window knows the tenant at (the copy it holds, then what each confirmed
   write-off left), and the server refuses one that names a version which is not

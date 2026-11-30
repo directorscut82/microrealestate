@@ -133,7 +133,9 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
   propIds.push(prop.json._id);
 
-  const y = new Date().getFullYear();
+  // The lease began in the YEAR BEFORE and the cut is in it: only months that have come
+  // are counted and written off, and a cut in this year is a future month for part of it.
+  const y = new Date().getFullYear() - 1;
   const tenant = await api('POST', '/tenants', {
     name: `E2E-TERM-${STAMP}`,
     isCompany: false,
@@ -141,7 +143,7 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
     lastName: `TERM-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/01/${y}`,
-    endDate: `31/12/${y + 1}`,
+    endDate: `31/12/${y + 2}`,
     guaranty: 800,
     properties: [{ propertyId: prop.json._id, rent: 400 }]
   });
@@ -236,7 +238,8 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
   propIds.push(prop.json._id);
 
-  const y = new Date().getFullYear();
+  // Last year's months, for the reason given in T1: the cut must be a month that has come.
+  const y = new Date().getFullYear() - 1;
   const tenant = await api('POST', '/tenants', {
     name: `E2E-WOFF-${STAMP}`,
     isCompany: false,
@@ -244,7 +247,7 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
     lastName: `WOFF-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/01/${y}`,
-    endDate: `31/12/${y}`,
+    endDate: `31/12/${y + 1}`,
     guaranty: 300,
     properties: [{ propertyId: prop.json._id, rent: 300 }]
   });
@@ -404,8 +407,9 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   // _one sibling, so next-translate fell through to the plural and rendered
   // «1 ανεξόφλητοι μήνες» — a numeral 1 against a plural adjective+noun. The app
   // already had 15 _one/_other families; these two keys just ignored the
-  // convention. A 2-month lease cut after month 1 gives exactly one kept month
-  // and one dropped month, exercising BOTH singular branches at once.
+  // convention. A lease that began last month, cut at the end of last month, gives
+  // exactly one kept month and one dropped month (this one: it has come, next month
+  // has not), exercising BOTH singular branches at once.
   const prop = await api('POST', '/properties', {
     name: `E2E-SING-PROP-${STAMP}`,
     type: 'apartment',
@@ -419,9 +423,9 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   // The lease must still be RUNNING: a lease whose endDate is in the past shows
   // «Τερματισμένο» and has no Τερματισμός button at all (observed on screen).
   const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
   const yy = now.getFullYear();
   const nextMonth = new Date(yy, now.getMonth() + 2, 0); // last day of next month
+  const lastMonth = new Date(yy, now.getMonth() - 1, 1); // first day of last month
   const endDate = `${String(nextMonth.getDate()).padStart(2, '0')}/${String(
     nextMonth.getMonth() + 1
   ).padStart(2, '0')}/${nextMonth.getFullYear()}`;
@@ -432,7 +436,7 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
     firstName: 'E2E',
     lastName: `SING-${STAMP}`,
     taxId: syntheticTaxId(),
-    beginDate: `01/${mm}/${yy}`,
+    beginDate: `01/${String(lastMonth.getMonth() + 1).padStart(2, '0')}/${lastMonth.getFullYear()}`,
     endDate,
     guaranty: 250,
     properties: [{ propertyId: prop.json._id, rent: 250 }]
@@ -458,9 +462,13 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
-  // Cut at the end of the CURRENT month → 1 kept, 1 dropped.
-  const lastDayThis = new Date(yy, now.getMonth() + 1, 0).getDate();
-  await dialog.locator('#terminationDate').fill(`${yy}-${mm}-${lastDayThis}`);
+  // Cut at the end of LAST month → 1 kept (last month), 1 dropped (this month).
+  const cut = new Date(yy, now.getMonth(), 0);
+  await dialog
+    .locator('#terminationDate')
+    .fill(
+      `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`
+    );
   await page.waitForTimeout(1500);
 
   // The whole warning panel (the parent of its title) — both sentences are in it.
