@@ -35,7 +35,11 @@ async function api(method: string, route: string, body?: unknown) {
   });
   const txt = await res.text();
   let json: any = null;
-  try { json = txt ? JSON.parse(txt) : null; } catch { json = txt; }
+  try {
+    json = txt ? JSON.parse(txt) : null;
+  } catch {
+    json = txt;
+  }
   return { status: res.status, json };
 }
 
@@ -54,9 +58,11 @@ test.beforeAll(async () => {
   });
   token = (await r.json()).accessToken;
   expect(token).toBeTruthy();
-  const realms = await (await fetch(`${BASE}/api/v2/realms`, {
-    headers: { Authorization: `Bearer ${token}`, Origin: BASE }
-  })).json();
+  const realms = await (
+    await fetch(`${BASE}/api/v2/realms`, {
+      headers: { Authorization: `Bearer ${token}`, Origin: BASE }
+    })
+  ).json();
   orgId = ((realms || []).find((x: any) => x.name === REALM) || realms[0])._id;
 });
 
@@ -94,21 +100,34 @@ test.afterAll(async () => {
       });
     }
     const r = await api('DELETE', `/tenants/${id}`);
-    if (r.status !== 200) leftBehind.push(`tenant ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`);
+    if (r.status !== 200)
+      leftBehind.push(
+        `tenant ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`
+      );
   }
   for (const id of propIds) {
     const r = await api('DELETE', `/properties/${id}`);
-    if (r.status !== 200) leftBehind.push(`property ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`);
+    if (r.status !== 200)
+      leftBehind.push(
+        `property ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`
+      );
   }
-  expect(leftBehind, 'fixtures this run could not remove from the realm').toEqual([]);
+  expect(
+    leftBehind,
+    'fixtures this run could not remove from the realm'
+  ).toEqual([]);
 });
 
-test('T1 terminating with unpaid rent shows the open money and offers a write-off', async ({ page }) => {
+test('T1 terminating with unpaid rent shows the open money and offers a write-off', async ({
+  page
+}) => {
   // A lease that STARTED last year and runs into next year, never paid → real
   // arrears both before and after any termination date in between.
   const prop = await api('POST', '/properties', {
     name: `E2E-TERM-PROP-${STAMP}`,
-    type: 'apartment', surface: 60, rent: 400,
+    type: 'apartment',
+    surface: 60,
+    rent: 400,
     address: { street1: 'ΟΔΟΣ ΔΟΚΙΜΗΣ 2', zipCode: '11111', city: 'ΔΟΚΙΜΗ' }
   });
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
@@ -117,7 +136,9 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   const y = new Date().getFullYear();
   const tenant = await api('POST', '/tenants', {
     name: `E2E-TERM-${STAMP}`,
-    isCompany: false, firstName: 'E2E', lastName: `TERM-${STAMP}`,
+    isCompany: false,
+    firstName: 'E2E',
+    lastName: `TERM-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/01/${y}`,
     endDate: `31/12/${y + 1}`,
@@ -127,7 +148,9 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   expect(tenant.status, JSON.stringify(tenant.json)).toBe(200);
   tenantIds.push(tenant.json._id);
 
-  await page.goto(`${BASE}/landlord/el/signin`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/landlord/el/signin`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.getByLabel(/Email/i).fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /Σύνδεση/ }).click();
@@ -138,7 +161,10 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   });
   await page.waitForLoadState('networkidle');
 
-  await page.getByRole('button', { name: /Τερματισμός/ }).first().click();
+  await page
+    .getByRole('button', { name: /Τερματισμός/ })
+    .first()
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
@@ -146,11 +172,17 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   await dialog.locator('#terminationDate').fill(`${y}-06-30`);
   await page.waitForTimeout(1200);
 
-  await expect(dialog.getByText(/Οφειλές που παραμένουν/)).toBeVisible({ timeout: 10000 });
+  await expect(dialog.getByText(/Οφειλές που παραμένουν/)).toBeVisible({
+    timeout: 10000
+  });
   // The wording is the one in locales/el/common.json since the 2026-08-09 rewrite of
   // these warnings (1fbceb32); the patterns here still quoted the text it replaced.
-  await expect(dialog.getByText(/μένουν ανεξόφλητοι μέχρι τον τερματισμό/)).toBeVisible();
-  await expect(dialog.getByText(/ΜΕΤΑ την ημερομηνία τερματισμού/)).toBeVisible();
+  await expect(
+    dialog.getByText(/μένουν ανεξόφλητοι μέχρι τον τερματισμό/)
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/ΜΕΤΑ την ημερομηνία τερματισμού/)
+  ).toBeVisible();
   await expect(dialog.getByText(/Παρακρατούμενη εγγύηση/)).toBeVisible();
   await expect(dialog.getByText(/Διαγράψτε λογιστικά τα/)).toBeVisible();
 
@@ -169,7 +201,10 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   const last = keptRents[keptRents.length - 1];
   const engineKept =
     Math.round(Math.max(0, -(Number(last?.newBalance) || 0)) * 100) / 100;
-  expect(engineKept, 'the fixture must actually owe money up to the cut').toBeGreaterThan(0);
+  expect(
+    engineKept,
+    'the fixture must actually owe money up to the cut'
+  ).toBeGreaterThan(0);
 
   const panel = await dialog
     .getByText(/μένουν ανεξόφλητοι μέχρι τον τερματισμό/)
@@ -178,10 +213,10 @@ test('T1 terminating with unpaid rent shows the open money and offers a write-of
   // Greek locale renders 1.336,00 € — normalise to a comparable number.
   const shown = (panel.match(/([\d.,]+)\s*€/) || [])[1] || '';
   const shownNum = Number(shown.replace(/\./g, '').replace(',', '.'));
-  expect(shownNum, `panel showed ${shown} for engine ${engineKept}`).toBeCloseTo(
-    engineKept,
-    2
-  );
+  expect(
+    shownNum,
+    `panel showed ${shown} for engine ${engineKept}`
+  ).toBeCloseTo(engineKept, 2);
 
   await page.screenshot({ path: '/tmp/t1-terminate-open-money.png' });
 });
@@ -193,7 +228,9 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   // reproducible. Same shape — a year-long unpaid lease with a deposit.
   const prop = await api('POST', '/properties', {
     name: `E2E-WOFF-PROP-${STAMP}`,
-    type: 'apartment', surface: 55, rent: 300,
+    type: 'apartment',
+    surface: 55,
+    rent: 300,
     address: { street1: 'ΟΔΟΣ ΒΗΤΑ 3', zipCode: '11111', city: 'ΔΟΚΙΜΗ' }
   });
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
@@ -202,7 +239,9 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   const y = new Date().getFullYear();
   const tenant = await api('POST', '/tenants', {
     name: `E2E-WOFF-${STAMP}`,
-    isCompany: false, firstName: 'E2E', lastName: `WOFF-${STAMP}`,
+    isCompany: false,
+    firstName: 'E2E',
+    lastName: `WOFF-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/01/${y}`,
     endDate: `31/12/${y}`,
@@ -222,10 +261,15 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
     Math.round(
       Math.max(0, -(Number(bRents[bRents.length - 1]?.newBalance) || 0)) * 100
     ) / 100;
-  expect(engineBefore, 'the fixture must owe money up to the cut').toBeGreaterThan(0);
+  expect(
+    engineBefore,
+    'the fixture must owe money up to the cut'
+  ).toBeGreaterThan(0);
   console.log('ARREARS_BEFORE', engineBefore);
 
-  await page.goto(`${BASE}/landlord/el/signin`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/landlord/el/signin`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.getByLabel(/Email/i).fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /Σύνδεση/ }).click();
@@ -235,7 +279,10 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
     waitUntil: 'domcontentloaded'
   });
   await page.waitForLoadState('networkidle');
-  await page.getByRole('button', { name: /Τερματισμός/ }).first().click();
+  await page
+    .getByRole('button', { name: /Τερματισμός/ })
+    .first()
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
   await dialog.locator('#terminationDate').fill(`${y}-04-30`);
@@ -263,7 +310,10 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
     .sort((a: any, b: any) => a.term - b.term);
 
   // 1. The termination landed.
-  expect(after.json?.occupant?.terminationDate, 'termination must be recorded').toBeTruthy();
+  expect(
+    after.json?.occupant?.terminationDate,
+    'termination must be recorded'
+  ).toBeTruthy();
 
   // 2. Months after the cut are gone (Contract.create truncates at the cut).
   const past = aRents.filter(
@@ -276,14 +326,23 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   const discounted = aRents.filter((r: any) => Number(r.discount) > 0);
   const totalDiscount =
     Math.round(
-      discounted.reduce((s: number, r: any) => s + (Number(r.discount) || 0), 0) * 100
+      discounted.reduce(
+        (s: number, r: any) => s + (Number(r.discount) || 0),
+        0
+      ) * 100
     ) / 100;
   console.log(
-    'DISCOUNTED_MONTHS', discounted.length,
-    'TOTAL_DISCOUNT', totalDiscount,
-    'NOTES', JSON.stringify(aRents.map((r: any) => r.notepromo).filter(Boolean))
+    'DISCOUNTED_MONTHS',
+    discounted.length,
+    'TOTAL_DISCOUNT',
+    totalDiscount,
+    'NOTES',
+    JSON.stringify(aRents.map((r: any) => r.notepromo).filter(Boolean))
   );
-  expect(discounted.length, 'the write-off must record a discount').toBeGreaterThan(0);
+  expect(
+    discounted.length,
+    'the write-off must record a discount'
+  ).toBeGreaterThan(0);
 
   // 4. Each written-off month is settled, AND nothing is left carried. A write-off
   //    on an older month reaches the months after it (Contract.payTerm: a closed
@@ -292,9 +351,7 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   //    nothing. Until 2026-11 the carried balance of later months was not rebuilt
   //    and the trailing total stayed at the old figure — the write-off looked as
   //    if it had failed.
-  const writtenOff = aRents.filter(
-    (r: any) => Number(r.discount) > 0
-  );
+  const writtenOff = aRents.filter((r: any) => Number(r.discount) > 0);
   for (const r of writtenOff) {
     const own =
       Math.round(
@@ -307,7 +364,10 @@ test('T2 the write-off records a settlement discount and clears the arrears', as
   }
   expect(
     Math.round(
-      writtenOff.reduce((s: number, r: any) => s + (Number(r.discount) || 0), 0) * 100
+      writtenOff.reduce(
+        (s: number, r: any) => s + (Number(r.discount) || 0),
+        0
+      ) * 100
     ) / 100,
     'the recorded discount must equal the arrears the panel offered to write off'
   ).toBeCloseTo(engineBefore, 2);
@@ -348,7 +408,9 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   // and one dropped month, exercising BOTH singular branches at once.
   const prop = await api('POST', '/properties', {
     name: `E2E-SING-PROP-${STAMP}`,
-    type: 'apartment', surface: 45, rent: 250,
+    type: 'apartment',
+    surface: 45,
+    rent: 250,
     address: { street1: 'ΟΔΟΣ ΑΛΦΑ 1', zipCode: '11111', city: 'ΔΟΚΙΜΗ' }
   });
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
@@ -366,7 +428,9 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
 
   const tenant = await api('POST', '/tenants', {
     name: `E2E-SING-${STAMP}`,
-    isCompany: false, firstName: 'E2E', lastName: `SING-${STAMP}`,
+    isCompany: false,
+    firstName: 'E2E',
+    lastName: `SING-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/${mm}/${yy}`,
     endDate,
@@ -376,7 +440,9 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   expect(tenant.status, JSON.stringify(tenant.json)).toBe(200);
   tenantIds.push(tenant.json._id);
 
-  await page.goto(`${BASE}/landlord/el/signin`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/landlord/el/signin`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.getByLabel(/Email/i).fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /Σύνδεση/ }).click();
@@ -385,7 +451,10 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
     waitUntil: 'domcontentloaded'
   });
   await page.waitForLoadState('networkidle');
-  await page.getByRole('button', { name: /Τερματισμός/ }).first().click();
+  await page
+    .getByRole('button', { name: /Τερματισμός/ })
+    .first()
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
@@ -406,9 +475,7 @@ test('T3 a single unpaid month renders GREEK SINGULAR, not "1 ανεξόφλητ
   expect(panelText, 'plural must not follow the numeral 1').not.toMatch(
     /\b1 μήνες/
   );
-  expect(panelText).toMatch(
-    /1 μήνας μένει ανεξόφλητος μέχρι τον τερματισμό/
-  );
+  expect(panelText).toMatch(/1 μήνας μένει ανεξόφλητος μέχρι τον τερματισμό/);
   expect(panelText).toMatch(
     /1 μήνας μένει ανεξόφλητος ΜΕΤΑ την ημερομηνία τερματισμού/
   );
@@ -426,7 +493,9 @@ test('T4 the advance-payment warning renders a real Greek plural, not «1 μήν
   // count=1 and read what the landlord sees.
   const prop = await api('POST', '/properties', {
     name: `E2E-ADV-PROP-${STAMP}`,
-    type: 'apartment', surface: 40, rent: 200,
+    type: 'apartment',
+    surface: 40,
+    rent: 200,
     address: { street1: 'ΟΔΟΣ ΓΑΜΑ 5', zipCode: '11111', city: 'ΔΟΚΙΜΗ' }
   });
   expect(prop.status, JSON.stringify(prop.json)).toBe(200);
@@ -436,7 +505,9 @@ test('T4 the advance-payment warning renders a real Greek plural, not «1 μήν
   const y = now.getFullYear();
   const tenant = await api('POST', '/tenants', {
     name: `E2E-ADV-${STAMP}`,
-    isCompany: false, firstName: 'E2E', lastName: `ADV-${STAMP}`,
+    isCompany: false,
+    firstName: 'E2E',
+    lastName: `ADV-${STAMP}`,
     taxId: syntheticTaxId(),
     beginDate: `01/01/${y}`,
     endDate: `31/12/${y + 1}`,
@@ -445,7 +516,9 @@ test('T4 the advance-payment warning renders a real Greek plural, not «1 μήν
   expect(tenant.status, JSON.stringify(tenant.json)).toBe(200);
   tenantIds.push(tenant.json._id);
 
-  await page.goto(`${BASE}/landlord/el/signin`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/landlord/el/signin`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.getByLabel(/Email/i).fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /Σύνδεση/ }).click();
@@ -486,7 +559,10 @@ test('T4 the advance-payment warning renders a real Greek plural, not «1 μήν
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
   const banner = dialog.locator('[data-cy="futureTermBanner"]');
-  await expect(banner, 'the advance-payment banner must render at count=1').toBeVisible({
+  await expect(
+    banner,
+    'the advance-payment banner must render at count=1'
+  ).toBeVisible({
     timeout: 15000
   });
   const text = await banner.innerText();
@@ -494,7 +570,9 @@ test('T4 the advance-payment warning renders a real Greek plural, not «1 μήν
 
   // The defect, as an assertion — plus the positive form so this cannot pass
   // vacuously.
-  expect(text, 'the slash-inflection hack must be gone').not.toContain('μήνα/ες');
+  expect(text, 'the slash-inflection hack must be gone').not.toContain(
+    'μήνα/ες'
+  );
   expect(text).toMatch(/απέχει 1 μήνα στο μέλλον/);
 
   await page.screenshot({ path: '/tmp/t4-advance.png' });
