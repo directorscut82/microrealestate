@@ -3535,8 +3535,9 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
   // expense spelled another way (`{ _id: X }`, the id in upper case) was found too,
   // and passed as a second expense (found by review). The id must be text, and from
   // here on the entry carries the stored one.
+  // `listed` is also what the strip below reads: the expenses this save posts.
+  const listed = new Set<string>();
   if (expensesProvided) {
-    const listed = new Set<string>();
     for (let i = 0; i < expenseEntries.length; i++) {
       const entry = expenseEntries[i];
       if (!entry?.expenseId) continue;
@@ -3620,12 +3621,33 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       // Owner-side mirror below is scoped to source:'expense' for the same
       // reason. This function's ownership discriminator is: expenseId is SET
       // (made sound for legacy rows by the backfill above).
+      // Of the rows keyed by an expense, the save replaces those of the expenses it
+      // POSTS, and clears those of an expense that is not in force this month or no
+      // longer exists. A row of an expense in force that it does not post is a figure
+      // somebody recorded (a bill on a fixed expense): the engine bills it INSTEAD of
+      // the expense's own amount, so removing it re-prices the month. It stays.
+      const isReplacedByStatement = (c: any) => {
+        const expense = (building as any).expenses.id(c.expenseId);
+        if (!expense) return true;
+        if (listed.has(String(expense._id))) return true;
+        return !isExpenseActiveForTerm(expense, termNumber);
+      };
       const rowsToRemove = unit.monthlyCharges.filter(
         (c: any) =>
           c.term === Number(term) &&
           !(c as any).repairId &&
-          (!!c.expenseId || ambiguousStatementRowIds.has(String(c._id)))
+          (ambiguousStatementRowIds.has(String(c._id)) ||
+            (!!c.expenseId && isReplacedByStatement(c)))
       );
+      // A row that stays is written with its expense's id exactly as the building holds
+      // it: `expenses.id()` above finds an id in another letter case, but the rent engine
+      // matches a row to its expense by the text, and would bill the row AND the expense.
+      for (const c of unit.monthlyCharges as any[]) {
+        if (c.term !== Number(term) || c.repairId || !c.expenseId) continue;
+        if (rowsToRemove.includes(c)) continue;
+        const exact = String((building as any).expenses.id(c.expenseId)._id);
+        if (c.expenseId !== exact) c.expenseId = exact;
+      }
       // What each expense's row WAS before this save (D-10). A share that is rebuilt
       // keeps its `_id` — carried lines on a rent are ordered by it, so a share that is
       // merely saved again must not jump behind the ones written after it — and keeps
