@@ -420,3 +420,147 @@ describe('the owner amount of a month is what was entered for it, and nothing el
     expect(rows[0]).toMatchObject({ kind: 'fixed', amount: 30 });
   });
 });
+
+/**
+ * A bill recorded on a FIXED expense with «Χρέωση ενοικιαστών» stores unit rows for
+ * its month, and the rent engine bills those rows INSTEAD of the configured amount
+ * (1_base.ts). The line of the month must say what the tenants are charged — 150 €,
+ * not the 100 € the expense is configured at — and the month's total adds that line.
+ */
+describe('a fixed expense’s line is the figure stored for the month, when the month has one', () => {
+  const fixed = { ...base, amount: 100 };
+  const share = (amount, extra) => ({
+    expenseId: 'e1',
+    description: 'ΔΕΗ',
+    term: Number(TERM),
+    amount,
+    ...extra
+  });
+  const unit = (monthlyCharges) => ({ _id: 'u1', monthlyCharges });
+  const lineOf = (expense, units) => {
+    const rows = rowsFor(expense, units);
+    expect(rows).toHaveLength(1);
+    return rows[0];
+  };
+
+  it('no row for the month: the configured amount, as before', () => {
+    expect(lineOf(fixed, [])).toMatchObject({ kind: 'fixed', amount: 100 });
+    expect(lineOf(fixed, [unit([])])).toMatchObject({ amount: 100 });
+    expect(lineOf(fixed, [{ _id: 'u1' }])).toMatchObject({ amount: 100 });
+  });
+
+  it('rows carrying the entered figure (inputAmount 150): 150, one figure however many apartments', () => {
+    const units = [
+      unit([share(75, { inputAmount: 150 })]),
+      unit([share(75, { inputAmount: 150 })])
+    ];
+    expect(lineOf(fixed, units)).toMatchObject({ kind: 'fixed', amount: 150 });
+  });
+
+  it('rows from before inputAmount existed (75 + 75): the shares added up', () => {
+    const units = [unit([share(75)]), unit([share(75)])];
+    expect(lineOf(fixed, units)).toMatchObject({ kind: 'fixed', amount: 150 });
+  });
+
+  it('the line stays read-only: still kind fixed, same expense', () => {
+    const units = [unit([share(150, { inputAmount: 150 })])];
+    expect(lineOf(fixed, units)).toEqual({
+      expenseId: 'e1',
+      name: 'ΔΕΗ',
+      type: 'electricity_common',
+      kind: 'fixed',
+      amount: 150,
+      allocationMethod: undefined,
+      isOwner: false
+    });
+  });
+
+  it('rows of ANOTHER month are not this month’s: the configured amount', () => {
+    const units = [
+      unit([
+        share(150, { inputAmount: 150, term: 2026070100 }),
+        share(150, { inputAmount: 150, term: 2026090100 })
+      ])
+    ];
+    expect(lineOf(fixed, units)).toMatchObject({ amount: 100 });
+  });
+
+  it('rows of ANOTHER expense are not this expense’s: the configured amount', () => {
+    const building = {
+      ...withExpense(fixed, [
+        unit([
+          share(150, { inputAmount: 150, expenseId: 'e2', description: 'ΝΕΡΟ' })
+        ])
+      ]),
+      expenses: [
+        { _id: 'e1', name: 'ΔΕΗ', type: 'electricity_common', ...fixed },
+        { _id: 'e2', name: 'ΝΕΡΟ', type: 'water_common', ...fixed }
+      ]
+    };
+    const rows = buildRowsForTerm(building, TERM, false);
+    expect(rows.map((r) => [r.expenseId, r.amount])).toEqual([
+      ['e1', 100],
+      ['e2', 150]
+    ]);
+  });
+
+  it('a `fixed` allocation (its cost in customAllocations) with a row: the stored figure too', () => {
+    const allocated = {
+      ...base,
+      amount: 0,
+      allocationMethod: 'fixed',
+      customAllocations: [
+        { propertyId: 'p1', value: 40 },
+        { propertyId: 'p2', value: 40 }
+      ]
+    };
+    expect(lineOf(allocated, [])).toMatchObject({ kind: 'fixed', amount: 80 });
+    expect(
+      lineOf(allocated, [unit([share(150, { inputAmount: 150 })])])
+    ).toMatchObject({ kind: 'fixed', amount: 150 });
+  });
+
+  it('the owner side is untouched: its own figure, whatever the tenants’ rows say', () => {
+    const tracked = { ...fixed, trackOwnerExpense: true, ownerAmount: 30 };
+    const units = [unit([share(150, { inputAmount: 150 })])];
+    expect(ownerRowsFor(tracked)).toMatchObject([
+      { kind: 'fixed', amount: 30, isOwner: true }
+    ]);
+    const rows = buildRowsForTerm(withExpense(tracked, units), TERM, true);
+    expect(rows).toMatchObject([{ kind: 'fixed', amount: 30, isOwner: true }]);
+  });
+});
+
+describe('a variable expense’s line reads the figure stored for the month, as it always did', () => {
+  const variable = { ...base, amount: 0 };
+  const stored = (extra) => [
+    {
+      _id: 'u1',
+      monthlyCharges: [
+        {
+          expenseId: 'e1',
+          description: 'ΔΕΗ',
+          term: Number(TERM),
+          amount: 75,
+          ...extra
+        }
+      ]
+    }
+  ];
+
+  it('the figure that was entered, a 0 included — never the blank of «nothing entered»', () => {
+    expect(rowsFor(variable, stored({ inputAmount: 150 }))[0]).toMatchObject({
+      kind: 'variable',
+      amount: 150
+    });
+    expect(rowsFor(variable, stored({ inputAmount: 0 }))[0]).toMatchObject({
+      kind: 'variable',
+      amount: 0
+    });
+  });
+
+  it('a row from before inputAmount existed: its share; no row: blank', () => {
+    expect(rowsFor(variable, stored({}))[0].amount).toBe(75);
+    expect(rowsFor(variable, [])[0].amount).toBe('');
+  });
+});

@@ -239,6 +239,12 @@ test('a figure typed for the variable expense does not take back the amount reco
     variableRow(page).locator('input[type=number]'),
     'nothing was typed for the variable expense yet'
   ).toHaveValue('');
+  await expect(
+    page.locator(
+      `[data-cy=tenantExpenseRow][data-expense="${building.expenseId}"]`
+    ),
+    'the fixed expense’s line reads what the tenants are charged: 150 €, not its 100 €'
+  ).toContainText(/150,00\s*€/);
   await saveVariable(page, 80);
   expect(
     await billedFor(api),

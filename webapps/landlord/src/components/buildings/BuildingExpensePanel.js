@@ -91,6 +91,44 @@ function isExpenseActiveForTerm(expense, term) {
   return true;
 }
 
+// The figure stored for `expense` in the month `term`, or null when the month holds no
+// row of it.
+function storedAmountOfTerm(units, expense, expenses, term) {
+  let persisted = 0;
+  let hasPersisted = false;
+  // Read back the ENTERED statement figure (inputAmount), not the
+  // sum of per-unit shares. Summing shares under-reports whenever a
+  // unit is vacant or a share rounds, so re-saving the summed value
+  // eroded the amount toward zero. Every per-unit charge for this
+  // expense+term carries the same inputAmount, so take the first.
+  // Fall back to summing shares only for legacy rows written before
+  // inputAmount existed (inputAmount == null).
+  let legacyShareSum = 0;
+  let sawLegacy = false;
+  for (const unit of units) {
+    if (!unit.monthlyCharges) continue;
+    for (const c of unit.monthlyCharges) {
+      // By the row's id; by its text for a row with no id, or with an id that
+      // names no expense, and then only if no other expense has the name
+      // (utils/expenseRows.js).
+      if (c.term === Number(term) && isRowOfExpense(c, expense, expenses)) {
+        if (c.inputAmount != null) {
+          persisted = c.inputAmount;
+          hasPersisted = true;
+        } else {
+          legacyShareSum += c.amount || 0;
+          sawLegacy = true;
+        }
+      }
+    }
+  }
+  if (!hasPersisted && sawLegacy) {
+    persisted = legacyShareSum;
+    hasPersisted = true;
+  }
+  return hasPersisted ? persisted : null;
+}
+
 // Build, for a given term, the list of expense rows the landlord should
 // see. Each row is { expenseId, name, amount, kind, allocationMethod,
 // isOwner } where kind ∈ {'variable','fixed'}.
@@ -180,37 +218,9 @@ export function buildRowsForTerm(building, term, isOwnerSide) {
           hasPersisted = true;
         }
       } else {
-        // Read back the ENTERED statement figure (inputAmount), not the
-        // sum of per-unit shares. Summing shares under-reports whenever a
-        // unit is vacant or a share rounds, so re-saving the summed value
-        // eroded the amount toward zero. Every per-unit charge for this
-        // expense+term carries the same inputAmount, so take the first.
-        // Fall back to summing shares only for legacy rows written before
-        // inputAmount existed (inputAmount == null).
-        let legacyShareSum = 0;
-        let sawLegacy = false;
-        for (const unit of units) {
-          if (!unit.monthlyCharges) continue;
-          for (const c of unit.monthlyCharges) {
-            // By the row's id; by its text for a row with no id, or with an id that
-            // names no expense, and then only if no other expense has the name
-            // (utils/expenseRows.js).
-            if (
-              c.term === Number(term) &&
-              isRowOfExpense(c, expense, expenses)
-            ) {
-              if (c.inputAmount != null) {
-                persisted = c.inputAmount;
-                hasPersisted = true;
-              } else {
-                legacyShareSum += c.amount || 0;
-                sawLegacy = true;
-              }
-            }
-          }
-        }
-        if (!hasPersisted && sawLegacy) {
-          persisted = legacyShareSum;
+        const stored = storedAmountOfTerm(units, expense, expenses, term);
+        if (stored != null) {
+          persisted = stored;
           hasPersisted = true;
         }
       }
@@ -232,12 +242,17 @@ export function buildRowsForTerm(building, term, isOwnerSide) {
       // an input, because a fixed amount is edited in the expense dialog.
     } else if (fixedAmount || expense.isVariable === false) {
       if (!isExpenseActiveForTerm(expense, term)) continue;
+      // A month that holds rows of this expense (a bill recorded on it) is billed
+      // those rows INSTEAD of the configured amount (1_base.ts): the line says so.
+      const stored = isOwnerSide
+        ? null
+        : storedAmountOfTerm(units, expense, expenses, term);
       rows.push({
         expenseId: String(expense._id),
         name: expense.name,
         type: expense.type,
         kind: 'fixed',
-        amount: Number(fixedAmount) || 0,
+        amount: stored != null ? stored : Number(fixedAmount) || 0,
         allocationMethod: expense.allocationMethod,
         isOwner: isOwnerSide
       });
