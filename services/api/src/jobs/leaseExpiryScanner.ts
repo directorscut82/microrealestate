@@ -2,6 +2,7 @@ import { Collections, logger, Service } from '@microrealestate/common';
 import type { ConnectionRole } from '@microrealestate/types';
 import axios from 'axios';
 import { createNotice, notifyTelegram } from './noticeHelpers.js';
+import { runDailyBackupOncePerOrgDay } from './dailyBackup.js';
 import moment from 'moment';
 import {
   resetOwnerMonthsGate,
@@ -598,6 +599,12 @@ export function startLeaseExpiryCron(): void {
     runOwnerMonthsOncePerOrgDay().catch((err) => {
       logger.error(
         `owner-months-writer: unexpected rejection: ${err?.message || err}`
+      );
+    });
+    // The daily backup: its own gate too (the organisation's day); a rejection stays in its line.
+    runDailyBackupOncePerOrgDay().catch((err) => {
+      logger.error(
+        `daily-backup: unexpected rejection: ${err?.constructor?.name || 'Error'}`
       );
     });
   };

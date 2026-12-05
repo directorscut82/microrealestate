@@ -855,7 +855,8 @@ export namespace CollectionTypes {
       | 'deposit-unreturned'
       | 'holdover-lease'
       | 'unit-vacant'
-      | 'inbox-ttl';
+      | 'inbox-ttl'
+      | 'backup-failed';
     message: string;
     link: string;
   };

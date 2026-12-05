@@ -147,6 +147,32 @@ tags. If a deploy breaks the NAS:
 
 Find previous SHAs at https://github.com/directorscut82/microrealestate/actions.
 
+## Backups on the NAS
+
+Once a day (the organisation's day, Greek time) the api writes a dump of the whole database
+(`services/api/src/jobs/dailyBackup.ts`, started by the hourly tick; the first tick, 30 s after
+the api boots, counts, so a deploy at noon writes the day's file if there is none yet — a restart
+never adds a second one).
+
+- **Where:** `/volume1/docker/mre/backup` on the NAS (`/usr/app/backup` in the api container,
+  `/backup` in the mongo container). One file per day, `<db>-<YYYYMMDDHHmm>.dump` (a gzip archive).
+- **How many:** the newest 14 files, plus the newest file of each of the last 6 calendar months.
+  Other files in the folder are never touched. A failed run deletes nothing.
+- **When it fails:** the bell (and Telegram) of every organisation shows «Το αντίγραφο ασφαλείας
+  της βάσης δεν δημιουργήθηκε σήμερα.» once that day, and the api log has one line,
+  `daily-backup: failed: …`, with the exit code or an error class name (never the connection
+  string). A failed day is tried again at the next hourly tick.
+- **Restore one** (in the mongo container of the NAS):
+
+  ```
+  mongorestore --gzip --archive=/backup/<file> --drop
+  ```
+
+  **This replaces the whole database** with the file's content: everything written since the file
+  was taken is lost. Take a fresh dump first if in doubt.
+- **What it protects against:** the folder is on the same disk as the data, so it protects against
+  a bad change or a mistake, not against a disk failure.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
