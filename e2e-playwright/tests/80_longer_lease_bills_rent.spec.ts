@@ -328,15 +328,17 @@ test.beforeAll(async () => {
     markPastPaid: false
   });
   tenantIds.form = form.tenantId;
-  // This calendar year, January to December; the apartment leaves on 31/10, two months
-  // before the end: the case of a window that was made narrower on purpose.
+  // NEXT calendar year, January to December; the apartment leaves on 31/10, two months
+  // before the end: the case of a window that was made narrower on purpose. Next year, not
+  // this one: a month that has closed keeps what it billed, so in December a lease of this
+  // year would keep November's rent after the window is narrowed, whatever the form does.
   const narrow = await createDatedTenant(api, seed, {
     tenantName: NAMES.narrow,
     propertyName: `${NAMES.narrow}-Apt`,
     afmFirst8: AFM_FIRST8.narrow,
     rent: RENT,
-    begin: monthRef(1 - monthRef(0).month),
-    end: monthRef(12 - monthRef(0).month),
+    begin: monthRef(13 - monthRef(0).month),
+    end: monthRef(24 - monthRef(0).month),
     markPastPaid: false
   });
   tenantIds.narrow = narrow.tenantId;
@@ -344,7 +346,7 @@ test.beforeAll(async () => {
   await createWithExpense(api, 'stopped', 0, 2);
   await editTenant(api, seed, tenantIds.narrow, (body) => {
     body.properties.forEach(
-      (p) => (p.exitDate = monthRef(10 - monthRef(0).month).lastDay)
+      (p) => (p.exitDate = monthRef(22 - monthRef(0).month).lastDay)
     );
   });
   await api.dispose();
@@ -523,10 +525,10 @@ test('«a narrower window stays»: typing the new end, month first, leaves an ap
   page
 }) => {
   // The apartment leaves on 31/10 and the lease's end 31/12 is changed to 31/10 of the next
-  // year the way a date is typed: the month first (the field holds 31/10 of THIS year, which
+  // year the way a date is typed: the month first (the field holds 31/10 of the SAME year, which
   // is exactly the apartment's own date), then the year digit by digit. None of those steps
   // may take the apartment along: it left, and a tenant must not be billed a year for it.
-  const year = monthRef(0).year;
+  const year = monthRef(0).year + 1; // the lease's year: see the fixture
   const exit = `${year}-10-31`;
   await signIn(page);
   await openLeaseForm(page, tenantIds.narrow);
@@ -558,7 +560,7 @@ test('«a narrower window stays»: typing the new end, month first, leaves an ap
   expect(stored.endDate).toBe(`31/10/${year + 1}`);
   expect(stored.properties[0].exitDate).toBe(`31/10/${year}`);
   const { months } = await ledgerOf(api, seed, tenantIds.narrow);
-  expect(months.length, 'January of this year to October of the next one').toBe(
+  expect(months.length, 'January of its year to October of the next one').toBe(
     22
   );
   expect(
