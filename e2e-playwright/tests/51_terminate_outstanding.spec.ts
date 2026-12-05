@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
+import { mongoExec } from './lib/mongoExec';
 
 /**
  * Step 5b: terminate-with-money-open. Creates a tenant who genuinely owes rent,
@@ -100,10 +101,22 @@ test.afterAll(async () => {
       });
     }
     const r = await api('DELETE', `/tenants/${id}`);
-    if (r.status !== 200)
-      leftBehind.push(
-        `tenant ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`
-      );
+    if (r.status !== 200) {
+      // A write-off at termination is the server's own entry since edbd9636: no request
+      // removes it, so the tenant it sits on cannot be deleted through the api. This
+      // run's own fixture goes by its id, and only under the name this spec gave it.
+      const removed = /^[0-9a-f]{24}$/.test(id)
+        ? (
+            mongoExec(
+              `print(db.occupants.deleteOne({_id: ObjectId("${id}"), name: /^E2E-(TERM|WOFF|SING|ADV)-/}).deletedCount)`
+            ) || ''
+          ).trim()
+        : '0';
+      if (removed !== '1')
+        leftBehind.push(
+          `tenant ${id}: ${r.status} ${JSON.stringify(r.json).slice(0, 90)}`
+        );
+    }
   }
   for (const id of propIds) {
     const r = await api('DELETE', `/properties/${id}`);
