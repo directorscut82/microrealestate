@@ -3,7 +3,9 @@ import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import i18n from 'i18n';
 import moment from 'moment';
 import { Parser } from 'json2csv';
+import { orgTerm } from '../utils/orgclock.js';
 import { validateYear } from '../validators.js';
+import * as OwedByMonth from './owedbymonth.js';
 import * as OwnerManager from './ownermanager.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,7 +43,11 @@ function _sanitizeCsvText(s: string): string {
   return s;
 }
 
-async function _fetchData(realmId: string, year: number): Promise<AnyRecord[]> {
+async function _fetchData(
+  realmId: string,
+  year: number,
+  wholeLedger = false
+): Promise<AnyRecord[]> {
   return await Collections.Tenant.aggregate([
     {
       $match: {
@@ -139,9 +145,11 @@ async function _fetchData(realmId: string, year: number): Promise<AnyRecord[]> {
           $filter: {
             input: '$rents',
             as: 'rent',
-            cond: {
-              $eq: ['$$rent.year', year]
-            }
+            cond: wholeLedger
+              ? true
+              : {
+                  $eq: ['$$rent.year', year]
+                }
           }
         }
       }
@@ -521,7 +529,9 @@ async function settlementsAsCsv(req: Req, res: Res) {
     : new Date().getFullYear();
   i18n.setLocale(realm.locale);
 
-  const tenants = await _fetchData(realmId, year);
+  // A month's debt depends on the money of the WHOLE ledger: the rows of every year.
+  const tenants = await _fetchData(realmId, year, true);
+  const nowTerm = orgTerm();
   // (numeric cells are written raw + a currency numFmt applied via exceljs, so
   // no string currency formatter is needed for the xlsx export.)
   const months = moment.localeData(realm.locale).months();
@@ -553,7 +563,20 @@ async function settlementsAsCsv(req: Req, res: Res) {
     // canonical formula in frontdata.ts + the A2 dashboard tile (_toBuildingData).
     const paidByMonth: number[] = new Array(12).fill(0);
     const owedByMonth: number[] = new Array(12).fill(0);
+    // The rows are not projected with their `term`; a month's term is its year and month.
+    const termOf = (rent: AnyRecord) =>
+      Number(rent.year) * 1000000 + Number(rent.month) * 10000 + 100;
+    // Up to the current month a month owes what is left of its bill once the oldest
+    // bills are settled (owedbymonth.ts); the months after it are shown as before.
+    const owedNow = OwedByMonth.owedByMonth(
+      (tenant.rents || []).map((rent: AnyRecord) => ({
+        term: termOf(rent),
+        total: rent.total
+      })),
+      nowTerm
+    );
     (tenant.rents || []).forEach((rent: AnyRecord) => {
+      if (Number(rent.year) !== year) return;
       const mi = Number(rent.month) - 1;
       if (mi < 0 || mi > 11) return;
       const paid = (rent.payments || []).reduce(
@@ -565,7 +588,9 @@ async function settlementsAsCsv(req: Req, res: Res) {
       const balance = Number(rent?.total?.balance) || 0;
       const monthDue = Math.max(0, grand - Math.max(0, balance));
       paidByMonth[mi] = _round(paid);
-      owedByMonth[mi] = _round(Math.max(0, monthDue - payment));
+      owedByMonth[mi] = _round(
+        owedNow.get(termOf(rent)) ?? Math.max(0, monthDue - payment)
+      );
     });
     const totalPaid = _round(paidByMonth.reduce((s, v) => s + v, 0));
     const totalOwed = _round(owedByMonth.reduce((s, v) => s + v, 0));

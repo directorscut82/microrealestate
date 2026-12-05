@@ -7,6 +7,7 @@ import {
   UserServicePrincipal
 } from '@microrealestate/types';
 import moment from 'moment';
+import { owedByMonth, statusOf } from '../utils/owedbymonth.js';
 
 export async function getOneTenant(
   request: Express.Request,
@@ -124,6 +125,9 @@ function _toTenantResponse(
     _computeRemainingIterations(tenant, lastTerm, totalAmount);
   const landlord = tenant.realmId;
   const lease = tenant.leaseId;
+  // What each month up to now still owes, the money of the whole ledger settling the
+  // oldest bill first.
+  const owedNow = owedByMonth(tenant.rents as any, lastTerm);
   return {
     tenant: {
       id: tenant._id,
@@ -185,24 +189,13 @@ function _toTenantResponse(
           const payments = Array.isArray((rent as any).payments)
             ? (rent as any).payments
             : [];
-          // E10: mirror the landlord-side frontdata.toRentData decision
-          // tree so the same rent reads the same status from either API.
-          // The wire enum stays 'paid' | 'partially-paid' | 'unpaid'
-          // (the tenant frontend's locales / equality checks depend on
-          // these literals) but the rule that decides which one to send
-          // tracks frontdata: a direct payment that closes the deficit
-          // is 'paid', a partial direct payment is 'partially-paid',
-          // anything else is 'unpaid'. The previous rule
-          // (`grandTotal - payment <= 0 → paid`) flagged carry-credit
-          // months as paid even when no money had landed in that term.
-          const _grandTotal = Number(total.grandTotal) || 0;
-          const _payment = Number(total.payment) || 0;
-          const _status: 'paid' | 'partially-paid' | 'unpaid' =
-            _payment > 0 && _grandTotal - _payment <= 0.005
-              ? 'paid'
-              : _payment > 0
-                ? 'partially-paid'
-                : 'unpaid';
+          // The wire enum stays 'paid' | 'partially-paid' | 'unpaid' (the tenant
+          // frontend's locales / equality checks depend on these literals); which one
+          // is sent follows what the month still owes on the whole ledger.
+          const _status = statusOf(
+            rent as any,
+            owedNow.get(Number(rent.term)) ?? Infinity
+          );
           return {
             id: `${tenant._id}-${rent.term}`,
             term: rent.term,

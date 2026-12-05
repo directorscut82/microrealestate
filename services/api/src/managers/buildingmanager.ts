@@ -59,6 +59,7 @@ import {
 } from '../businesslogic/tasks/1_base.js';
 import moment from 'moment';
 import { orgNow, orgToday } from '../utils/orgclock.js';
+import { owedByMonth } from './owedbymonth.js';
 import { refusal } from '../utils/refusal.js';
 import { num } from '../utils/greektext.js';
 
@@ -149,6 +150,7 @@ async function _toBuildingData(
   // We MUST do the same (project total.balance) so this tile reconciles with it
   // (Step-7 caught the missing strip).
   const currentYear = new Date().getFullYear();
+  const nowTerm = _currentTerm();
   const propIdToBuildingId = new Map<string, string>();
   for (const b of buildings as any[]) {
     for (const u of b.units || []) {
@@ -179,6 +181,9 @@ async function _toBuildingData(
     if (!bid) continue;
     let collected = 0;
     let owed = 0;
+    // Up to the current month a month owes what is left of its bill once the oldest bills
+    // of the WHOLE ledger are settled (owedbymonth.ts); the months after it as before.
+    const owedNow = owedByMonth(t.rents, nowTerm);
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== currentYear)
         continue;
@@ -188,7 +193,7 @@ async function _toBuildingData(
       // THIS month's bill only (strip the carried-in prior-months deficit).
       const monthDue = Math.max(0, grand - Math.max(0, balance));
       collected += payment;
-      owed += Math.max(0, monthDue - payment);
+      owed += owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
     }
     const slot = rentYTDByBuilding.get(bid) || { collected: 0, owed: 0 };
     slot.collected = _r2(slot.collected + collected);

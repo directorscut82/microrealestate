@@ -4,6 +4,8 @@ import moment from 'moment';
 import { _isSettledByCarryForward } from './frontdata.js';
 import { buildingLineOf } from './chargecarry.js';
 import { computeOwnerEksodaByMonth } from './buildingmanager.js';
+import { orgTerm } from '../utils/orgclock.js';
+import { owedByMonth } from './owedbymonth.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Req = ServiceRequest<any, any, any>;
@@ -247,10 +249,170 @@ export function _computeOccupancyRate(
   return countPropertyRented / rentablePropertyCount;
 }
 
-// Headline revenue KPI: payments dated within the year, counting ONLY the
-// rent/charge income portion (M6 — VAT/deposit/previous-balance/extra-charge
-// are pass-through or carry-in, not revenue). An un-allocated legacy payment
-// counts in full (it is rent cash).
+type Remainder = { income: number; passThrough: number };
+
+// What a payment's allocation pays that is not rent income; `previousBalance` is
+// rent of earlier months, except what it pays of their extra charges and VAT.
+const NON_REVENUE = new Set(['vat', 'extracharge', 'deposit']);
+const PASS_THROUGH = new Set(['vat', 'extracharge']);
+const PARTS = ['income', 'passThrough'] as const;
+
+// A stored amount is a figure when it is a finite number, or text holding one.
+function _figure(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function _sumOfAmounts(list: unknown): number {
+  return Array.isArray(list)
+    ? list.reduce((s: number, x: AnyRecord) => s + (Number(x?.amount) || 0), 0)
+    : 0;
+}
+
+// A month's own bill (its total without what it carried in) in two parts: the pass-through
+// part is its billed VAT and extra charges, read as rentmanager's _computeOwedLines reads
+// them (`total.vat`, which already holds the VAT of an extra charge, else Σ vats[]; Σ debts[]);
+// the income part is the rest (rent, charges, building charges, less discounts).
+function _billOf(rent: AnyRecord): Remainder {
+  const grandTotal = _figure(rent?.total?.grandTotal);
+  if (grandTotal === null) return { income: 0, passThrough: 0 };
+  const own = _round(grandTotal - (Number(rent.total.balance) || 0));
+  if (own <= 0) return { income: 0, passThrough: 0 };
+  const vat = Number(rent.total.vat) || _sumOfAmounts(rent.vats);
+  const passThrough = _round(
+    Math.min(own, Math.max(0, vat) + Math.max(0, _sumOfAmounts(rent.debts)))
+  );
+  return { income: _round(own - passThrough), passThrough };
+}
+
+// Takes `amount` from what the earlier months still owe: oldest month first, and inside a
+// month its income part before its pass-through part, the order the server's own allocation
+// pays a month's lines in (rentmanager _computeOwedLines: VAT and extra charge come last).
+// Returns how much of it fell on pass-through parts.
+function _settleOldestFirst(owed: Remainder[], amount: number): number {
+  let left = _round(Math.max(0, amount));
+  let onPassThrough = 0;
+  for (const month of owed) {
+    for (const part of PARTS) {
+      const taken = Math.min(left, month[part]);
+      month[part] = _round(month[part] - taken);
+      left = _round(left - taken);
+      if (part === 'passThrough') onPassThrough = _round(onPassThrough + taken);
+    }
+  }
+  return onPassThrough;
+}
+
+// The ledger's rows in month order; a row without a term leaves the order they are stored in.
+function _inMonthOrder(rows: AnyRecord[]): AnyRecord[] {
+  const withTerm = rows.map((row) => ({ row, term: _figure(row.term) }));
+  if (withTerm.some((r) => r.term === null)) return rows;
+  return withTerm
+    .sort((a, b) => (a.term as number) - (b.term as number))
+    .map((r) => r.row);
+}
+
+// One tenant's income of the year, walking the whole ledger (see _computeTotalYearRevenues).
+function _tenantYearIncome(
+  rents: unknown,
+  beginOfTheYear: moment.Moment,
+  endOfTheYear: moment.Moment
+): number {
+  const rows = _inMonthOrder(
+    (Array.isArray(rents) ? rents : []).filter(
+      (rent: unknown) => rent && typeof rent === 'object'
+    )
+  );
+  let sumPayments = 0;
+  // What the earlier months still owe, oldest first.
+  let owed: Remainder[] = [];
+  rows.forEach((rent: AnyRecord, index: number) => {
+    const bill = _billOf(rent);
+    let paidOnIncome = 0;
+    let paidOnPassThrough = 0;
+    (Array.isArray(rent.payments) ? rent.payments : []).forEach(
+      (payment: AnyRecord) => {
+        if (!payment) return;
+        const amount = Number(payment.amount) || 0;
+        const lines: AnyRecord[] = Array.isArray(payment.allocation)
+          ? payment.allocation
+          : [];
+        const allocated = (matches: (category: string) => boolean): number =>
+          lines.reduce(
+            (s: number, a: AnyRecord) =>
+              matches(String(a?.category || ''))
+                ? s + (Number(a?.amount) || 0)
+                : s,
+            0
+          );
+        let onPassThrough = 0;
+        if (lines.length) {
+          onPassThrough = _settleOldestFirst(
+            owed,
+            allocated((category) => category === 'previousBalance')
+          );
+          paidOnPassThrough += allocated((category) =>
+            PASS_THROUGH.has(category)
+          );
+          paidOnIncome += allocated(
+            (category) =>
+              category !== 'previousBalance' && !NON_REVENUE.has(category)
+          );
+        }
+        if (!payment.date || amount === 0) return;
+        const paymentMoment = moment.utc(payment.date, 'DD/MM/YYYY');
+        if (
+          !paymentMoment.isBetween(beginOfTheYear, endOfTheYear, 'day', '[]')
+        ) {
+          return;
+        }
+        sumPayments = lines.length
+          ? sumPayments +
+            Math.max(
+              0,
+              amount -
+                allocated((category) => NON_REVENUE.has(category)) -
+                onPassThrough
+            )
+          : sumPayments + amount;
+      }
+    );
+    // What is left of this month's own bill joins the list; the list is then brought down to
+    // the debt the ledger really carries into the next month (a payment without allocation,
+    // or a credit, has settled the rest). Without a carried balance there is nothing to read.
+    owed.push({
+      income: Math.max(0, _round(bill.income - paidOnIncome)),
+      passThrough: Math.max(0, _round(bill.passThrough - paidOnPassThrough))
+    });
+    const carriedIn = _figure(rows[index + 1]?.total?.balance);
+    if (carriedIn !== null) {
+      const held = owed.reduce((s, m) => s + m.income + m.passThrough, 0);
+      _settleOldestFirst(owed, held - Math.max(0, carriedIn));
+    }
+    owed = owed.filter((m) => m.income > 0 || m.passThrough > 0);
+  });
+  return sumPayments;
+}
+
+// Headline revenue KPI: the money received in the year (payments dated within it) that is
+// rent/charge income. VAT, extra charges and deposits are pass-through, not revenue, and an
+// un-allocated legacy payment counts in full (it is rent cash).
+// The part of a payment that pays earlier months (`previousBalance`) is rent received too,
+// except what it pays of an earlier month's extra charge or VAT. For that each tenant's
+// ledger is walked in month order; `rents` must be the WHOLE ledger, of every year, since a
+// debt carried in can be of any age. The earlier months' unpaid remainders are kept as an
+// income part and a pass-through part; the `previousBalance` part of a payment settles them
+// oldest month first, the income part before the pass-through part inside a month, and the
+// share that lands on pass-through is not counted. At the end of each month what is left of
+// its bill joins the list, and the list is brought down to the debt the next row carries.
+// Without any extra charge or VAT in the ledger the result is the sum of the year's payments
+// less their vat/extracharge/deposit allocations. Because the whole ledger is read, a payment
+// received this year on a month older than last year's is counted too (the handler used to
+// load two years of rows only and left it out).
 export function _computeTotalYearRevenues(
   allTenants: AnyRecord[],
   beginOfTheYear: moment.Moment,
@@ -258,47 +420,9 @@ export function _computeTotalYearRevenues(
 ): number {
   if (!(allTenants.length > 0)) return 0;
   const total = allTenants.reduce(
-    (runningTotal: number, { rents = [] }: AnyRecord) => {
-      let sumPayments = 0;
-      rents.forEach((rent: AnyRecord) => {
-        (rent.payments || []).forEach((payment: AnyRecord) => {
-          if (!payment.date || Number(payment.amount) === 0) {
-            return;
-          }
-          const paymentMoment = moment.utc(payment.date, 'DD/MM/YYYY');
-          if (
-            paymentMoment.isBetween(beginOfTheYear, endOfTheYear, 'day', '[]')
-          ) {
-            const allocation = Array.isArray(payment.allocation)
-              ? payment.allocation
-              : null;
-            if (allocation && allocation.length) {
-              const NON_REVENUE = new Set([
-                'vat',
-                'previousBalance',
-                'extracharge',
-                'deposit'
-              ]);
-              const nonRevenue = allocation.reduce(
-                (s: number, a: AnyRecord) =>
-                  NON_REVENUE.has(String(a?.category || ''))
-                    ? s + (Number(a?.amount) || 0)
-                    : s,
-                0
-              );
-              const income = Math.max(
-                0,
-                (Number(payment.amount) || 0) - nonRevenue
-              );
-              sumPayments = sumPayments + income;
-            } else {
-              sumPayments = sumPayments + payment.amount;
-            }
-          }
-        });
-      });
-      return runningTotal + sumPayments;
-    },
+    (runningTotal: number, tenant: AnyRecord) =>
+      runningTotal +
+      _tenantYearIncome(tenant?.rents, beginOfTheYear, endOfTheYear),
     0
   );
   return _round(total);
@@ -594,6 +718,25 @@ export async function all(req: Req, res: Res) {
               ]
             }
           }
+        },
+        // The yearly income reads the whole ledger, of every year (see
+        // _computeTotalYearRevenues); `rents` above stays what the other tiles read.
+        ledger: {
+          $map: {
+            input: '$rents',
+            as: 'r',
+            in: {
+              term: '$$r.term',
+              total: {
+                grandTotal: '$$r.total.grandTotal',
+                balance: '$$r.total.balance',
+                vat: '$$r.total.vat'
+              },
+              debts: '$$r.debts',
+              vats: '$$r.vats',
+              payments: '$$r.payments'
+            }
+          }
         }
       }
     }
@@ -639,7 +782,10 @@ export async function all(req: Req, res: Res) {
   }
 
   const totalYearRevenues = _computeTotalYearRevenues(
-    allTenants,
+    allTenants.map((tenant: AnyRecord) => ({
+      ...tenant,
+      rents: tenant.ledger ?? tenant.rents
+    })),
     beginOfTheYear,
     endOfTheYear
   );
@@ -1015,6 +1161,7 @@ export async function overview(req: Req, res: Res) {
   const year = Number(req.params.year) || now.year();
   const isCurrentYear = year === now.year();
   const currentMonthIdx = isCurrentYear ? now.month() + 1 : 12; // 1..12
+  const nowTerm = orgTerm();
 
   // ── Fetch tenants (rents for the requested year) ──
   const yearStr = String(year);
@@ -1040,6 +1187,21 @@ export async function overview(req: Req, res: Res) {
             as: 'r',
             cond: {
               $eq: [{ $substrBytes: [{ $toString: '$$r.term' }, 0, 4] }, yearStr]
+            }
+          }
+        },
+        // What a month still owes depends on the money of the whole ledger, any year.
+        ledger: {
+          $map: {
+            input: '$rents',
+            as: 'r',
+            in: {
+              term: '$$r.term',
+              total: {
+                grandTotal: '$$r.total.grandTotal',
+                balance: '$$r.total.balance',
+                payment: '$$r.total.payment'
+              }
             }
           }
         }
@@ -1094,6 +1256,9 @@ export async function overview(req: Req, res: Res) {
     let collected = 0;
     let owed = 0;
     let latestArrear = 0;
+    // Up to the current month a month owes what is left of its bill once the oldest bills
+    // of the whole ledger are settled (owedbymonth.ts); the months after it as before.
+    const owedNow = owedByMonth(t.ledger, nowTerm);
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
       const grand = Number(rent?.total?.grandTotal) || 0;
@@ -1106,7 +1271,8 @@ export async function overview(req: Req, res: Res) {
         0
       );
       chargesOnRentCollected += termCharges;
-      const monthOwed = Math.max(0, monthDue - payment);
+      const monthOwed =
+        owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
       owed += monthOwed;
       const termMonth = Math.floor(Number(rent.term || 0) / 10000) % 100;
       if (payment > 0)
@@ -1358,13 +1524,15 @@ export async function overview(req: Req, res: Res) {
 
   for (const t of allTenants) {
     const tenantProps = t.properties || [];
+    const owedNow = owedByMonth(t.ledger, nowTerm);
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
       const payment = Number(rent?.total?.payment) || 0;
       const grand = Number(rent?.total?.grandTotal) || 0;
       const balance = Number(rent?.total?.balance) || 0;
       const monthDue = Math.max(0, grand - Math.max(0, balance));
-      const monthOwed = Math.max(0, monthDue - payment);
+      const monthOwed =
+        owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
 
       // Skip terms with zero billed (no money flows either direction)
       if (payment <= 0 && monthOwed <= 0) continue;

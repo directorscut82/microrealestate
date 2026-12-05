@@ -1,0 +1,402 @@
+[
+  {
+    "name": "S · 1.500 paid on November",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":1500}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":500}
+  },
+  {
+    "name": "C · 500 paid on each of September, October, November",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026100100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026110100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":500}
+  },
+  {
+    "name": "X · 2.000 paid on December",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":2000}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":0}
+  },
+  {
+    "name": "P · 1.000 paid on November (partial catch-up)",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":1000}},
+      {"term":2026120100,"total":{"grandTotal":1000,"balance":500,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "nothing paid",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":0}}
+    ],
+    "expect": {"2026090100":500,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "700 paid on September: 200 of it goes on to October",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":700}},
+      {"term":2026100100,"total":{"grandTotal":300,"balance":-200,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":800,"balance":300,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1300,"balance":800,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":300,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "debt of November and December paid with 1.500 on January, today January",
+    "nowTerm": 2027010100,
+    "rents": [
+      {"term":2026110100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2027010100,"total":{"grandTotal":1500,"balance":1000,"payment":1500}}
+    ],
+    "expect": {"2026110100":0,"2026120100":0,"2027010100":0}
+  },
+  {
+    "name": "every month paid on its own page",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026100100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026110100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":500}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":0}
+  },
+  {
+    "name": "only the first month paid",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026100100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1500,"balance":1000,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "only the last month paid (one month)",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":500}}
+    ],
+    "expect": {"2026090100":0,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "last month paid twice its bill: covers the month before",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":1000}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "1.250 on October: covers September, October and half of November",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":1250}},
+      {"term":2026110100,"total":{"grandTotal":250,"balance":-250,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":750,"balance":250,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":250,"2026120100":500}
+  },
+  {
+    "name": "overpaid in the first month: the credit settles the next",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":1000}},
+      {"term":2026100100,"total":{"grandTotal":0,"balance":-500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1000,"balance":500,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "overpaid by more than every bill after it",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":2500}},
+      {"term":2026100100,"total":{"grandTotal":-1500,"balance":-2000,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":-1000,"balance":-1500,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":-500,"balance":-1000,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":0}
+  },
+  {
+    "name": "two payments, two months apart",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":300}},
+      {"term":2026100100,"total":{"grandTotal":700,"balance":200,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1200,"balance":700,"payment":700}},
+      {"term":2026120100,"total":{"grandTotal":1000,"balance":500,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "small payment every month, never the full bill",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":100}},
+      {"term":2026100100,"total":{"grandTotal":900,"balance":400,"payment":100}},
+      {"term":2026110100,"total":{"grandTotal":1300,"balance":800,"payment":100}},
+      {"term":2026120100,"total":{"grandTotal":1700,"balance":1200,"payment":100}}
+    ],
+    "expect": {"2026090100":100,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "paid in advance on January 2027 while today is December",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":0}},
+      {"term":2027010100,"total":{"grandTotal":2500,"balance":2000,"payment":1500}}
+    ],
+    "expect": {"2026090100":500,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "paid on the current month and on the next: only the current one counts",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":500}},
+      {"term":2027010100,"total":{"grandTotal":2000,"balance":1500,"payment":500}}
+    ],
+    "expect": {"2026090100":0,"2026100100":500,"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "today is September: the later months are not in the answer",
+    "nowTerm": 2026090100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":0}}
+    ],
+    "expect": {"2026090100":500}
+  },
+  {
+    "name": "today is before the lease: nothing is in the answer",
+    "nowTerm": 2026080100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":2000,"balance":1500,"payment":0}}
+    ],
+    "expect": {}
+  },
+  {
+    "name": "today is the first month of a one-month ledger",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026120100":500}
+  },
+  {
+    "name": "the row at today carries a debt of an earlier year",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026120100,"total":{"grandTotal":1500,"balance":1000,"payment":0}}
+    ],
+    "expect": {"2026120100":500}
+  },
+  {
+    "name": "the first row carries a debt and it is paid in full that month",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026120100,"total":{"grandTotal":1500,"balance":1000,"payment":1500}}
+    ],
+    "expect": {"2026120100":0}
+  },
+  {
+    "name": "a credit month (discount larger than the rent) pays the next bill",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":500}},
+      {"term":2026100100,"total":{"grandTotal":-200,"balance":0,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":300,"balance":-200,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":800,"balance":300,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":300,"2026120100":500}
+  },
+  {
+    "name": "a credit month in the middle of unpaid months",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":700,"balance":1000,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1200,"balance":700,"payment":0}}
+    ],
+    "expect": {"2026090100":200,"2026100100":500,"2026110100":0,"2026120100":500}
+  },
+  {
+    "name": "a credit month alone",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":-100,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":400,"balance":-100,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":400}
+  },
+  {
+    "name": "three thirds, paid 1.000 on the last",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026100100,"total":{"grandTotal":333.33,"balance":0,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":666.66,"balance":333.33,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":1000,"balance":666.66,"payment":1000}}
+    ],
+    "expect": {"2026100100":0,"2026110100":0,"2026120100":0}
+  },
+  {
+    "name": "cents: 99.99 per month, 200 paid on the second",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":99.99,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":199.98,"balance":99.99,"payment":200}},
+      {"term":2026110100,"total":{"grandTotal":99.97,"balance":-0.02,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":199.96,"balance":99.97,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":99.97,"2026120100":99.99}
+  },
+  {
+    "name": "a bill with VAT (1.240) paid in two halves",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100,"total":{"grandTotal":1240,"balance":0,"payment":620}},
+      {"term":2026120100,"total":{"grandTotal":1860,"balance":620,"payment":620}}
+    ],
+    "expect": {"2026110100":0,"2026120100":1240}
+  },
+  {
+    "name": "rows in any order give the answer of the sorted ledger",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100,"total":{"grandTotal":1500,"balance":1000,"payment":1500}},
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":1000,"balance":500,"payment":0}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0,"2026110100":0,"2026120100":500}
+  },
+  {
+    "name": "two rows of one month: their bills are settled in turn and their answers add up",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026090100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":500,"balance":0,"payment":600}}
+    ],
+    "expect": {"2026090100":400,"2026100100":500}
+  },
+  {
+    "name": "amounts stored as text",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100,"total":{"grandTotal":"500","balance":"0","payment":"0"}},
+      {"term":2026120100,"total":{"grandTotal":"1000","balance":"500","payment":"700"}}
+    ],
+    "expect": {"2026110100":0,"2026120100":300}
+  },
+  {
+    "name": "a row with no total says nothing about its bill and is settled at once",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026110100":0,"2026120100":500}
+  },
+  {
+    "name": "a row whose total holds no figure keeps its payment as money",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100,"total":{"payment":300}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026110100":0,"2026120100":200}
+  },
+  {
+    "name": "a carried balance that does not follow the month before (hand-seeded row)",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026110100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026110100":500,"2026120100":500}
+  },
+  {
+    "name": "rows with no usable term are ignored",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":null,"total":{"grandTotal":500,"balance":0,"payment":900}},
+      {"term":"x","total":{"grandTotal":500,"balance":0,"payment":900}},
+      {"total":{"grandTotal":500,"balance":0,"payment":900}},
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}}
+    ],
+    "expect": {"2026120100":500}
+  },
+  {
+    "name": "an empty ledger",
+    "nowTerm": 2026120100,
+    "rents": [
+    ],
+    "expect": {}
+  },
+  {
+    "name": "a month later than today in the same month is not looked at (term after nowTerm)",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026120100,"total":{"grandTotal":500,"balance":0,"payment":0}},
+      {"term":2026120105,"total":{"grandTotal":500,"balance":500,"payment":900}}
+    ],
+    "expect": {"2026120100":500}
+  },
+  {
+    "name": "the answer of every month is 2 decimals (no float dust)",
+    "nowTerm": 2026120100,
+    "rents": [
+      {"term":2026090100,"total":{"grandTotal":0.1,"balance":0,"payment":0}},
+      {"term":2026100100,"total":{"grandTotal":0.3,"balance":0.1,"payment":0}},
+      {"term":2026110100,"total":{"grandTotal":0.6,"balance":0.3,"payment":0.2}}
+    ],
+    "expect": {"2026090100":0,"2026100100":0.1,"2026110100":0.3}
+  }
+]
