@@ -13,8 +13,9 @@ import axios from 'axios';
 import { customAlphabet } from 'nanoid';
 import moment from 'moment';
 import { dmy, euro } from '../utils/greektext.js';
-import { orgNow, orgToday } from '../utils/orgclock.js';
+import { orgNow, orgTerm, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
+import { applyWriteOffs } from './writeoff.js';
 import { pushNotice } from '../jobs/noticeHelpers.js';
 import {
   validateObjectId,
@@ -1463,6 +1464,14 @@ export async function update(req: Req, res: Res) {
 
   const newOccupant = _formatTenant(req.body);
 
+  // «Write off what is unpaid» is a request, not a field of the tenant: a strict `true`,
+  // alongside a termination date, and it is never stored. It is acted on only once every
+  // validation below has passed (see after Contract.update).
+  const writeOffRequested =
+    newOccupant.writeOffUnpaid === true && !!newOccupant.terminationDate;
+  delete newOccupant.writeOffUnpaid;
+  let writtenOff = { months: 0, amount: 0 };
+
   // _formatTenant sets company/legalForm/siret/capital to null for non-company
   // tenants. When the frontend round-trips that document back on edit, the
   // null values reach validateStringField (which only accepts string) and
@@ -1632,7 +1641,8 @@ export async function update(req: Req, res: Res) {
         rent.payments &&
         rent.payments.some((payment: AnyRecord) => Number(payment.amount) > 0);
       const paidBySettlement = (rent.discounts || []).some(
-        (discount: AnyRecord) => discount.origin === 'settlement'
+        (discount: AnyRecord) =>
+          discount.origin === 'settlement' || discount.origin === 'writeoff'
       );
       // R4: settlement-origin debts (extra charges) are recorded money too.
       const hasSettlementDebt = (rent.debts || []).some(
@@ -1735,7 +1745,9 @@ export async function update(req: Req, res: Res) {
         (rent: AnyRecord) =>
           (rent.payments || []).some((p: AnyRecord) => Number(p.amount) > 0) ||
           (rent.discounts || []).some(
-            (d: AnyRecord) => d.origin === 'settlement' && Number(d.amount) > 0
+            (d: AnyRecord) =>
+              (d.origin === 'settlement' || d.origin === 'writeoff') &&
+              Number(d.amount) > 0
           ) ||
           (rent.debts || []).some((d: AnyRecord) => Number(d.amount) > 0)
       );
@@ -1804,6 +1816,11 @@ export async function update(req: Req, res: Res) {
       }
 
       const newContract = Contract.update(contract, modification);
+      // The terminated ledger is built; the debt of the months that have come is written
+      // off in it, in memory, so the ONE versioned save below stores both or neither.
+      if (writeOffRequested) {
+        writtenOff = applyWriteOffs(newContract, orgTerm());
+      }
       newOccupant.rents = newContract.rents;
     } catch (e) {
       // Contract.update throws on validation issues (e.g. termination out of
@@ -1824,7 +1841,9 @@ export async function update(req: Req, res: Res) {
       (rent.payments &&
         rent.payments.some((p: AnyRecord) => Number(p.amount) > 0)) ||
       (rent.discounts || []).some(
-        (d: AnyRecord) => d.origin === 'settlement' && Number(d.amount) > 0
+        (d: AnyRecord) =>
+          (d.origin === 'settlement' || d.origin === 'writeoff') &&
+          Number(d.amount) > 0
       ) ||
       (rent.debts || []).some((d: AnyRecord) => Number(d.amount) > 0);
 
@@ -1929,9 +1948,10 @@ export async function update(req: Req, res: Res) {
   }
 
   const newOccupants = await _fetchTenants(req.realm!._id, occupantId);
-  res.json(
-    FD.toOccupantData(newOccupants.length ? newOccupants[0] : (null as any))
+  const answer = FD.toOccupantData(
+    newOccupants.length ? newOccupants[0] : (null as any)
   );
+  res.json(writeOffRequested ? { ...answer, writtenOff } : answer);
 }
 
 export async function remove(req: Req, res: Res) {
@@ -1976,7 +1996,8 @@ export async function remove(req: Req, res: Res) {
             (payment: AnyRecord) => Number(payment.amount) > 0
           )) ||
         (rent.discounts || []).some(
-          (discount: AnyRecord) => discount.origin === 'settlement'
+          (discount: AnyRecord) =>
+            discount.origin === 'settlement' || discount.origin === 'writeoff'
         ) ||
         // R4/L3 (destructive-write audit 2026-07): settlement-origin debts
         // (extra charges) are recorded money — a debt-only ledger must not be

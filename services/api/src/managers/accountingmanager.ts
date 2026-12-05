@@ -368,7 +368,10 @@ function _settlements(
         // serialise. We replicate the aggregation here so the Accounting
         // notes column reflects rent-level + per-payment context.
         const np = (discounts || [])
-          .filter((d: AnyRecord) => d?.origin === 'settlement')
+          .filter(
+            (d: AnyRecord) =>
+              d?.origin === 'settlement' || d?.origin === 'writeoff'
+          )
           .map((d: AnyRecord) => String(d?.description || '').trim())
           .filter(Boolean)
           .join('\n')

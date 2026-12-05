@@ -75,7 +75,10 @@ export default function taskVATs(
     rent.discounts.forEach((discount) => {
       const amount = Number(discount.amount) || 0;
       rent.vats.push({
-        origin: discount.origin,
+        // A write-off's compensating VAT line is a SETTLEMENT VAT line, as a settlement
+        // discount's is: contract.ts `_freezeBilledCharges` keeps only those from a repriced
+        // closed month, and a line of any other origin would be dropped with its VAT.
+        origin: discount.origin === 'writeoff' ? 'settlement' : discount.origin,
         description: `${discount.description} T.V.A. (${_ratePct}%)`,
         amount: Math.round(amount * rate * -1 * 100) / 100,
         rate

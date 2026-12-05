@@ -195,7 +195,9 @@ export function update(inputContract: Contract, modification: Partial<Contract>)
           payments: paidRent.payments,
           vats: paidRent.vats.filter((vat) => vat.origin === 'settlement'),
           discounts: paidRent.discounts.filter(
-            (discount) => discount.origin === 'settlement'
+            (discount) =>
+              discount.origin === 'settlement' ||
+              discount.origin === 'writeoff'
           ),
           debts: paidRent.debts.filter(
             (debt) => debt.amount && debt.amount > 0
@@ -386,7 +388,9 @@ export function payTerm(
           const { debts, discounts, payments, description } = rent;
           settlements = {
             debts,
-            discounts: discounts.filter((d) => d.origin === 'settlement'),
+            discounts: discounts.filter(
+              (d) => d.origin === 'settlement' || d.origin === 'writeoff'
+            ),
             payments,
             // R3 (destructive-write audit 2026-07): carry the rent-level
             // description through the forward walk. Omitting it made
@@ -754,7 +758,7 @@ const _isPayment = (rent: Rent): boolean => {
     rent.payments.some((payment) => payment.amount && payment.amount > 0) ||
     rent.discounts.some(
       (discount) =>
-        discount.origin === 'settlement' &&
+        (discount.origin === 'settlement' || discount.origin === 'writeoff') &&
         discount.amount &&
         discount.amount > 0
     ) ||

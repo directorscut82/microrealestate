@@ -1410,6 +1410,22 @@ async function _updateByTerm(
     // the payTerm rebuild handles the live add/edit/remove flow correctly.
   }
 
+  // A write-off is the server's own entry (the termination makes it): the month's stored
+  // ones go on unchanged, after the lines this request built, whatever it sends — it
+  // neither creates, replaces nor removes one.
+  const _targetOfTerm = (occupant.rents || []).find(
+    (r: AnyRecord) => Number(r.term) === Number(term)
+  );
+  ((_targetOfTerm?.discounts || []) as AnyRecord[])
+    .filter((d) => d?.origin === 'writeoff')
+    .forEach((d) =>
+      settlements.discounts.push({
+        origin: 'writeoff',
+        description: d.description,
+        amount: d.amount
+      })
+    );
+
   // Contract.payTerm throws plain Errors for business-rule failures (e.g.
   // payment term outside contract frame, payments lost). Surface those as
   // 422 so the client gets an actionable error instead of a generic 500.

@@ -118,7 +118,8 @@ const termOf = (firstYearMonth, i) => {
 };
 
 // The server, as far as this window can tell: a month's rows with what each carries in,
-// a write-off (`promo`) that lowers its month, and every request it receives.
+// and every payment request it receives — there must be none: the termination request
+// carries the write-off (`writeOffUnpaid`), and the server makes it.
 function standIn(firstYearMonth, months) {
   const state = months.map((m, i) => ({
     term: termOf(firstYearMonth, i),
@@ -312,47 +313,89 @@ describe('the lines and the offer count the months that have come', () => {
 });
 
 describe('pressing «Τερματισμός»', () => {
-  it('a termination in the future writes off the months that have come and no others, then terminates', async () => {
+  it('with the box ticked it sends ONE request, the termination, asking the server to write off — and no payment request, whatever the months are', async () => {
     const server = standIn(202607, unpaid(12));
     const { container, setOpen } = await mount();
     await pickDate(container, '2027-02-15');
     await tick(container);
     await press(container);
-    expect(server.requests).toEqual([
-      { term: 2026070100, promo: 500 },
-      { term: 2026080100, promo: 500 },
-      { term: 2026090100, promo: 500 },
-      { term: 2026100100, promo: 500 },
-      { term: 2026110100, promo: 500 }
-    ]);
-    // the months up to the termination that are not due yet keep their bills
-    expect(server.rows().map((r) => r.promo)).toEqual([
-      500, 500, 500, 500, 500, 0, 0, 0, 0, 0, 0, 0
-    ]);
+
     expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
     expect(mockServer.updateTenant.mock.calls[0][0]).toMatchObject({
+      _id: 'tenant-1',
       terminationDate: '15/02/2027',
-      guarantyPayback: 0
+      guarantyPayback: 0,
+      writeOffUnpaid: true
     });
+    // no payment request, ever: the window wrote nothing itself
+    expect(mockServer.payRent).not.toHaveBeenCalled();
+    expect(server.requests).toEqual([]);
+    expect(server.rows().map((r) => r.promo)).toEqual(Array(12).fill(0));
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 
-  it('the amount offered and the amount written are the same: the «now» of the window is the one the chain uses', async () => {
-    // The window was opened in November; by the time it is pressed the clock reads
-    // December. What was offered (July to November, 2.500 €) is what is written.
+  it('with the box not ticked the termination goes out as it always did, without the flag', async () => {
     const server = standIn(202607, unpaid(12));
     const { container } = await mount();
     await pickDate(container, '2027-02-15');
-    const offered = lineStarting(container, 'Διαγράψτε λογιστικά τα').match(
-      /τα ([\d.]+,\d{2})/
-    )[1];
-    expect(offered).toBe('2.500,00');
-    await tick(container);
-    mockNow = 202612;
     await press(container);
-    expect(server.requests.map((r) => r.promo)).toEqual([
-      500, 500, 500, 500, 500
+
+    expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
+    const sent = mockServer.updateTenant.mock.calls[0][0];
+    expect(sent).toMatchObject({ terminationDate: '15/02/2027' });
+    expect(sent).not.toHaveProperty('writeOffUnpaid');
+    expect(mockServer.payRent).not.toHaveBeenCalled();
+    expect(server.requests).toEqual([]);
+  });
+
+  it('a box ticked with nothing to write off sends no flag: the box is not even there', async () => {
+    standIn(202607, [
+      { own: 500, paid: 500 },
+      { own: 500, paid: 500 },
+      { own: 500, paid: 500 },
+      { own: 500, paid: 500 },
+      { own: 500, paid: 500 },
+      ...unpaid(7)
     ]);
+    const { container } = await mount();
+    await pickDate(container, '2026-11-30');
+    expect(box(container)).toBeNull();
+    await press(container);
+
+    expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
+    expect(mockServer.updateTenant.mock.calls[0][0]).not.toHaveProperty(
+      'writeOffUnpaid'
+    );
+  });
+
+  it('the tick follows the tenant: ticked for one, not carried onto the next', async () => {
+    standIn(202607, unpaid(12));
+    const other = { ...TENANT, _id: 'tenant-2', name: 'ΔΟΚΙΜΗ ΒΗΤΑ' };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    mounted.push({ root, container });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <TerminateLeaseDialog
+            open={true}
+            setOpen={jest.fn()}
+            tenantList={[TENANT, other]}
+          />
+        </QueryClientProvider>
+      );
+    });
+    await settle();
+
+    // no tenant chosen: the form is refused, nothing is sent
+    await press(container);
+    expect(mockServer.updateTenant).not.toHaveBeenCalled();
+    expect(mockServer.payRent).not.toHaveBeenCalled();
   });
 });
 
@@ -410,10 +453,11 @@ describe('a refund above the deposit is refused before anything is sent', () => 
     await typeRefund(container, 100);
     await press(container);
     expect(mockToast.error).not.toHaveBeenCalled();
-    expect(server.requests).toHaveLength(5);
+    expect(server.requests).toEqual([]);
     expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
     expect(mockServer.updateTenant.mock.calls[0][0]).toMatchObject({
-      guarantyPayback: 100
+      guarantyPayback: 100,
+      writeOffUnpaid: true
     });
   });
 
@@ -426,7 +470,7 @@ describe('a refund above the deposit is refused before anything is sent', () => 
     await typeRefund(container, 250);
     await press(container);
     expect(mockToast.error).not.toHaveBeenCalled();
-    expect(server.requests).toHaveLength(5);
+    expect(server.requests).toEqual([]);
     expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
   });
 
@@ -624,12 +668,14 @@ describe('a tenant who has paid on December, a month that stays and has not come
     expect(creditLine(container)).toBeUndefined();
     await tick(container);
     await press(container);
-    expect(server.requests).toEqual([
-      { term: 2026090100, promo: 200 },
-      { term: 2026100100, promo: 500 },
-      { term: 2026110100, promo: 500 }
-    ]);
-    expect(lastThatStays(server).newBalance).toBe(-1000);
+    // the window sends the termination and the request to write off; the server works the
+    // 1.200,00 € out itself (writeOffAtTermination.test.js, example d)
+    expect(server.requests).toEqual([]);
+    expect(mockServer.updateTenant).toHaveBeenCalledTimes(1);
+    expect(mockServer.updateTenant.mock.calls[0][0]).toMatchObject({
+      terminationDate: '31/01/2027',
+      writeOffUnpaid: true
+    });
   });
 });
 

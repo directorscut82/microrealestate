@@ -1,16 +1,10 @@
-import {
-  recordedAfterTermination,
-  unpaidByMonth,
-  writeOffRequest
-} from '../utils/leaseArrears';
-
-// The write-off chain as it was on `nas` (63cf8d2a), copied WORD FOR WORD from
-// webapps/landlord/src/utils/leaseArrears.js before «only the months that have come»
-// changed it: leaseArrears.test.js runs the chain as it is now against this copy, and
-// for a termination date that is not in the future the two must send the same requests.
-// It is a record of the old behaviour: do not edit it, and do not use it for anything else.
-// (`unpaidByMonth`, `recordedAfterTermination` and `writeOffRequest` were not touched by
-// that change and are the ones in the module.)
+// The window's figure «what is still unpaid when a lease is terminated», as it was on `nas`
+// (63cf8d2a), copied WORD FOR WORD from webapps/landlord/src/utils/leaseArrears.js before
+// «only the months that have come» changed it: leaseArrears.test.js compares the figure as it
+// is now with this copy, and once every month has come the two must agree. It is a record of
+// the old behaviour: do not edit it, and do not use it for anything else. (The write-off
+// chain that stood beside it, nextWriteOff / writeOffUpToTermination / terminateLease, is
+// gone with the browser's write-off: the server writes the debt off now.)
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -64,10 +58,6 @@ const tally = (months) =>
     { months: 0, amount: 0 }
   );
 
-// The rows that stay on the ledger when the lease ends in `cutYearMonth`.
-const keptRows = (rents, cutYearMonth) =>
-  (rents || []).filter((r) => r && yearMonth(r.term) <= cutYearMonth);
-
 function unpaidAtTermination(rents, cutYearMonth) {
   const months = monthsOf(rents);
   const stays = (m) =>
@@ -82,109 +72,4 @@ function unpaidAtTermination(rents, cutYearMonth) {
   return { kept: tally(kept.unpaid), dropped: tally(dropped.unpaid) };
 }
 
-function nextWriteOff(rents, cutYearMonth, done) {
-  const kept = unpaidByMonth(keptRows(rents, cutYearMonth));
-  const next = kept.find((m) => !done.has(m.term) && m.unpaid > 0.005);
-  if (!next) return null;
-  const leftBehind = kept
-    .filter((m) => done.has(m.term))
-    .reduce((sum, m) => sum + m.unpaid, 0);
-  const row = (rents || []).find((r) => Number(r?.term) === next.term);
-  const stillShown = Math.max(
-    0,
-    (Number(row?.totalToPay) || 0) - (Number(row?.payment) || 0)
-  );
-  return {
-    term: next.term,
-    amount: round2(Math.min(stillShown, next.unpaid + leftBehind))
-  };
-}
-
-async function writeOffUpToTermination({
-  cutYearMonth,
-  readLedger,
-  record,
-  tenantId,
-  note
-}) {
-  const done = new Set();
-  const written = [];
-  for (;;) {
-    const rows = (await readLedger()) || [];
-    if (recordedAfterTermination(rows, cutYearMonth)) break;
-    const next = nextWriteOff(rows, cutYearMonth, done);
-    if (!next) break;
-    done.add(next.term);
-    if (next.amount <= 0.005) continue;
-    const row = rows.find((r) => Number(r?.term) === next.term);
-    await record(writeOffRequest(row, next.amount, { tenantId, note }));
-    written.push(next.term);
-  }
-  return written;
-}
-
-async function terminateLease({
-  tenant,
-  writeOff,
-  cutYearMonth,
-  note,
-  memory,
-  io
-}) {
-  // The version of the copy the window holds; null when the copy names none.
-  const held = figure(tenant.__v);
-  const remembered =
-    memory.wroteOffFor === tenant._id ? figure(memory.version) : null;
-  // The version this window knows the tenant at: the newer of the copy it holds
-  // and what its own write-offs left.
-  let known = held;
-  if (remembered !== null && (held === null || remembered > held)) {
-    known = remembered;
-  }
-  try {
-    if (writeOff) {
-      await writeOffUpToTermination({
-        cutYearMonth,
-        tenantId: tenant._id,
-        note,
-        readLedger: async () => (await io.readLedger())?.rents || [],
-        record: async ({ term, payment }) => {
-          const saved = await io.record({
-            term,
-            payment: known === null ? payment : { ...payment, __v: known }
-          });
-          const left = figure(saved?._tenantVersion);
-          if (left === null) {
-            // Nothing more can be sent safely: not the next month, not the
-            // termination. The ledger is as the server left it.
-            memory.wroteOffFor = null;
-            memory.version = null;
-            throw new Error(
-              'The write-off was sent, but its answer does not name the version it left the tenant at.'
-            );
-          }
-          known = left;
-          memory.wroteOffFor = tenant._id;
-          memory.version = left;
-          return saved;
-        }
-      });
-    }
-    return await io.terminate(
-      known !== null && known !== held ? { ...tenant, __v: known } : tenant
-    );
-  } catch (error) {
-    if (error?.response?.status === 409) {
-      memory.wroteOffFor = null;
-      memory.version = null;
-    }
-    throw error;
-  }
-}
-
-export {
-  nextWriteOff as nextWriteOffOnNas,
-  terminateLease as terminateLeaseOnNas,
-  unpaidAtTermination as unpaidAtTerminationOnNas,
-  writeOffUpToTermination as writeOffUpToTerminationOnNas
-};
+export { unpaidAtTermination as unpaidAtTerminationOnNas };

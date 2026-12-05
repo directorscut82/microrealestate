@@ -1,0 +1,1814 @@
+{
+ "about": "Ledgers read by BOTH tests of the write-off at termination: services/api/src/__tests__/writeOffAtTermination.test.js (the server's W) and webapps/landlord/src/__tests__/leaseArrears.test.js (the window's offered amount). `lease`, `now`, `termination`, `steps` are the recipe (steps: the real Contract.payTerm, amounts net of VAT for promo/extracharge, gross for pay); `rows` are what GET /rents/tenant/:id returns for it (the API test regenerates them with the real engine and compares); `offered` is what the window offers for the termination month (kept: the months up to it that have come and are unpaid). Regenerate rows/offered after a change of the engine: WRITEOFF_LEDGERS_REGEN=1 jest writeOffAtTermination.",
+ "ledgers": [
+  {
+   "name": "nothing paid, terminated this month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027030100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027040100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027050100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027060100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027070100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027080100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1500
+   }
+  },
+  {
+   "name": "nothing paid, terminated in January (future)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027030100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027040100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027050100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027060100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027070100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027080100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1500
+   }
+  },
+  {
+   "name": "nothing paid, terminated last month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-10-31",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027030100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027040100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027050100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027060100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027070100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027080100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 1000
+   }
+  },
+  {
+   "name": "nothing paid, terminated in the middle of this month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-15",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027030100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027040100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027050100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027060100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027070100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027080100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1500
+   }
+  },
+  {
+   "name": "September paid in full",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026110100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026120100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027010100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027020100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027030100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027040100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027050100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027060100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027070100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027080100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 1000
+   }
+  },
+  {
+   "name": "September and October paid in full",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      500
+     ]
+    },
+    {
+     "term": 202610,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026110100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026120100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027010100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027020100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027030100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027040100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027050100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027060100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027070100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027080100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 }
+   ],
+   "offered": {
+    "months": 1,
+    "amount": 500
+   }
+  },
+  {
+   "name": "three months paid in full",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      500
+     ]
+    },
+    {
+     "term": 202610,
+     "pay": [
+      500
+     ]
+    },
+    {
+     "term": 202611,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026110100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026120100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027010100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027020100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027030100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027040100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027050100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027060100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027070100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027080100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "September part paid (200)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      200
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 200, "newBalance": -300 },
+    { "term": 2026100100, "balance": 300, "totalToPay": 800, "payment": 0, "newBalance": -800 },
+    { "term": 2026110100, "balance": 800, "totalToPay": 1300, "payment": 0, "newBalance": -1300 },
+    { "term": 2026120100, "balance": 1300, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027010100, "balance": 1800, "totalToPay": 2300, "payment": 0, "newBalance": -2300 },
+    { "term": 2027020100, "balance": 2300, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027030100, "balance": 2800, "totalToPay": 3300, "payment": 0, "newBalance": -3300 },
+    { "term": 2027040100, "balance": 3300, "totalToPay": 3800, "payment": 0, "newBalance": -3800 },
+    { "term": 2027050100, "balance": 3800, "totalToPay": 4300, "payment": 0, "newBalance": -4300 },
+    { "term": 2027060100, "balance": 4300, "totalToPay": 4800, "payment": 0, "newBalance": -4800 },
+    { "term": 2027070100, "balance": 4800, "totalToPay": 5300, "payment": 0, "newBalance": -5300 },
+    { "term": 2027080100, "balance": 5300, "totalToPay": 5800, "payment": 0, "newBalance": -5800 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1300
+   }
+  },
+  {
+   "name": "October pays 800: September is paid through it",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      800
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 800, "newBalance": -200 },
+    { "term": 2026110100, "balance": 200, "totalToPay": 700, "payment": 0, "newBalance": -700 },
+    { "term": 2026120100, "balance": 700, "totalToPay": 1200, "payment": 0, "newBalance": -1200 },
+    { "term": 2027010100, "balance": 1200, "totalToPay": 1700, "payment": 0, "newBalance": -1700 },
+    { "term": 2027020100, "balance": 1700, "totalToPay": 2200, "payment": 0, "newBalance": -2200 },
+    { "term": 2027030100, "balance": 2200, "totalToPay": 2700, "payment": 0, "newBalance": -2700 },
+    { "term": 2027040100, "balance": 2700, "totalToPay": 3200, "payment": 0, "newBalance": -3200 },
+    { "term": 2027050100, "balance": 3200, "totalToPay": 3700, "payment": 0, "newBalance": -3700 },
+    { "term": 2027060100, "balance": 3700, "totalToPay": 4200, "payment": 0, "newBalance": -4200 },
+    { "term": 2027070100, "balance": 4200, "totalToPay": 4700, "payment": 0, "newBalance": -4700 },
+    { "term": 2027080100, "balance": 4700, "totalToPay": 5200, "payment": 0, "newBalance": -5200 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 700
+   }
+  },
+  {
+   "name": "300 paid on December, terminated in January (example d)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [
+    {
+     "term": 202612,
+     "pay": [
+      300
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 300, "newBalance": -1700 },
+    { "term": 2027010100, "balance": 1700, "totalToPay": 2200, "payment": 0, "newBalance": -2200 },
+    { "term": 2027020100, "balance": 2200, "totalToPay": 2700, "payment": 0, "newBalance": -2700 },
+    { "term": 2027030100, "balance": 2700, "totalToPay": 3200, "payment": 0, "newBalance": -3200 },
+    { "term": 2027040100, "balance": 3200, "totalToPay": 3700, "payment": 0, "newBalance": -3700 },
+    { "term": 2027050100, "balance": 3700, "totalToPay": 4200, "payment": 0, "newBalance": -4200 },
+    { "term": 2027060100, "balance": 4200, "totalToPay": 4700, "payment": 0, "newBalance": -4700 },
+    { "term": 2027070100, "balance": 4700, "totalToPay": 5200, "payment": 0, "newBalance": -5200 },
+    { "term": 2027080100, "balance": 5200, "totalToPay": 5700, "payment": 0, "newBalance": -5700 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1200
+   }
+  },
+  {
+   "name": "4.000 paid on December, terminated in January (example c)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [
+    {
+     "term": 202612,
+     "pay": [
+      4000
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 4000, "newBalance": 2000 },
+    { "term": 2027010100, "balance": -2000, "totalToPay": -1500, "payment": 0, "newBalance": 1500 },
+    { "term": 2027020100, "balance": -1500, "totalToPay": -1000, "payment": 0, "newBalance": 1000 },
+    { "term": 2027030100, "balance": -1000, "totalToPay": -500, "payment": 0, "newBalance": 500 },
+    { "term": 2027040100, "balance": -500, "totalToPay": 0, "payment": 0, "newBalance": 0 },
+    { "term": 2027050100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027060100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027070100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027080100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "2.000 paid on December, terminated in January",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [
+    {
+     "term": 202612,
+     "pay": [
+      2000
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 2000, "newBalance": 0 },
+    { "term": 2027010100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027020100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027030100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027040100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027050100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027060100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027070100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027080100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "only November paid, 1.700 (an old debt paid late)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      1700
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 1700, "newBalance": 200 },
+    { "term": 2026120100, "balance": -200, "totalToPay": 300, "payment": 0, "newBalance": -300 },
+    { "term": 2027010100, "balance": 300, "totalToPay": 800, "payment": 0, "newBalance": -800 },
+    { "term": 2027020100, "balance": 800, "totalToPay": 1300, "payment": 0, "newBalance": -1300 },
+    { "term": 2027030100, "balance": 1300, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027040100, "balance": 1800, "totalToPay": 2300, "payment": 0, "newBalance": -2300 },
+    { "term": 2027050100, "balance": 2300, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027060100, "balance": 2800, "totalToPay": 3300, "payment": 0, "newBalance": -3300 },
+    { "term": 2027070100, "balance": 3300, "totalToPay": 3800, "payment": 0, "newBalance": -3800 },
+    { "term": 2027080100, "balance": 3800, "totalToPay": 4300, "payment": 0, "newBalance": -4300 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "only October paid, 1.200",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      1200
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 1200, "newBalance": 200 },
+    { "term": 2026110100, "balance": -200, "totalToPay": 300, "payment": 0, "newBalance": -300 },
+    { "term": 2026120100, "balance": 300, "totalToPay": 800, "payment": 0, "newBalance": -800 },
+    { "term": 2027010100, "balance": 800, "totalToPay": 1300, "payment": 0, "newBalance": -1300 },
+    { "term": 2027020100, "balance": 1300, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027030100, "balance": 1800, "totalToPay": 2300, "payment": 0, "newBalance": -2300 },
+    { "term": 2027040100, "balance": 2300, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027050100, "balance": 2800, "totalToPay": 3300, "payment": 0, "newBalance": -3300 },
+    { "term": 2027060100, "balance": 3300, "totalToPay": 3800, "payment": 0, "newBalance": -3800 },
+    { "term": 2027070100, "balance": 3800, "totalToPay": 4300, "payment": 0, "newBalance": -4300 },
+    { "term": 2027080100, "balance": 4300, "totalToPay": 4800, "payment": 0, "newBalance": -4800 }
+   ],
+   "offered": {
+    "months": 1,
+    "amount": 300
+   }
+  },
+  {
+   "name": "September overpaid by 200 (credit into October)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      700
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 700, "newBalance": 200 },
+    { "term": 2026100100, "balance": -200, "totalToPay": 300, "payment": 0, "newBalance": -300 },
+    { "term": 2026110100, "balance": 300, "totalToPay": 800, "payment": 0, "newBalance": -800 },
+    { "term": 2026120100, "balance": 800, "totalToPay": 1300, "payment": 0, "newBalance": -1300 },
+    { "term": 2027010100, "balance": 1300, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027020100, "balance": 1800, "totalToPay": 2300, "payment": 0, "newBalance": -2300 },
+    { "term": 2027030100, "balance": 2300, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027040100, "balance": 2800, "totalToPay": 3300, "payment": 0, "newBalance": -3300 },
+    { "term": 2027050100, "balance": 3300, "totalToPay": 3800, "payment": 0, "newBalance": -3800 },
+    { "term": 2027060100, "balance": 3800, "totalToPay": 4300, "payment": 0, "newBalance": -4300 },
+    { "term": 2027070100, "balance": 4300, "totalToPay": 4800, "payment": 0, "newBalance": -4800 },
+    { "term": 2027080100, "balance": 4800, "totalToPay": 5300, "payment": 0, "newBalance": -5300 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 800
+   }
+  },
+  {
+   "name": "September overpaid by 1.000 (credit covers October and part of November)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      1500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 1500, "newBalance": 1000 },
+    { "term": 2026100100, "balance": -1000, "totalToPay": -500, "payment": 0, "newBalance": 500 },
+    { "term": 2026110100, "balance": -500, "totalToPay": 0, "payment": 0, "newBalance": 0 },
+    { "term": 2026120100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027010100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027020100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027030100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027040100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027050100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027060100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027070100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027080100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "November paid three months ahead (2.000)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      2000
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 2000, "newBalance": 500 },
+    { "term": 2026120100, "balance": -500, "totalToPay": 0, "payment": 0, "newBalance": 0 },
+    { "term": 2027010100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027020100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027030100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027040100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027050100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027060100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027070100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027080100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "a payment on January, terminated in March",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-03-31",
+   "steps": [
+    {
+     "term": 202701,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 500, "newBalance": -2000 },
+    { "term": 2027020100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027030100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027040100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027050100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027060100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027070100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027080100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 1000
+   }
+  },
+  {
+   "name": "October holds a discount of 100",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "promo": 100
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 900, "payment": 0, "newBalance": -900 },
+    { "term": 2026110100, "balance": 900, "totalToPay": 1400, "payment": 0, "newBalance": -1400 },
+    { "term": 2026120100, "balance": 1400, "totalToPay": 1900, "payment": 0, "newBalance": -1900 },
+    { "term": 2027010100, "balance": 1900, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2027020100, "balance": 2400, "totalToPay": 2900, "payment": 0, "newBalance": -2900 },
+    { "term": 2027030100, "balance": 2900, "totalToPay": 3400, "payment": 0, "newBalance": -3400 },
+    { "term": 2027040100, "balance": 3400, "totalToPay": 3900, "payment": 0, "newBalance": -3900 },
+    { "term": 2027050100, "balance": 3900, "totalToPay": 4400, "payment": 0, "newBalance": -4400 },
+    { "term": 2027060100, "balance": 4400, "totalToPay": 4900, "payment": 0, "newBalance": -4900 },
+    { "term": 2027070100, "balance": 4900, "totalToPay": 5400, "payment": 0, "newBalance": -5400 },
+    { "term": 2027080100, "balance": 5400, "totalToPay": 5900, "payment": 0, "newBalance": -5900 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1400
+   }
+  },
+  {
+   "name": "October holds a discount of 100 and an extra charge of 50 (example e)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "promo": 100,
+     "extracharge": 50
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 950, "payment": 0, "newBalance": -950 },
+    { "term": 2026110100, "balance": 950, "totalToPay": 1450, "payment": 0, "newBalance": -1450 },
+    { "term": 2026120100, "balance": 1450, "totalToPay": 1950, "payment": 0, "newBalance": -1950 },
+    { "term": 2027010100, "balance": 1950, "totalToPay": 2450, "payment": 0, "newBalance": -2450 },
+    { "term": 2027020100, "balance": 2450, "totalToPay": 2950, "payment": 0, "newBalance": -2950 },
+    { "term": 2027030100, "balance": 2950, "totalToPay": 3450, "payment": 0, "newBalance": -3450 },
+    { "term": 2027040100, "balance": 3450, "totalToPay": 3950, "payment": 0, "newBalance": -3950 },
+    { "term": 2027050100, "balance": 3950, "totalToPay": 4450, "payment": 0, "newBalance": -4450 },
+    { "term": 2027060100, "balance": 4450, "totalToPay": 4950, "payment": 0, "newBalance": -4950 },
+    { "term": 2027070100, "balance": 4950, "totalToPay": 5450, "payment": 0, "newBalance": -5450 },
+    { "term": 2027080100, "balance": 5450, "totalToPay": 5950, "payment": 0, "newBalance": -5950 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1450
+   }
+  },
+  {
+   "name": "September paid 200 with a discount of 100 and an extra charge of 50 (example f)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      200
+     ],
+     "promo": 100,
+     "extracharge": 50
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 450, "payment": 200, "newBalance": -250 },
+    { "term": 2026100100, "balance": 250, "totalToPay": 750, "payment": 0, "newBalance": -750 },
+    { "term": 2026110100, "balance": 750, "totalToPay": 1250, "payment": 0, "newBalance": -1250 },
+    { "term": 2026120100, "balance": 1250, "totalToPay": 1750, "payment": 0, "newBalance": -1750 },
+    { "term": 2027010100, "balance": 1750, "totalToPay": 2250, "payment": 0, "newBalance": -2250 },
+    { "term": 2027020100, "balance": 2250, "totalToPay": 2750, "payment": 0, "newBalance": -2750 },
+    { "term": 2027030100, "balance": 2750, "totalToPay": 3250, "payment": 0, "newBalance": -3250 },
+    { "term": 2027040100, "balance": 3250, "totalToPay": 3750, "payment": 0, "newBalance": -3750 },
+    { "term": 2027050100, "balance": 3750, "totalToPay": 4250, "payment": 0, "newBalance": -4250 },
+    { "term": 2027060100, "balance": 4250, "totalToPay": 4750, "payment": 0, "newBalance": -4750 },
+    { "term": 2027070100, "balance": 4750, "totalToPay": 5250, "payment": 0, "newBalance": -5250 },
+    { "term": 2027080100, "balance": 5250, "totalToPay": 5750, "payment": 0, "newBalance": -5750 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1250
+   }
+  },
+  {
+   "name": "an extra charge of 80 on September",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "extracharge": 80
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 580, "payment": 0, "newBalance": -580 },
+    { "term": 2026100100, "balance": 580, "totalToPay": 1080, "payment": 0, "newBalance": -1080 },
+    { "term": 2026110100, "balance": 1080, "totalToPay": 1580, "payment": 0, "newBalance": -1580 },
+    { "term": 2026120100, "balance": 1580, "totalToPay": 2080, "payment": 0, "newBalance": -2080 },
+    { "term": 2027010100, "balance": 2080, "totalToPay": 2580, "payment": 0, "newBalance": -2580 },
+    { "term": 2027020100, "balance": 2580, "totalToPay": 3080, "payment": 0, "newBalance": -3080 },
+    { "term": 2027030100, "balance": 3080, "totalToPay": 3580, "payment": 0, "newBalance": -3580 },
+    { "term": 2027040100, "balance": 3580, "totalToPay": 4080, "payment": 0, "newBalance": -4080 },
+    { "term": 2027050100, "balance": 4080, "totalToPay": 4580, "payment": 0, "newBalance": -4580 },
+    { "term": 2027060100, "balance": 4580, "totalToPay": 5080, "payment": 0, "newBalance": -5080 },
+    { "term": 2027070100, "balance": 5080, "totalToPay": 5580, "payment": 0, "newBalance": -5580 },
+    { "term": 2027080100, "balance": 5580, "totalToPay": 6080, "payment": 0, "newBalance": -6080 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1580
+   }
+  },
+  {
+   "name": "VAT 24 %, nothing paid",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0.24
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 620, "payment": 0, "newBalance": -620 },
+    { "term": 2026100100, "balance": 620, "totalToPay": 1240, "payment": 0, "newBalance": -1240 },
+    { "term": 2026110100, "balance": 1240, "totalToPay": 1860, "payment": 0, "newBalance": -1860 },
+    { "term": 2026120100, "balance": 1860, "totalToPay": 2480, "payment": 0, "newBalance": -2480 },
+    { "term": 2027010100, "balance": 2480, "totalToPay": 3100, "payment": 0, "newBalance": -3100 },
+    { "term": 2027020100, "balance": 3100, "totalToPay": 3720, "payment": 0, "newBalance": -3720 },
+    { "term": 2027030100, "balance": 3720, "totalToPay": 4340, "payment": 0, "newBalance": -4340 },
+    { "term": 2027040100, "balance": 4340, "totalToPay": 4960, "payment": 0, "newBalance": -4960 },
+    { "term": 2027050100, "balance": 4960, "totalToPay": 5580, "payment": 0, "newBalance": -5580 },
+    { "term": 2027060100, "balance": 5580, "totalToPay": 6200, "payment": 0, "newBalance": -6200 },
+    { "term": 2027070100, "balance": 6200, "totalToPay": 6820, "payment": 0, "newBalance": -6820 },
+    { "term": 2027080100, "balance": 6820, "totalToPay": 7440, "payment": 0, "newBalance": -7440 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1860
+   }
+  },
+  {
+   "name": "VAT 24 %, September part paid 300",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0.24
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      300
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 620, "payment": 300, "newBalance": -320 },
+    { "term": 2026100100, "balance": 320, "totalToPay": 940, "payment": 0, "newBalance": -940 },
+    { "term": 2026110100, "balance": 940, "totalToPay": 1560, "payment": 0, "newBalance": -1560 },
+    { "term": 2026120100, "balance": 1560, "totalToPay": 2180, "payment": 0, "newBalance": -2180 },
+    { "term": 2027010100, "balance": 2180, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027020100, "balance": 2800, "totalToPay": 3420, "payment": 0, "newBalance": -3420 },
+    { "term": 2027030100, "balance": 3420, "totalToPay": 4040, "payment": 0, "newBalance": -4040 },
+    { "term": 2027040100, "balance": 4040, "totalToPay": 4660, "payment": 0, "newBalance": -4660 },
+    { "term": 2027050100, "balance": 4660, "totalToPay": 5280, "payment": 0, "newBalance": -5280 },
+    { "term": 2027060100, "balance": 5280, "totalToPay": 5900, "payment": 0, "newBalance": -5900 },
+    { "term": 2027070100, "balance": 5900, "totalToPay": 6520, "payment": 0, "newBalance": -6520 },
+    { "term": 2027080100, "balance": 6520, "totalToPay": 7140, "payment": 0, "newBalance": -7140 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1560
+   }
+  },
+  {
+   "name": "VAT 24 %, October holds a discount of 100 (net)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0.24
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "promo": 100
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 620, "payment": 0, "newBalance": -620 },
+    { "term": 2026100100, "balance": 620, "totalToPay": 1116, "payment": 0, "newBalance": -1116 },
+    { "term": 2026110100, "balance": 1116, "totalToPay": 1736, "payment": 0, "newBalance": -1736 },
+    { "term": 2026120100, "balance": 1736, "totalToPay": 2356, "payment": 0, "newBalance": -2356 },
+    { "term": 2027010100, "balance": 2356, "totalToPay": 2976, "payment": 0, "newBalance": -2976 },
+    { "term": 2027020100, "balance": 2976, "totalToPay": 3596, "payment": 0, "newBalance": -3596 },
+    { "term": 2027030100, "balance": 3596, "totalToPay": 4216, "payment": 0, "newBalance": -4216 },
+    { "term": 2027040100, "balance": 4216, "totalToPay": 4836, "payment": 0, "newBalance": -4836 },
+    { "term": 2027050100, "balance": 4836, "totalToPay": 5456, "payment": 0, "newBalance": -5456 },
+    { "term": 2027060100, "balance": 5456, "totalToPay": 6076, "payment": 0, "newBalance": -6076 },
+    { "term": 2027070100, "balance": 6076, "totalToPay": 6696, "payment": 0, "newBalance": -6696 },
+    { "term": 2027080100, "balance": 6696, "totalToPay": 7316, "payment": 0, "newBalance": -7316 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1736
+   }
+  },
+  {
+   "name": "VAT 13 %, rent 650, odd part payments",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 650,
+    "vat": 0.13
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      333.33
+     ]
+    },
+    {
+     "term": 202610,
+     "pay": [
+      101.01
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 734.5, "payment": 333.33, "newBalance": -401.17 },
+    { "term": 2026100100, "balance": 401.17, "totalToPay": 1135.67, "payment": 101.01, "newBalance": -1034.66 },
+    { "term": 2026110100, "balance": 1034.66, "totalToPay": 1769.16, "payment": 0, "newBalance": -1769.16 },
+    { "term": 2026120100, "balance": 1769.16, "totalToPay": 2503.66, "payment": 0, "newBalance": -2503.66 },
+    { "term": 2027010100, "balance": 2503.66, "totalToPay": 3238.16, "payment": 0, "newBalance": -3238.16 },
+    { "term": 2027020100, "balance": 3238.16, "totalToPay": 3972.66, "payment": 0, "newBalance": -3972.66 },
+    { "term": 2027030100, "balance": 3972.66, "totalToPay": 4707.16, "payment": 0, "newBalance": -4707.16 },
+    { "term": 2027040100, "balance": 4707.16, "totalToPay": 5441.66, "payment": 0, "newBalance": -5441.66 },
+    { "term": 2027050100, "balance": 5441.66, "totalToPay": 6176.16, "payment": 0, "newBalance": -6176.16 },
+    { "term": 2027060100, "balance": 6176.16, "totalToPay": 6910.66, "payment": 0, "newBalance": -6910.66 },
+    { "term": 2027070100, "balance": 6910.66, "totalToPay": 7645.16, "payment": 0, "newBalance": -7645.16 },
+    { "term": 2027080100, "balance": 7645.16, "totalToPay": 8379.66, "payment": 0, "newBalance": -8379.66 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1769.16
+   }
+  },
+  {
+   "name": "VAT 24 %, 123.45 paid on November",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0.24
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      123.45
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 620, "payment": 0, "newBalance": -620 },
+    { "term": 2026100100, "balance": 620, "totalToPay": 1240, "payment": 0, "newBalance": -1240 },
+    { "term": 2026110100, "balance": 1240, "totalToPay": 1860, "payment": 123.45, "newBalance": -1736.55 },
+    { "term": 2026120100, "balance": 1736.55, "totalToPay": 2356.55, "payment": 0, "newBalance": -2356.55 },
+    { "term": 2027010100, "balance": 2356.55, "totalToPay": 2976.55, "payment": 0, "newBalance": -2976.55 },
+    { "term": 2027020100, "balance": 2976.55, "totalToPay": 3596.55, "payment": 0, "newBalance": -3596.55 },
+    { "term": 2027030100, "balance": 3596.55, "totalToPay": 4216.55, "payment": 0, "newBalance": -4216.55 },
+    { "term": 2027040100, "balance": 4216.55, "totalToPay": 4836.55, "payment": 0, "newBalance": -4836.55 },
+    { "term": 2027050100, "balance": 4836.55, "totalToPay": 5456.55, "payment": 0, "newBalance": -5456.55 },
+    { "term": 2027060100, "balance": 5456.55, "totalToPay": 6076.55, "payment": 0, "newBalance": -6076.55 },
+    { "term": 2027070100, "balance": 6076.55, "totalToPay": 6696.55, "payment": 0, "newBalance": -6696.55 },
+    { "term": 2027080100, "balance": 6696.55, "totalToPay": 7316.55, "payment": 0, "newBalance": -7316.55 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1736.55
+   }
+  },
+  {
+   "name": "VAT 24 %, paid ahead on December, terminated in January",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0.24
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [
+    {
+     "term": 202612,
+     "pay": [
+      700
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 620, "payment": 0, "newBalance": -620 },
+    { "term": 2026100100, "balance": 620, "totalToPay": 1240, "payment": 0, "newBalance": -1240 },
+    { "term": 2026110100, "balance": 1240, "totalToPay": 1860, "payment": 0, "newBalance": -1860 },
+    { "term": 2026120100, "balance": 1860, "totalToPay": 2480, "payment": 700, "newBalance": -1780 },
+    { "term": 2027010100, "balance": 1780, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2027020100, "balance": 2400, "totalToPay": 3020, "payment": 0, "newBalance": -3020 },
+    { "term": 2027030100, "balance": 3020, "totalToPay": 3640, "payment": 0, "newBalance": -3640 },
+    { "term": 2027040100, "balance": 3640, "totalToPay": 4260, "payment": 0, "newBalance": -4260 },
+    { "term": 2027050100, "balance": 4260, "totalToPay": 4880, "payment": 0, "newBalance": -4880 },
+    { "term": 2027060100, "balance": 4880, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027070100, "balance": 5500, "totalToPay": 6120, "payment": 0, "newBalance": -6120 },
+    { "term": 2027080100, "balance": 6120, "totalToPay": 6740, "payment": 0, "newBalance": -6740 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 1160
+   }
+  },
+  {
+   "name": "rent 1.200, nothing paid",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 1200,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 1200, "payment": 0, "newBalance": -1200 },
+    { "term": 2026100100, "balance": 1200, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2026110100, "balance": 2400, "totalToPay": 3600, "payment": 0, "newBalance": -3600 },
+    { "term": 2026120100, "balance": 3600, "totalToPay": 4800, "payment": 0, "newBalance": -4800 },
+    { "term": 2027010100, "balance": 4800, "totalToPay": 6000, "payment": 0, "newBalance": -6000 },
+    { "term": 2027020100, "balance": 6000, "totalToPay": 7200, "payment": 0, "newBalance": -7200 },
+    { "term": 2027030100, "balance": 7200, "totalToPay": 8400, "payment": 0, "newBalance": -8400 },
+    { "term": 2027040100, "balance": 8400, "totalToPay": 9600, "payment": 0, "newBalance": -9600 },
+    { "term": 2027050100, "balance": 9600, "totalToPay": 10800, "payment": 0, "newBalance": -10800 },
+    { "term": 2027060100, "balance": 10800, "totalToPay": 12000, "payment": 0, "newBalance": -12000 },
+    { "term": 2027070100, "balance": 12000, "totalToPay": 13200, "payment": 0, "newBalance": -13200 },
+    { "term": 2027080100, "balance": 13200, "totalToPay": 14400, "payment": 0, "newBalance": -14400 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 3600
+   }
+  },
+  {
+   "name": "rent 300, 100 paid each month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 300,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      100
+     ]
+    },
+    {
+     "term": 202610,
+     "pay": [
+      100
+     ]
+    },
+    {
+     "term": 202611,
+     "pay": [
+      100
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 300, "payment": 100, "newBalance": -200 },
+    { "term": 2026100100, "balance": 200, "totalToPay": 500, "payment": 100, "newBalance": -400 },
+    { "term": 2026110100, "balance": 400, "totalToPay": 700, "payment": 100, "newBalance": -600 },
+    { "term": 2026120100, "balance": 600, "totalToPay": 900, "payment": 0, "newBalance": -900 },
+    { "term": 2027010100, "balance": 900, "totalToPay": 1200, "payment": 0, "newBalance": -1200 },
+    { "term": 2027020100, "balance": 1200, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027030100, "balance": 1500, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027040100, "balance": 1800, "totalToPay": 2100, "payment": 0, "newBalance": -2100 },
+    { "term": 2027050100, "balance": 2100, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2027060100, "balance": 2400, "totalToPay": 2700, "payment": 0, "newBalance": -2700 },
+    { "term": 2027070100, "balance": 2700, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027080100, "balance": 3000, "totalToPay": 3300, "payment": 0, "newBalance": -3300 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 600
+   }
+  },
+  {
+   "name": "two payments on September (100 and 150)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      100,
+      150
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 250, "newBalance": -250 },
+    { "term": 2026100100, "balance": 250, "totalToPay": 750, "payment": 0, "newBalance": -750 },
+    { "term": 2026110100, "balance": 750, "totalToPay": 1250, "payment": 0, "newBalance": -1250 },
+    { "term": 2026120100, "balance": 1250, "totalToPay": 1750, "payment": 0, "newBalance": -1750 },
+    { "term": 2027010100, "balance": 1750, "totalToPay": 2250, "payment": 0, "newBalance": -2250 },
+    { "term": 2027020100, "balance": 2250, "totalToPay": 2750, "payment": 0, "newBalance": -2750 },
+    { "term": 2027030100, "balance": 2750, "totalToPay": 3250, "payment": 0, "newBalance": -3250 },
+    { "term": 2027040100, "balance": 3250, "totalToPay": 3750, "payment": 0, "newBalance": -3750 },
+    { "term": 2027050100, "balance": 3750, "totalToPay": 4250, "payment": 0, "newBalance": -4250 },
+    { "term": 2027060100, "balance": 4250, "totalToPay": 4750, "payment": 0, "newBalance": -4750 },
+    { "term": 2027070100, "balance": 4750, "totalToPay": 5250, "payment": 0, "newBalance": -5250 },
+    { "term": 2027080100, "balance": 5250, "totalToPay": 5750, "payment": 0, "newBalance": -5750 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1250
+   }
+  },
+  {
+   "name": "a lease that began in November, nothing paid",
+   "lease": {
+    "begin": "2026-11-01",
+    "end": "2027-10-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [],
+   "rows": [
+    { "term": 2026110100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026120100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027010100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027020100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027030100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027040100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027050100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027060100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027070100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027080100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027090100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027100100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 1,
+    "amount": 500
+   }
+  },
+  {
+   "name": "a lease that began in November, paid in full",
+   "lease": {
+    "begin": "2026-11-01",
+    "end": "2027-10-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026110100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026120100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027010100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027020100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027030100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027040100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027050100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027060100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027070100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027080100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027090100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027100100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "a lease that began in October, October paid 200",
+   "lease": {
+    "begin": "2026-10-01",
+    "end": "2027-09-30",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      200
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 200, "newBalance": -300 },
+    { "term": 2026110100, "balance": 300, "totalToPay": 800, "payment": 0, "newBalance": -800 },
+    { "term": 2026120100, "balance": 800, "totalToPay": 1300, "payment": 0, "newBalance": -1300 },
+    { "term": 2027010100, "balance": 1300, "totalToPay": 1800, "payment": 0, "newBalance": -1800 },
+    { "term": 2027020100, "balance": 1800, "totalToPay": 2300, "payment": 0, "newBalance": -2300 },
+    { "term": 2027030100, "balance": 2300, "totalToPay": 2800, "payment": 0, "newBalance": -2800 },
+    { "term": 2027040100, "balance": 2800, "totalToPay": 3300, "payment": 0, "newBalance": -3300 },
+    { "term": 2027050100, "balance": 3300, "totalToPay": 3800, "payment": 0, "newBalance": -3800 },
+    { "term": 2027060100, "balance": 3800, "totalToPay": 4300, "payment": 0, "newBalance": -4300 },
+    { "term": 2027070100, "balance": 4300, "totalToPay": 4800, "payment": 0, "newBalance": -4800 },
+    { "term": 2027080100, "balance": 4800, "totalToPay": 5300, "payment": 0, "newBalance": -5300 },
+    { "term": 2027090100, "balance": 5300, "totalToPay": 5800, "payment": 0, "newBalance": -5800 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 800
+   }
+  },
+  {
+   "name": "now in December, terminated at the end of the year",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-12-15",
+   "termination": "2026-12-31",
+   "steps": [],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027030100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027040100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027050100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027060100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027070100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 },
+    { "term": 2027080100, "balance": 5500, "totalToPay": 6000, "payment": 0, "newBalance": -6000 }
+   ],
+   "offered": {
+    "months": 4,
+    "amount": 2000
+   }
+  },
+  {
+   "name": "now in January, terminated in April, February paid ahead",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2027-01-31",
+   "termination": "2027-04-30",
+   "steps": [
+    {
+     "term": 202702,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027010100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027020100, "balance": 2500, "totalToPay": 3000, "payment": 500, "newBalance": -2500 },
+    { "term": 2027030100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027040100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027050100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027060100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027070100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027080100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 }
+   ],
+   "offered": {
+    "months": 4,
+    "amount": 2000
+   }
+  },
+  {
+   "name": "the whole lease has come (August), terminated on its last day",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2027-08-20",
+   "termination": "2027-08-31",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      500
+     ]
+    },
+    {
+     "term": 202703,
+     "pay": [
+      250
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 500, "newBalance": 0 },
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026110100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026120100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027010100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027020100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027030100, "balance": 2500, "totalToPay": 3000, "payment": 250, "newBalance": -2750 },
+    { "term": 2027040100, "balance": 2750, "totalToPay": 3250, "payment": 0, "newBalance": -3250 },
+    { "term": 2027050100, "balance": 3250, "totalToPay": 3750, "payment": 0, "newBalance": -3750 },
+    { "term": 2027060100, "balance": 3750, "totalToPay": 4250, "payment": 0, "newBalance": -4250 },
+    { "term": 2027070100, "balance": 4250, "totalToPay": 4750, "payment": 0, "newBalance": -4750 },
+    { "term": 2027080100, "balance": 4750, "totalToPay": 5250, "payment": 0, "newBalance": -5250 }
+   ],
+   "offered": {
+    "months": 11,
+    "amount": 5250
+   }
+  },
+  {
+   "name": "now is the first day of a month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-01",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      400
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 400, "newBalance": -600 },
+    { "term": 2026110100, "balance": 600, "totalToPay": 1100, "payment": 0, "newBalance": -1100 },
+    { "term": 2026120100, "balance": 1100, "totalToPay": 1600, "payment": 0, "newBalance": -1600 },
+    { "term": 2027010100, "balance": 1600, "totalToPay": 2100, "payment": 0, "newBalance": -2100 },
+    { "term": 2027020100, "balance": 2100, "totalToPay": 2600, "payment": 0, "newBalance": -2600 },
+    { "term": 2027030100, "balance": 2600, "totalToPay": 3100, "payment": 0, "newBalance": -3100 },
+    { "term": 2027040100, "balance": 3100, "totalToPay": 3600, "payment": 0, "newBalance": -3600 },
+    { "term": 2027050100, "balance": 3600, "totalToPay": 4100, "payment": 0, "newBalance": -4100 },
+    { "term": 2027060100, "balance": 4100, "totalToPay": 4600, "payment": 0, "newBalance": -4600 },
+    { "term": 2027070100, "balance": 4600, "totalToPay": 5100, "payment": 0, "newBalance": -5100 },
+    { "term": 2027080100, "balance": 5100, "totalToPay": 5600, "payment": 0, "newBalance": -5600 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1100
+   }
+  },
+  {
+   "name": "December and January paid ahead, terminated in January",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2027-01-31",
+   "steps": [
+    {
+     "term": 202612,
+     "pay": [
+      500
+     ]
+    },
+    {
+     "term": 202701,
+     "pay": [
+      500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2026120100, "balance": 1500, "totalToPay": 2000, "payment": 500, "newBalance": -1500 },
+    { "term": 2027010100, "balance": 1500, "totalToPay": 2000, "payment": 500, "newBalance": -1500 },
+    { "term": 2027020100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027030100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027040100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027050100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027060100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027070100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027080100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 }
+   ],
+   "offered": {
+    "months": 1,
+    "amount": 500
+   }
+  },
+  {
+   "name": "September overpaid by 100, October and November unpaid",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      600
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 600, "newBalance": 100 },
+    { "term": 2026100100, "balance": -100, "totalToPay": 400, "payment": 0, "newBalance": -400 },
+    { "term": 2026110100, "balance": 400, "totalToPay": 900, "payment": 0, "newBalance": -900 },
+    { "term": 2026120100, "balance": 900, "totalToPay": 1400, "payment": 0, "newBalance": -1400 },
+    { "term": 2027010100, "balance": 1400, "totalToPay": 1900, "payment": 0, "newBalance": -1900 },
+    { "term": 2027020100, "balance": 1900, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2027030100, "balance": 2400, "totalToPay": 2900, "payment": 0, "newBalance": -2900 },
+    { "term": 2027040100, "balance": 2900, "totalToPay": 3400, "payment": 0, "newBalance": -3400 },
+    { "term": 2027050100, "balance": 3400, "totalToPay": 3900, "payment": 0, "newBalance": -3900 },
+    { "term": 2027060100, "balance": 3900, "totalToPay": 4400, "payment": 0, "newBalance": -4400 },
+    { "term": 2027070100, "balance": 4400, "totalToPay": 4900, "payment": 0, "newBalance": -4900 },
+    { "term": 2027080100, "balance": 4900, "totalToPay": 5400, "payment": 0, "newBalance": -5400 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 900
+   }
+  },
+  {
+   "name": "exactly the three months paid, in one payment on November",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      1500
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 1500, "newBalance": 0 },
+    { "term": 2026120100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027010100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027020100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027030100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027040100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027050100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027060100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027070100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027080100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  },
+  {
+   "name": "a cent short on November (1.499,99)",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "pay": [
+      1499.99
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1500, "payment": 1499.99, "newBalance": -0.009999999999990905 },
+    { "term": 2026120100, "balance": 0.01, "totalToPay": 500.01, "payment": 0, "newBalance": -500.01 },
+    { "term": 2027010100, "balance": 500.01, "totalToPay": 1000.01, "payment": 0, "newBalance": -1000.01 },
+    { "term": 2027020100, "balance": 1000.01, "totalToPay": 1500.01, "payment": 0, "newBalance": -1500.01 },
+    { "term": 2027030100, "balance": 1500.01, "totalToPay": 2000.01, "payment": 0, "newBalance": -2000.01 },
+    { "term": 2027040100, "balance": 2000.01, "totalToPay": 2500.01, "payment": 0, "newBalance": -2500.01 },
+    { "term": 2027050100, "balance": 2500.01, "totalToPay": 3000.01, "payment": 0, "newBalance": -3000.01 },
+    { "term": 2027060100, "balance": 3000.01, "totalToPay": 3500.01, "payment": 0, "newBalance": -3500.01 },
+    { "term": 2027070100, "balance": 3500.01, "totalToPay": 4000.01, "payment": 0, "newBalance": -4000.01 },
+    { "term": 2027080100, "balance": 4000.01, "totalToPay": 4500.01, "payment": 0, "newBalance": -4500.01 }
+   ],
+   "offered": {
+    "months": 1,
+    "amount": 0.01
+   }
+  },
+  {
+   "name": "rent 333.33, September 250.50 paid",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 333.33,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      250.5
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 333.33, "payment": 250.5, "newBalance": -82.82999999999998 },
+    { "term": 2026100100, "balance": 82.83, "totalToPay": 416.16, "payment": 0, "newBalance": -416.16 },
+    { "term": 2026110100, "balance": 416.16, "totalToPay": 749.49, "payment": 0, "newBalance": -749.49 },
+    { "term": 2026120100, "balance": 749.49, "totalToPay": 1082.82, "payment": 0, "newBalance": -1082.82 },
+    { "term": 2027010100, "balance": 1082.82, "totalToPay": 1416.15, "payment": 0, "newBalance": -1416.15 },
+    { "term": 2027020100, "balance": 1416.15, "totalToPay": 1749.48, "payment": 0, "newBalance": -1749.48 },
+    { "term": 2027030100, "balance": 1749.48, "totalToPay": 2082.81, "payment": 0, "newBalance": -2082.81 },
+    { "term": 2027040100, "balance": 2082.81, "totalToPay": 2416.14, "payment": 0, "newBalance": -2416.14 },
+    { "term": 2027050100, "balance": 2416.14, "totalToPay": 2749.47, "payment": 0, "newBalance": -2749.47 },
+    { "term": 2027060100, "balance": 2749.47, "totalToPay": 3082.8, "payment": 0, "newBalance": -3082.8 },
+    { "term": 2027070100, "balance": 3082.8, "totalToPay": 3416.13, "payment": 0, "newBalance": -3416.13 },
+    { "term": 2027080100, "balance": 3416.13, "totalToPay": 3749.46, "payment": 0, "newBalance": -3749.46 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 749.49
+   }
+  },
+  {
+   "name": "a discount equal to the whole bill on September",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "promo": 500
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 0, "payment": 0, "newBalance": 0 },
+    { "term": 2026100100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026110100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026120100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027010100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027020100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027030100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027040100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027050100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 },
+    { "term": 2027060100, "balance": 4000, "totalToPay": 4500, "payment": 0, "newBalance": -4500 },
+    { "term": 2027070100, "balance": 4500, "totalToPay": 5000, "payment": 0, "newBalance": -5000 },
+    { "term": 2027080100, "balance": 5000, "totalToPay": 5500, "payment": 0, "newBalance": -5500 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 1000
+   }
+  },
+  {
+   "name": "a discount equal to the bill and a payment on September",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      100
+     ],
+     "promo": 500
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 0, "payment": 100, "newBalance": 100 },
+    { "term": 2026100100, "balance": -100, "totalToPay": 400, "payment": 0, "newBalance": -400 },
+    { "term": 2026110100, "balance": 400, "totalToPay": 900, "payment": 0, "newBalance": -900 },
+    { "term": 2026120100, "balance": 900, "totalToPay": 1400, "payment": 0, "newBalance": -1400 },
+    { "term": 2027010100, "balance": 1400, "totalToPay": 1900, "payment": 0, "newBalance": -1900 },
+    { "term": 2027020100, "balance": 1900, "totalToPay": 2400, "payment": 0, "newBalance": -2400 },
+    { "term": 2027030100, "balance": 2400, "totalToPay": 2900, "payment": 0, "newBalance": -2900 },
+    { "term": 2027040100, "balance": 2900, "totalToPay": 3400, "payment": 0, "newBalance": -3400 },
+    { "term": 2027050100, "balance": 3400, "totalToPay": 3900, "payment": 0, "newBalance": -3900 },
+    { "term": 2027060100, "balance": 3900, "totalToPay": 4400, "payment": 0, "newBalance": -4400 },
+    { "term": 2027070100, "balance": 4400, "totalToPay": 4900, "payment": 0, "newBalance": -4900 },
+    { "term": 2027080100, "balance": 4900, "totalToPay": 5400, "payment": 0, "newBalance": -5400 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 900
+   }
+  },
+  {
+   "name": "an extra charge of 100 on November, nothing paid",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202611,
+     "extracharge": 100
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2026110100, "balance": 1000, "totalToPay": 1600, "payment": 0, "newBalance": -1600 },
+    { "term": 2026120100, "balance": 1600, "totalToPay": 2100, "payment": 0, "newBalance": -2100 },
+    { "term": 2027010100, "balance": 2100, "totalToPay": 2600, "payment": 0, "newBalance": -2600 },
+    { "term": 2027020100, "balance": 2600, "totalToPay": 3100, "payment": 0, "newBalance": -3100 },
+    { "term": 2027030100, "balance": 3100, "totalToPay": 3600, "payment": 0, "newBalance": -3600 },
+    { "term": 2027040100, "balance": 3600, "totalToPay": 4100, "payment": 0, "newBalance": -4100 },
+    { "term": 2027050100, "balance": 4100, "totalToPay": 4600, "payment": 0, "newBalance": -4600 },
+    { "term": 2027060100, "balance": 4600, "totalToPay": 5100, "payment": 0, "newBalance": -5100 },
+    { "term": 2027070100, "balance": 5100, "totalToPay": 5600, "payment": 0, "newBalance": -5600 },
+    { "term": 2027080100, "balance": 5600, "totalToPay": 6100, "payment": 0, "newBalance": -6100 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1600
+   }
+  },
+  {
+   "name": "a bit of everything",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-11-30",
+   "steps": [
+    {
+     "term": 202609,
+     "pay": [
+      200
+     ]
+    },
+    {
+     "term": 202610,
+     "promo": 50,
+     "extracharge": 25
+    },
+    {
+     "term": 202611,
+     "pay": [
+      100
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 200, "newBalance": -300 },
+    { "term": 2026100100, "balance": 300, "totalToPay": 775, "payment": 0, "newBalance": -775 },
+    { "term": 2026110100, "balance": 775, "totalToPay": 1275, "payment": 100, "newBalance": -1175 },
+    { "term": 2026120100, "balance": 1175, "totalToPay": 1675, "payment": 0, "newBalance": -1675 },
+    { "term": 2027010100, "balance": 1675, "totalToPay": 2175, "payment": 0, "newBalance": -2175 },
+    { "term": 2027020100, "balance": 2175, "totalToPay": 2675, "payment": 0, "newBalance": -2675 },
+    { "term": 2027030100, "balance": 2675, "totalToPay": 3175, "payment": 0, "newBalance": -3175 },
+    { "term": 2027040100, "balance": 3175, "totalToPay": 3675, "payment": 0, "newBalance": -3675 },
+    { "term": 2027050100, "balance": 3675, "totalToPay": 4175, "payment": 0, "newBalance": -4175 },
+    { "term": 2027060100, "balance": 4175, "totalToPay": 4675, "payment": 0, "newBalance": -4675 },
+    { "term": 2027070100, "balance": 4675, "totalToPay": 5175, "payment": 0, "newBalance": -5175 },
+    { "term": 2027080100, "balance": 5175, "totalToPay": 5675, "payment": 0, "newBalance": -5675 }
+   ],
+   "offered": {
+    "months": 3,
+    "amount": 1175
+   }
+  },
+  {
+   "name": "terminated in the past, with a payment on the termination month",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-10-31",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      300
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 300, "newBalance": -700 },
+    { "term": 2026110100, "balance": 700, "totalToPay": 1200, "payment": 0, "newBalance": -1200 },
+    { "term": 2026120100, "balance": 1200, "totalToPay": 1700, "payment": 0, "newBalance": -1700 },
+    { "term": 2027010100, "balance": 1700, "totalToPay": 2200, "payment": 0, "newBalance": -2200 },
+    { "term": 2027020100, "balance": 2200, "totalToPay": 2700, "payment": 0, "newBalance": -2700 },
+    { "term": 2027030100, "balance": 2700, "totalToPay": 3200, "payment": 0, "newBalance": -3200 },
+    { "term": 2027040100, "balance": 3200, "totalToPay": 3700, "payment": 0, "newBalance": -3700 },
+    { "term": 2027050100, "balance": 3700, "totalToPay": 4200, "payment": 0, "newBalance": -4200 },
+    { "term": 2027060100, "balance": 4200, "totalToPay": 4700, "payment": 0, "newBalance": -4700 },
+    { "term": 2027070100, "balance": 4700, "totalToPay": 5200, "payment": 0, "newBalance": -5200 },
+    { "term": 2027080100, "balance": 5200, "totalToPay": 5700, "payment": 0, "newBalance": -5700 }
+   ],
+   "offered": {
+    "months": 2,
+    "amount": 700
+   }
+  },
+  {
+   "name": "terminated in the past, in credit",
+   "lease": {
+    "begin": "2026-09-01",
+    "end": "2027-08-31",
+    "rent": 500,
+    "vat": 0
+   },
+   "now": "2026-11-30",
+   "termination": "2026-10-31",
+   "steps": [
+    {
+     "term": 202610,
+     "pay": [
+      2000
+     ]
+    }
+   ],
+   "rows": [
+    { "term": 2026090100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2026100100, "balance": 500, "totalToPay": 1000, "payment": 2000, "newBalance": 1000 },
+    { "term": 2026110100, "balance": -1000, "totalToPay": -500, "payment": 0, "newBalance": 500 },
+    { "term": 2026120100, "balance": -500, "totalToPay": 0, "payment": 0, "newBalance": 0 },
+    { "term": 2027010100, "balance": 0, "totalToPay": 500, "payment": 0, "newBalance": -500 },
+    { "term": 2027020100, "balance": 500, "totalToPay": 1000, "payment": 0, "newBalance": -1000 },
+    { "term": 2027030100, "balance": 1000, "totalToPay": 1500, "payment": 0, "newBalance": -1500 },
+    { "term": 2027040100, "balance": 1500, "totalToPay": 2000, "payment": 0, "newBalance": -2000 },
+    { "term": 2027050100, "balance": 2000, "totalToPay": 2500, "payment": 0, "newBalance": -2500 },
+    { "term": 2027060100, "balance": 2500, "totalToPay": 3000, "payment": 0, "newBalance": -3000 },
+    { "term": 2027070100, "balance": 3000, "totalToPay": 3500, "payment": 0, "newBalance": -3500 },
+    { "term": 2027080100, "balance": 3500, "totalToPay": 4000, "payment": 0, "newBalance": -4000 }
+   ],
+   "offered": {
+    "months": 0,
+    "amount": 0
+   }
+  }
+ ]
+}

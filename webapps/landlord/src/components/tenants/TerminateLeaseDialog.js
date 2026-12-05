@@ -15,7 +15,6 @@ import {
 import moment from 'moment';
 import {
   fetchTenantRents,
-  payRent,
   QueryKeys,
   updateTenant
 } from '../../utils/restcalls';
@@ -43,10 +42,6 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
   const queryClient = useQueryClient();
   const formRef = useRef();
   const [writeOff, setWriteOff] = useState(false);
-  // What this window remembers between two presses of «Τερματισμός»: the tenant it
-  // has written off for, and the version its last write-off left that tenant at
-  // (utils/leaseArrears terminateLease says why).
-  const memory = useRef({ wroteOffFor: null, version: null });
   const formatNumber = useFormatNumber();
   const fmt = (n) => formatNumber(Number(n) || 0, 'currency', 2);
 
@@ -112,12 +107,10 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
   }, [tenantId]);
 
   // Closed by ANY route — «Ακύρωση», a finished termination, Esc, the ✕ — the window
-  // forgets what it remembered and unticks the box. Esc and ✕ go straight to the
-  // parent's setter and never reach handleClose below.
+  // unticks the box. Esc and ✕ go straight to the parent's setter and never reach
+  // handleClose below.
   useEffect(() => {
     if (!open) {
-      memory.current.wroteOffFor = null;
-      memory.current.version = null;
       setWriteOff(false);
     }
   }, [open]);
@@ -241,8 +234,8 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
       guarantyPayback: tenantPart.guarantyPayback || 0
     };
 
-    // The server refuses a refund above the deposit, but only after the write-offs
-    // below have been saved: say so before anything is sent.
+    // The server refuses a refund above the deposit: say so here, in Greek, before
+    // anything is sent.
     if (refundAboveDeposit(updatedTenant.guarantyPayback, tenant?.guaranty)) {
       return toast.error(
         t(
@@ -256,30 +249,18 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
     }
 
     try {
-      // Write off first when the box is ticked, then terminate — one request per
-      // unpaid month, each from a fresh read of the ledger, and every request sent
-      // at the version this window knows the tenant at (utils/leaseArrears
-      // terminateLease).
+      // ONE request. With the box ticked it asks the server to write off, in the same
+      // step, what the months that have come leave unpaid (utils/leaseArrears
+      // terminateLease): nothing is written unless the termination is accepted.
       await terminateLease({
         tenant: updatedTenant,
         writeOff: writeOff && outstanding.keptAmount > 0,
-        cutYearMonth: Number(
-          moment(tenantPart.terminationDate).format('YYYYMM')
-        ),
-        nowYearMonth: outstanding.nowYearMonth,
-        note: t('Written off on lease termination'),
-        memory: memory.current,
-        io: {
-          readLedger: () => fetchTenantRents(tenant._id),
-          record: payRent,
-          terminate: (body) => terminateMutation.mutateAsync(body)
-        }
+        io: { terminate: (body) => terminateMutation.mutateAsync(body) }
       });
       handleClose();
     } catch (error) {
-      // Write-offs recorded before the failure are on the ledger. Refresh what this
-      // window (and the rents page behind it) shows, so a second attempt is made on
-      // the figures as they now stand and not on the ones from before it.
+      // Nothing was saved. Refresh what this window (and the rents page behind it)
+      // shows, so a second attempt is made on the figures as they now stand.
       queryClient.invalidateQueries({ queryKey: [QueryKeys.RENTS] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.DASHBOARD] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.TENANTS] });
@@ -298,12 +279,9 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
         case 403:
           return toast.error(t('You are not allowed to update the tenant'));
         case 409:
-          // A 409 here is the optimistic lock, from a write-off or from the
-          // termination: the tenant's version is not the one this window knows. It
-          // was saved somewhere else since — or a write-off of this window was saved
-          // without the window learning the version it left (its answer never
-          // arrived, or named none); reloading is right in every case. (A date
-          // outside the lease is a 422 and shows the server's own text above; it
+          // A 409 here is the optimistic lock: the tenant's version is not the one this
+          // window knows — it was saved somewhere else since; reloading is right. (A
+          // date outside the lease is a 422 and shows the server's own text above; it
           // used to be a 409, hence the old message here.)
           return toast.error(
             t(
@@ -320,10 +298,8 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
     <ResponsiveDialog
       open={!!open}
       setOpen={setOpen}
-      // «Σε εξέλιξη» from the first write-off to the end, not only while the
-      // termination itself is sent: with the buttons still there, a second press
-      // started a second run, and «Ακύρωση» closed the window while the first went
-      // on to terminate the lease unseen.
+      // «Σε εξέλιξη» while the request is on its way: with the buttons still there, a
+      // second press would send a second one.
       isLoading={isSubmitting || terminateMutation.isPending}
       renderHeader={() => t('Terminate a lease')}
       renderContent={() => (

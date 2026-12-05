@@ -144,7 +144,10 @@ export function toRentData(
   Object.assign(
     rentToReturn,
     rent.discounts
-      .filter((discount: AnyRecord) => discount.origin === 'settlement')
+      .filter(
+        (discount: AnyRecord) =>
+          discount.origin === 'settlement' || discount.origin === 'writeoff'
+      )
       .reduce(
         (acc: AnyRecord, discount: AnyRecord) => {
           return {
@@ -606,7 +609,8 @@ export function toOccupantData(inputOccupant: AnyRecord): AnyRecord {
               (payment: AnyRecord) => payment.amount > 0
             )) ||
           rent.discounts.some(
-            (discount: AnyRecord) => discount.origin === 'settlement'
+            (discount: AnyRecord) =>
+              discount.origin === 'settlement' || discount.origin === 'writeoff'
           )
       )
     : false;

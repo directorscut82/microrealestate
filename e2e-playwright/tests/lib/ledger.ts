@@ -2,6 +2,7 @@ import { APIRequestContext, expect, Page } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import path from 'path';
 import { LeaseSeed, makeValidGreekAFM } from './api';
+import { mongoExec } from './mongoExec';
 
 /**
  * Shared plumbing for the specs that follow money through the rent ledger as the
@@ -326,10 +327,28 @@ export async function removeLedgerFixtures(
       `${GATEWAY}/api/v2/tenants/${tenants.map((t) => t._id).join(',')}`,
       { headers: auth(seed) }
     );
-    expect(
-      r.status(),
-      `delete tenants ${tenants.map((t) => t.name).join(', ')}: ${await r.text().catch(() => '')}`
-    ).toBe(200);
+    if (
+      r.status() === 422 &&
+      /some rents have been paid/.test(await r.text())
+    ) {
+      // A write-off made by a termination is the server's own entry: a payment save above
+      // cannot clear it (nor can any other save), and the API keeps a tenant whose months
+      // hold one. These are this run's own fixtures, found by exact name in the test
+      // organisation: take them out of the database by id.
+      const ids = tenants.map((t) => `ObjectId("${t._id}")`).join(',');
+      const removed = mongoExec(
+        `print(db.occupants.deleteMany({_id: {$in: [${ids}]}}).deletedCount)`
+      );
+      expect(
+        removed,
+        `delete tenants ${tenants.map((t) => t.name).join(', ')} that hold a write-off (by id; needs the lab's or the NAS's mongo)`
+      ).toBe(String(tenants.length));
+    } else {
+      expect(
+        r.status(),
+        `delete tenants ${tenants.map((t) => t.name).join(', ')}: ${await r.text().catch(() => '')}`
+      ).toBe(200);
+    }
   }
 
   const buildings = (await listOf(request, seed, 'buildings')).filter((b) =>
@@ -433,6 +452,27 @@ export async function payByApi(
     r.status(),
     `payment of ${amount} on ${month.ym}: ${await r.text().catch(() => '')}`
   ).toBe(200);
+}
+
+/**
+ * One month's payment request exactly as the payment window or an API caller sends it:
+ * `body` is added to `{ _id, month, year }` (payments, a month-level `promo` …). Answers
+ * the response so a spec can look at a refusal.
+ */
+export async function saveMonthByApi(
+  request: APIRequestContext,
+  seed: LeaseSeed,
+  tenantId: string,
+  month: MonthRef,
+  body: Record<string, unknown>
+) {
+  return request.patch(
+    `${GATEWAY}/api/v2/rents/payment/${tenantId}/${month.term}`,
+    {
+      headers: auth(seed),
+      data: { _id: tenantId, month: month.month, year: month.year, ...body }
+    }
+  );
 }
 
 /** What the building's own «Χρεώσεις» table is built from: who is charged what, for a month. */

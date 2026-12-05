@@ -530,10 +530,12 @@ test('«refund above the deposit»: nothing is sent, the toast says why, and the
   ).toBe(200);
   await expect(dialog).toBeHidden({ timeout: 60_000 });
 
-  // Each month that has come was written off once, and the termination came last.
-  const writeOffs = patches.filter((u) => u.includes('/rents/payment/'));
-  expect(writeOffs, 'one write-off per month').toHaveLength(MONTHS_BACK + 1);
-  expect(new Set(writeOffs).size, 'no month twice').toBe(writeOffs.length);
+  // The write-off is the server's own step of the termination: the second press sent ONE
+  // request, the termination, and no payment request at all.
+  expect(
+    patches.filter((u) => u.includes('/rents/payment/')),
+    'no payment request'
+  ).toEqual([]);
   expect(
     patches.filter((u) => u.includes('/tenants/')),
     'one termination'

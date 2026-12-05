@@ -250,37 +250,68 @@ be a debt, and a row could be read on its own:
   (`webapps/landlord/src/utils/leaseArrears.js`). Reading each row on its own
   offered to write off money already received. What stays unpaid is read from the
   months that stay, and from nothing else: a credit or a payment on a month the
-  termination deletes pays for nothing that is kept. The write-off reads the ledger
-  again before each month (`nextWriteOff`), never asks for more than that month's
-  total still shows, and writes nothing when a month after the termination carries
-  something the server will not delete — a payment, a discount, an extra charge or
-  a note (`recordedAfterTermination`, the mirror of `contract.ts` `_isPayment`).
-  Only the months that have come count (those up to the browser's own calendar
-  month; owner, 29/11/2026): what each month that stays leaves unpaid is worked out
-  over ALL the months that stay with all the money recorded on them (a payment on a
-  month that has not come still pays the older ones: the ledger carries their debt
-  into it), and only then the write-off, the first line and the offer take the months
-  up to today from that result; the months between today and a termination dated in
-  the future keep their bills. A refund above the deposit is checked before the first
-  write-off and refused in the window with the server's own sentence
-  (`refundAboveDeposit`). The server can still refuse a termination for another
-  reason AFTER the write-offs have landed: a termination date on the lease's very
-  first day, say, which the contract does not take (measured 30/11/2026: first press =
-  one write-off + 422, second press with the next day = 200 and no write-off). The
-  write-offs stay, the window then shows the ledger as it stands, and a second press,
-  with the reason put right, terminates (`terminateLease`). Every
-  request of the run — each write-off and the termination — is sent at the version
-  this window knows the tenant at (the copy it holds, then what each confirmed
-  write-off left), and the server refuses one that names a version which is not
-  the tenant's. So a save from another window that moves the tenant's version, at
-  any point of the run, stops it (409, «Ο ενοικιαστής τροποποιήθηκε από άλλο
-  παράθυρο…»; also shown when a write-off of this window was saved and its answer
-  never arrived) instead of being overwritten by the termination, which saves the
-  whole tenant the window holds. Two limits, both older than this: a save that
-  does not move the version (archiving, the marks of the lease-expiry notices) is
-  not seen; and a tenant stored WITHOUT a version cannot pin its first write-off
-  (the app creates no such tenant; on the production database of 22/11 none of the
-  125 tenants that belong to an organisation is one).
+  termination deletes pays for nothing that is kept. Only the months that have come
+  count (those up to the browser's own calendar month; owner, 29/11/2026): what each
+  month that stays leaves unpaid is worked out over ALL the months that stay with all
+  the money recorded on them (a payment on a month that has not come still pays the
+  older ones: the ledger carries their debt into it), and only then the first line
+  and the offer take the months up to today from that result; the months between
+  today and a termination dated in the future keep their bills. A refund above the
+  deposit is refused in the window with the server's own sentence
+  (`refundAboveDeposit`) before anything is sent.
+  **The write-off is the server's own entry, made in the same step as the
+  termination** (order T1b, 30/11/2026). The window used to write it off from the
+  browser, as the month's settlement discount, one payment request per month, and
+  then terminate with another request; every payment save REPLACES a month's
+  settlement discount, so a write-off wiped the month's earlier discount and extra
+  charge, or was merged into a payment's discount (after which every save of the
+  month was refused), a later payment removed it, and a termination refused after
+  the first write-off left a running lease with months written off. Now the
+  termination request carries `writeOffUnpaid: true` (a strict boolean, with a
+  termination date) and `occupantmanager.update` writes the debt off in memory, after
+  every check it has and before its one versioned save (`writeoff.ts`:
+  `writeOffsAtTermination` is the window's arithmetic ported — the total left unpaid
+  by the months up to the organisation's month — and `applyWriteOffs` writes it
+  oldest month first, each month for what it still shows unpaid, through `payTerm`
+  with the month's own stored settlements so the later months follow). Each is ONE
+  discount line of its own origin `writeoff`, net of VAT as a settlement line is,
+  with the Greek description the window used to write; a month that already holds
+  one gets another line, never a merge. (On a VAT lease a gross amount that no net
+  amount in cents reaches gets a second line of a cent or two, so a month ends owing
+  exactly nothing — at the rates in use; see the last limit below.) Every reader of a settlement discount reads a write-off
+  the same way (totals, VAT, the replay of a stored month, `_isPayment` and the
+  guards on recorded money, the answer's `promo` / `notepromo`, the accounting notes,
+  `hasPayments`, the delete guard); the VAT line of a write-off is a settlement VAT
+  line. One thing is NOT the same: the payment save (`_updateByTerm`) carries a
+  month's stored write-offs over unchanged and neither creates, replaces nor removes
+  one. A termination the server refuses writes nothing
+  (nothing is saved but by the one `__v`-guarded write: 409 when the tenant was
+  saved elsewhere since the window read it, «Ο ενοικιαστής τροποποιήθηκε από άλλο
+  παράθυρο…»), and a retry of the same request finds nothing unpaid and adds
+  nothing. Consequence: a tenant whose ledger holds a write-off cannot be emptied by
+  a payment save, so `DELETE /tenants` refuses it like any recorded money (archive
+  it); the e2e fixtures' clean-up takes such a tenant out by id. A month written off
+  before T1b keeps its settlement line.
+
+  **Known limits of the write-off at termination** (accepted, not fixed — only edge
+  cases that matter are):
+  - The discount cap is untouched: a payment save holds the discounts of its
+    payments to the month's STORED total, and a write-off brings that total down to
+    what was paid. A month whose payment is smaller than the discount on it — a
+    payment of 50 with a discount of 100, say — is therefore refused on every later
+    save of it («Total promo (100) cannot exceed rent grand total of 50»); a month
+    whose payment is at least its discount, like example f's September (payment 200,
+    discount 100, extra charge 50, write-off 250: stored total 200), saves unchanged.
+  - A window opened before midnight on the last day of a month and pressed after it
+    writes off the new month too: the server counts the months that have come at the
+    press, the window counted at the opening.
+  - On a VAT lease a write-off of two lines (a gross amount that no single net
+    amount in cents reaches) shows on the rents page a discount one cent more than
+    the ledger took off (the row's `promo` is the sum of the nets times 1 + rate,
+    rounded once), while the ledger itself is exact.
+  - At a VAT rate of 100 % an odd last cent has no line that can take it and stays
+    owed (the answer does not say so). At 6 %, 13 % and 24 % every amount from 0,01
+    to 2.000,00 is written exactly.
 - «Έξπρες εξόφληση» offers, and the server records, what the month still needs
   after a carried credit (`utils/expressOwed.js`, `rentmanager._expressNetOwed`).
 - The payment window lists what is still owed after the carried credit and after
