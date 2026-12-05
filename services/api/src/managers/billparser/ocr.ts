@@ -13,7 +13,9 @@
  * createInstance re-pays the ~175MB/2s cost and must be avoided.
  */
 import { logger } from '@microrealestate/common';
+import { num } from '../../utils/greektext.js';
 import { readFileSync } from 'fs';
+import { refusal } from '../../utils/refusal.js';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
@@ -406,8 +408,9 @@ async function _ocrImageInner(buffer: Buffer): Promise<string> {
   // the raw RGBA buffer can't blow the container; JPEG keeps the 30MP cap.
   const maxPx = effectiveMaxPixels(meta.format);
   if (px > maxPx) {
-    throw new Error(
-      `Image too large to OCR (${meta.width}×${meta.height}, ${(px / 1e6).toFixed(0)}MP > ${(maxPx / 1e6).toFixed(0)}MP cap for ${meta.format || 'image'}). Downscale and retry.`
+    throw refusal(
+      `Η φωτογραφία είναι πολύ μεγάλη για ανάγνωση (${num(px / 1e6, 0)} MP, έως ${num(maxPx / 1e6, 0)} MP). Μειώστε την ανάλυση και δοκιμάστε ξανά.`,
+      422
     );
   }
 

@@ -198,7 +198,10 @@ export async function confirm(req: Req, res: Res): Promise<void> {
         409
       );
     }
-    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal(
+      'Η ειδοποίηση δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
+      404
+    );
   }
   // kind:'notice' items carry no parsed bill — running them through the
   // confirmBills pipeline would insert a garbage Bill. Dismiss is the only
@@ -398,7 +401,10 @@ export async function dismiss(req: Req, res: Res): Promise<void> {
     { $set: { status: 'dismissed', updatedDate: new Date() } }
   );
   if (!updated.matchedCount) {
-    throw refusal('Το στοιχείο εισερχομένων δεν βρέθηκε', 404);
+    throw refusal(
+      'Η ειδοποίηση δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
+      404
+    );
   }
   res.json({ ok: true });
 }

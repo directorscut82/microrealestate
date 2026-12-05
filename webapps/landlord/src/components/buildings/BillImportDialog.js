@@ -189,7 +189,9 @@ function ResultCard({
           <LuFileWarning className="size-5 text-destructive shrink-0 mt-0.5" />
           <div className="min-w-0">
             <div className="font-medium text-sm">{result.filename}</div>
-            <div className="text-sm text-destructive">{result.error}</div>
+            <div className="text-sm text-destructive">
+              {markedText(result) || t('Unreadable')}
+            </div>
           </div>
         </div>
 
@@ -643,8 +645,9 @@ function ResultCard({
                 <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
                 <span>
                   {t(
-                    'The expense starts in {{start}} but this bill is for {{bill}} — it will not appear on that month’s statement.',
+                    'The expense «{{expense}}» starts in {{start}}, but this bill is for {{bill}}, so it will not be charged to anyone.',
                     {
+                      expense: targetExpense.name,
                       start: termMonthYearAccusative(
                         targetExpense.startTerm,
                         lang
@@ -1079,18 +1082,10 @@ export default function BillImportDialog({ open, setOpen, building }) {
       setState('preview');
     } catch (error) {
       console.error('Bill parse error:', error);
-      // SHOW THE SERVER'S MESSAGE. It returns {status, message} on every rejection and
-      // the messages are specific and already Greek — «Ο συνολικός όγκος των αρχείων
-      // υπερβαίνει τα 45MB. Ανεβάστε λιγότερα αρχεία τη φορά.», «Only PDF or image
-      // files allowed», «Invalid file content: <name>». This catch discarded all of
-      // them for one generic sentence that also says PDF on the dialog built for
-      // photographs, so a landlord whose batch was too large was told the parse failed
-      // and reasonably retried the identical batch. ImportE9Dialog in this same
-      // directory has always read it (ImportE9Dialog.js:192).
-      const serverMessage = error?.response?.data?.message;
+      // Only a text the server marked as Greek is shown; any other has the words below.
       const status = error?.response?.status;
       toast.error(
-        serverMessage ||
+        greekReasonOf(error, { statuses: [403, 413, 422, 429] }) ||
           (status === 413
             ? t('The files are too large — upload fewer at a time')
             : status === 504
@@ -1354,17 +1349,21 @@ export default function BillImportDialog({ open, setOpen, building }) {
           )
         );
         // Why, when the server marked its reason as written in Greek: one line per
-        // distinct reason. Any other (the 409 duplicate, a database sentence) stays
+        // distinct reason. Any other (a database sentence) stays
         // out, the count above covers them.
         new Set(
           saveFailures.map((row) => markedText(row)).filter(Boolean)
         ).forEach((reason) => toast.error(reason));
       } else if (chargeFailures.length > 0) {
         toast.warning(
-          t(
-            'Bills saved. {{failed}} could not charge tenants — charge them from the building statement.',
-            { failed: chargeFailures.length }
-          )
+          rows.length === 1
+            ? t(
+                'The bill was recorded, but it was not charged to the tenants. Charge it from the building’s Monthly entry.'
+              )
+            : t(
+                'The bills were recorded, but {{count}} were not charged to the tenants. Charge them from the building’s Monthly entry.',
+                { count: chargeFailures.length }
+              )
         );
       } else {
         toast.success(

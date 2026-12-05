@@ -213,7 +213,7 @@ describe('checkBillsDue', () => {
     });
     await checkBillsDue(deps);
     expect(pushed).toHaveLength(1);
-    expect(pushed[0].message).toContain('έληξε πριν 3');
+    expect(pushed[0].message).toContain('έληξε πριν από 3');
     expect(pushed[0].dedupeKey).toBe('bill-due:od:-3');
   });
 
@@ -337,7 +337,7 @@ describe('checkUnpaidRentsMonthly', () => {
       pushed[0].message.indexOf('ΑΛΦΑ')
     );
     expect(pushed[0].message).not.toContain('ΓΑΜΑ');
-    expect(pushed[0].message).toContain(': 2 —');
+    expect(pushed[0].message).toContain('(2 ενοικιαστές):');
   });
 
   test('uses the GENITIVE Greek month («Ιουνίου», not «Ιούνιος»)', async () => {
@@ -392,7 +392,7 @@ describe('checkUnpaidRentsMonthly', () => {
     expect(pushed[0].message).toContain('ΚΑΛΟ');
     expect(pushed[0].message).not.toContain('ΧΑΛΑΣΜΕΝΟ');
     expect(pushed[0].message).not.toMatch(/NaN|undefined/);
-    expect(pushed[0].message).toContain(': 1 —');
+    expect(pushed[0].message).toContain('(1 ενοικιαστής):');
   });
 
   test('caps the name list at 10 and appends the remainder count', async () => {
@@ -409,7 +409,7 @@ describe('checkUnpaidRentsMonthly', () => {
       findTenants: jest.fn(async () => many)
     });
     await checkUnpaidRentsMonthly(deps);
-    expect(pushed[0].message).toContain(': 13 —');
+    expect(pushed[0].message).toContain('(13 ενοικιαστές):');
     expect(pushed[0].message).toContain('και άλλοι 3');
   });
 
@@ -637,7 +637,7 @@ describe('checkInboxTtl', () => {
     const byId = Object.fromEntries(
       pushed.map((p) => [p.dedupeKey, p.message])
     );
-    expect(byId['inbox-ttl:lease']).toContain('Μισθωτήριο');
+    expect(byId['inbox-ttl:lease']).toContain('Το μισθωτήριο');
     expect(byId['inbox-ttl:lease']).not.toContain('Λογαριασμός');
     expect(byId['inbox-ttl:e9']).toContain('Ε9');
     expect(byId['inbox-ttl:e9']).not.toContain('Λογαριασμός');

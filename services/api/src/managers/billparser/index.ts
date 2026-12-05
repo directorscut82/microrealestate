@@ -1,4 +1,5 @@
 import { logger, ServiceError } from '@microrealestate/common';
+import { refusal } from '../../utils/refusal.js';
 import type { BillParseResult, PartialBillFields } from './types.js';
 import { isValidRF } from './matching.js';
 import { parseDehBill } from './deh.js';
@@ -95,10 +96,7 @@ export async function extractTextFromPdf(buffer: Buffer): Promise<string> {
   } catch (err: any) {
     if (err instanceof ServiceError) throw err;
     logger.warn(`Bill PDF parse failed: ${err?.message || err}`);
-    throw new ServiceError(
-      `Could not parse bill PDF: ${err?.message || 'invalid PDF structure'}`,
-      422
-    );
+    throw refusal('Το αρχείο PDF δεν ανοίγει.', 422);
   }
 }
 

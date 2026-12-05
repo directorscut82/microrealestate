@@ -93,7 +93,7 @@ describe('confirmBills: a failed row carries the mark of the error it holds', ()
     expect(row).toStrictEqual({
       saveFailed: true,
       status: 404,
-      error: 'Το κτίριο b-missing δεν βρέθηκε',
+      error: 'Το κτίριο δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
       el: true
     });
   });

@@ -6,6 +6,7 @@ import {
   pushNotice
 } from './noticeHelpers.js';
 import moment from 'moment';
+import { dmy, num } from '../utils/greektext.js';
 import { toRentData } from '../managers/frontdata.js';
 
 // Daily notice scans — the conditions the landlord asked to be PUSHED (bell +
@@ -208,7 +209,7 @@ export async function checkBillsDue(
       const message =
         days >= 0
           ? `💶 Λογαριασμός ${label} λήγει ${days === 0 ? 'σήμερα' : `σε ${days} ημέρ${days === 1 ? 'α' : 'ες'}`}: ${_eur(outstanding)}${where}`
-          : `🔴 Λογαριασμός ${label} έληξε πριν ${-days} ημέρες — εκκρεμεί ${_eur(outstanding)}${where}`;
+          : `🔴 Λογαριασμός ${label} έληξε πριν από ${-days} ημέρες: εκκρεμούν ${_eur(outstanding)}${where}`;
       const r = await push(
         {
           realmId: String(bill.realmId),
@@ -305,7 +306,7 @@ export async function checkUnpaidRentsMonthly(
       const more = rows.length - shown.length;
       const monthName = GREEK_MONTHS_GENITIVE[utcNow.month()];
       const list = shown.map((r) => `${r.name} (${_eur(r.due)})`).join(', ');
-      const message = `⏱ Απλήρωτα ενοίκια ${monthName} ${utcNow.year()}: ${rows.length} — ${list}${more > 0 ? ` … και άλλοι ${more}` : ''}`;
+      const message = `⏱ Απλήρωτα ενοίκια ${monthName} ${utcNow.year()} (${num(rows.length, 0)} ${rows.length === 1 ? 'ενοικιαστής' : 'ενοικιαστές'}): ${list}${more > 0 ? ` … και άλλοι ${more}` : ''}`;
       const r = await push(
         {
           realmId,
@@ -390,7 +391,7 @@ export async function checkDepositsUnreturned(
       if (held <= 0) continue;
       const daysPast = -_daysUntil(now, new Date(effectiveEnd));
       if (!DEPOSIT_WINDOWS.includes(daysPast)) continue;
-      const message = `💰 Εγγύηση δεν έχει επιστραφεί: ${tenant.name} — ${_eur(held)}, μίσθωση έληξε ${moment.utc(effectiveEnd).format('DD/MM/YYYY')}`;
+      const message = `💰 Η εγγύηση δεν έχει επιστραφεί: ${tenant.name}, ${_eur(held)}. Η μίσθωση έληξε στις ${moment.utc(effectiveEnd).format('DD/MM/YYYY')}.`;
       const r = await push(
         {
           realmId: String(tenant.realmId),
@@ -462,7 +463,7 @@ export async function checkHoldoverLeases(
       if (!tenant.endDate) continue;
       const daysPast = -_daysUntil(now, new Date(tenant.endDate));
       if (!HOLDOVER_WINDOWS.includes(daysPast)) continue;
-      const message = `⚠️ Μίσθωση έληξε πριν ${daysPast} ημέρες χωρίς ενέργεια (λήξη ή παράταση): ${tenant.name}`;
+      const message = `⚠️ Η μίσθωση του ενοικιαστή ${tenant.name} έληξε πριν από ${daysPast} ημέρες, χωρίς τερματισμό ή επέκταση.`;
       const r = await push(
         {
           realmId: String(tenant.realmId),
@@ -529,11 +530,11 @@ export async function checkInboxTtl(
       // μισθωτήριο row would send them looking for a bill that never existed.
       const label =
         item.kind === 'leaseImport'
-          ? 'Μισθωτήριο'
+          ? 'Το μισθωτήριο'
           : item.kind === 'e9Import'
-            ? 'Ε9'
-            : 'Λογαριασμός';
-      const message = `🗑 ${label} στο κουδούνι θα διαγραφεί αυτόματα σε ~${30 - INBOX_TTL_WARN_AGE_DAYS} ημέρες (εκκρεμεί από ${moment.utc(item.createdDate).format('DD/MM')})`;
+            ? 'Το Ε9'
+            : 'Ο λογαριασμός';
+      const message = `🗑 ${label} θα διαγραφεί αυτόματα από τις ειδοποιήσεις σε περίπου ${30 - INBOX_TTL_WARN_AGE_DAYS} ημέρες (εκκρεμεί από ${dmy(item.createdDate)}).`;
       const r = await push(
         {
           realmId: String(item.realmId),

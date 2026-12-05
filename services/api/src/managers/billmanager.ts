@@ -29,7 +29,8 @@ import {
 import { validateObjectId } from '../validators.js';
 import { orgNow } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
-import { euro } from '../utils/greektext.js';
+import { euro, monthYearAccusative } from '../utils/greektext.js';
+import { nameForText } from '../utils/nameForText.js';
 import axios from 'axios';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -705,7 +706,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         `parseBillPdf threw for ${file.originalname}: ${err?.message || err}`
       );
       results.push({
-        filename: file.originalname,
+        filename: nameForText(file.originalname),
         success: false,
         error: err?.message || 'Αποτυχία ανάλυσης λογαριασμού',
         // Greek when the error says so, or when the literal Greek fallback is what is sent
@@ -783,9 +784,11 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         }
       }
       results.push({
-        filename: file.originalname,
+        filename: nameForText(file.originalname),
         success: false,
         error: parseResult.error,
+        // every text a parser returns is Greek the api wrote (billparser/*.ts)
+        el: true,
         detectedProvider: (parseResult as any).detectedProvider,
         partial,
         // The already-configured expense this failed bill belongs to, if any.
@@ -906,7 +909,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     // structured strong keys. We do NOT persist a pre-built element bag — a
     // stored snapshot would be a lossy partial (no `tokens`) and go stale.
     results.push({
-      filename: file.originalname,
+      filename: nameForText(file.originalname),
       success: true,
       parsed: {
         provider: bill.provider,
@@ -1059,7 +1062,10 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         realmId
       }).lean();
       if (!building) {
-        throw refusal(`Το κτίριο ${buildingId} δεν βρέθηκε`, 404);
+        throw refusal(
+          'Το κτίριο δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
+          404
+        );
       }
 
       // Verify expense exists on this building
@@ -1111,6 +1117,12 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // floating-point dust.
       const _ta = Number(totalAmount);
       if (!Number.isFinite(_ta) || _ta <= 0.005) {
+        if (Number.isFinite(_ta)) {
+          throw refusal(
+            `Το ποσό του λογαριασμού είναι ${euro(_ta)}, γι' αυτό δεν μπορεί να καταχωρηθεί.`,
+            422
+          );
+        }
         throw new ServiceError(
           `Bill totalAmount must be a positive number (got ${totalAmount})`,
           422
@@ -1152,8 +1164,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           );
         }
         if (_ca > 1_000_000) {
-          throw new ServiceError(
-            `Bill chargeableAmount is implausibly large (got ${chargeableAmount}); check for an OCR misread`,
+          throw refusal(
+            `Το ποσό του λογαριασμού (${euro(_ca)}) ξεπερνά τα 1.000.000,00 €. Ελέγξτε μήπως διαβάστηκε λάθος.`,
             422
           );
         }
@@ -1475,8 +1487,13 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         } catch (err: any) {
           // Duplicate-key on the unique index → a proper 409.
           if (err && err.code === 11000) {
-            throw new ServiceError(
-              'A bill already exists for this period. Use replaceExisting:true to overwrite.',
+            // The STORED name of the expense (the one `expenseExists` found), not the
+            // client's `expenseName`.
+            const storedName = (building as any).expenses?.find(
+              (e: any) => String(e._id) === expenseId
+            )?.name;
+            throw refusal(
+              `Η δαπάνη «${storedName}» έχει ήδη λογαριασμό για τον ${monthYearAccusative(term)}.`,
               409
             );
           }

@@ -16,6 +16,7 @@ import express from 'express';
 import multer from 'multer';
 import { logger } from '@microrealestate/common';
 import { parseImportedPdf } from './managers/pdfimportmanager.js';
+import { nameForText } from './utils/nameForText.js';
 import { refusal } from './utils/refusal.js';
 
 // Simple in-memory rate limiter for upload endpoints (no external dep)
@@ -50,15 +51,7 @@ if (typeof (_uploadRateLimitsGcTimer as any).unref === 'function') {
   (_uploadRateLimitsGcTimer as any).unref();
 }
 
-// multer hands a file's name over as Latin-1 bytes, so a Greek name arrives as
-// mojibake. Only for the texts of refusals: the name that is stored or read
-// elsewhere is left as it came.
-export function nameForText(name: unknown): string {
-  const s = String(name ?? '');
-  if (/[\u0100-\uffff]/.test(s)) return s;
-  const decoded = Buffer.from(s, 'latin1').toString('utf8');
-  return decoded.includes('\uFFFD') ? s : decoded;
-}
+export { nameForText };
 
 function uploadRateLimit(req: any, res: any, next: any) {
   // L12: assert realm presence before keying. A missing realm would
@@ -537,6 +530,18 @@ export default function routes(): express.Router {
         : err
     );
 
+  // Four arguments, so express treats it as an error handler of the route. multer's
+  // text for a file above the limit is English: say it in Greek, with the status it had.
+  const billFileTooBig = (err: any, _req: any, _res: any, next: any) =>
+    next(
+      err?.name === 'MulterError' && err.code === 'LIMIT_FILE_SIZE'
+        ? refusal(
+            'Ένα από τα αρχεία είναι πολύ μεγάλο για ανέβασμα (πάνω από 15 MB).',
+            413
+          )
+        : err
+    );
+
   const billsRouter = express.Router();
   billsRouter.get('/', Middlewares.asyncWrapper(billManager.list as any));
   billsRouter.get('/:id', Middlewares.asyncWrapper(billManager.one as any));
@@ -546,6 +551,7 @@ export default function routes(): express.Router {
     billBatchByteCap,
     uploadBill.array('bills', 20) as any,
     tooManyBillFiles,
+    billFileTooBig,
     verifyBillContent,
     Middlewares.asyncWrapper(billManager.parseBills as any)
   );
@@ -561,6 +567,7 @@ export default function routes(): express.Router {
     billBatchByteCap,
     uploadBill.array('bills', 10) as any,
     tooManyBillFiles,
+    billFileTooBig,
     verifyBillContent,
     Middlewares.asyncWrapper(billManager.parsePaymentReceipts as any)
   );

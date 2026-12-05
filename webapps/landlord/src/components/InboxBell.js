@@ -37,6 +37,7 @@ import { buildExpensePrefill } from '../utils/billExpensePrefill';
 import { Button } from './ui/button';
 import ConfirmedBillCard from './ConfirmedBillCard';
 import { ExpenseFormDialog } from './buildings/ExpenseFormDialog';
+import { greekReasonOf } from '../utils/serverReason';
 import { Label } from './ui/label';
 import moment from 'moment';
 import NumberFormat from './NumberFormat';
@@ -112,7 +113,10 @@ function NoticeCard({ item, onGone, onNavigate }) {
       onGone();
     },
     onError: (err) => {
-      setError(err?.response?.data?.message || t('Something went wrong'));
+      setError(
+        greekReasonOf(err, { statuses: [403, 404] }) ||
+          t('Something went wrong')
+      );
     }
   });
 
@@ -209,13 +213,13 @@ function NoticeCard({ item, onGone, onNavigate }) {
  * classification can only cost a dismiss.
  */
 const LEASE_CLASSIFICATION_LABEL = {
-  extension: 'Ανανέωση υπάρχοντος μισθωτηρίου',
+  extension: 'Επέκταση μίσθωσης υπάρχοντος ενοικιαστή',
   update: 'Ενημέρωση υπάρχοντος ενοικιαστή',
   new: 'Νέος ενοικιαστής',
-  review: 'Χρειάζεται έλεγχο — αμφισημία αντιστοίχισης'
+  review: 'Πιθανός συνενοικιαστής υπάρχοντος ενοικιαστή, χρειάζεται έλεγχος'
 };
 
-function ImportDocCard({ item, onGone, onNavigate }) {
+export function ImportDocCard({ item, onGone, onNavigate }) {
   const { t } = useTranslation('common');
   const router = useRouter();
   const organization = router.query?.organization;
@@ -229,7 +233,10 @@ function ImportDocCard({ item, onGone, onNavigate }) {
       onGone();
     },
     onError: (err) => {
-      setError(err?.response?.data?.message || t('Something went wrong'));
+      setError(
+        greekReasonOf(err, { statuses: [403, 404] }) ||
+          t('Something went wrong')
+      );
     }
   });
 
@@ -395,7 +402,22 @@ function ImportDocCard({ item, onGone, onNavigate }) {
   );
 }
 
-function InboxCard({ item, buildings, onGone, onConfirmed }) {
+// What the card of a file that could not be read says. A stored reason that already has
+// its own instruction (a second sentence) is the whole text; a short one goes inside the
+// sentence that says what to do next.
+function unreadableText(parseError, t) {
+  const text = String(parseError).trim();
+  if (/\.\s+\S/.test(text)) {
+    return text;
+  }
+  const reason = text.replace(/\.$/, '');
+  return t(
+    'The file could not be read: {{reason}}. Send a clearer shot to the bot or record the bill manually.',
+    { reason: reason.charAt(0).toLocaleLowerCase('el') + reason.slice(1) }
+  );
+}
+
+export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const { t, lang } = useTranslation('common');
   const queryClient = useQueryClient();
   const [assignment, setAssignment] = useState(null); // {buildingId, expenseId}
@@ -483,7 +505,10 @@ function InboxCard({ item, buildings, onGone, onConfirmed }) {
       });
     },
     onError: (err) => {
-      setError(err?.response?.data?.message || t('Failed to save bills'));
+      setError(
+        greekReasonOf(err, { statuses: [403, 404, 409, 422] }) ||
+          t('Failed to save bills')
+      );
     }
   });
 
@@ -494,7 +519,10 @@ function InboxCard({ item, buildings, onGone, onConfirmed }) {
       onGone();
     },
     onError: (err) => {
-      setError(err?.response?.data?.message || t('Something went wrong'));
+      setError(
+        greekReasonOf(err, { statuses: [403, 404] }) ||
+          t('Something went wrong')
+      );
     }
   });
 
@@ -636,10 +664,7 @@ function InboxCard({ item, buildings, onGone, onConfirmed }) {
           </span>
         </div>
         <div className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive">
-          {t(
-            'The photo could not be read: {{error}}. Send a clearer shot to the bot or record the bill manually.',
-            { error: item.parseError }
-          )}
+          {unreadableText(item.parseError, t)}
         </div>
         {item.sourceFileName && (
           <div className="text-xs text-muted-foreground font-mono">

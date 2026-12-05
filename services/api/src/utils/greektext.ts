@@ -19,6 +19,21 @@ const EL_MONTHS_NOMINATIVE = [
   'Δεκέμβριος'
 ];
 
+const EL_MONTHS_ACCUSATIVE = [
+  'Ιανουάριο',
+  'Φεβρουάριο',
+  'Μάρτιο',
+  'Απρίλιο',
+  'Μάιο',
+  'Ιούνιο',
+  'Ιούλιο',
+  'Αύγουστο',
+  'Σεπτέμβριο',
+  'Οκτώβριο',
+  'Νοέμβριο',
+  'Δεκέμβριο'
+];
+
 /** «1.500.000,00 €» — the space before € is a no-break space (U+00A0). */
 export function euro(n: number): string {
   return new Intl.NumberFormat('el', {
@@ -45,5 +60,13 @@ export function monthYear(term: number | string): string {
   const m = moment.utc(String(term ?? '').slice(0, 6), 'YYYYMM', true);
   return m.isValid()
     ? `${EL_MONTHS_NOMINATIVE[m.month()]} ${m.format('YYYY')}`
+    : '';
+}
+
+/** «Οκτώβριο 2026» from a YYYYMMDDHH rent term: the month after «τον»; '' when unreadable. */
+export function monthYearAccusative(term: number | string): string {
+  const m = moment.utc(String(term ?? '').slice(0, 6), 'YYYYMM', true);
+  return m.isValid()
+    ? `${EL_MONTHS_ACCUSATIVE[m.month()]} ${m.format('YYYY')}`
     : '';
 }

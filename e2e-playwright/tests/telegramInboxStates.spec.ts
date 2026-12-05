@@ -67,7 +67,11 @@ function seedItem(overrides: string): string {
     db.inboxitems.insert(d);
     print(d._id.valueOf());
   `);
-  const parsed = String(id || '').trim().split('\n').pop() || '';
+  const parsed =
+    String(id || '')
+      .trim()
+      .split('\n')
+      .pop() || '';
   expect(parsed, 'seeding must return an id').toMatch(/^[a-f0-9]{24}$/);
   return parsed;
 }
@@ -98,7 +102,9 @@ async function signIn(page: import('@playwright/test').Page) {
 
 /** Open the bell and return its panel text. */
 async function openBell(page: import('@playwright/test').Page) {
-  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/dashboard`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/dashboard`, {
+    waitUntil: 'domcontentloaded'
+  });
   // Again: wait for the bell itself rather than guessing how long the dashboard needs.
   // Its queries fan out (rents, buildings, inbox), so 2500ms was a coin flip.
   // By ACCESSIBLE NAME. The first version guessed at `header button` — there is no
@@ -151,7 +157,10 @@ test('a PARSE FAILURE shows the reason and advice that can be followed', async (
   await signIn(page);
   await openBell(page);
   const text = await page.locator('body').innerText();
-  await page.screenshot({ path: path.join(OUT, 'inbox_parse_error.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_parse_error.png'),
+    fullPage: true
+  });
   expect(text).toContain('ΕΥΔΑΠ');
   // The reason must be shown, not swallowed into a generic failure.
   expect(text).toMatch(/δεν υποστηρίζεται|δεν διαβάστηκε|δεν αναγνωρίστηκε/);
@@ -172,7 +181,7 @@ test('WARNINGS reach the screen — a bill on a month nobody is charged for', as
   // the same bare string and mongoose rejected the entire document, destroying every
   // Telegram bill that earned a warning. The test lied in the direction that hid it.
   const warning =
-    'Η δαπάνη «ΔΕΗ» ξεκινά τον Αύγουστο 2026, ενώ ο λογαριασμός αφορά τον Ιούνιο 2026 — δεν θα χρεωθεί σε κανέναν.';
+    "Η δαπάνη «ΔΕΗ» ξεκινά τον Αύγουστο 2026, ενώ ο λογαριασμός αφορά τον Ιούνιο 2026, γι' αυτό δεν θα χρεωθεί σε κανέναν.";
   seedItem(`{
     parsed: {
       provider: 'deh',
@@ -182,11 +191,14 @@ test('WARNINGS reach the screen — a bill on a month nobody is charged for', as
       proposedTerm: NumberInt(2026060100)
     },
     suggestedMatch: null,
-    warnings: [{ level: 'warn', code: 'bill-term-before-expense-start', message: '${warning}' }]
+    warnings: [{ level: 'warn', code: 'bill-term-before-expense-start', message: '${warning.replace(/'/g, '\\u0027')}' }]
   }`);
   await signIn(page);
   await openBell(page);
-  await page.screenshot({ path: path.join(OUT, 'inbox_warning.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_warning.png'),
+    fullPage: true
+  });
   await expect(page.locator('[data-cy=inboxItemWarnings]')).toBeVisible();
   const text = await page.locator('body').innerText();
   // The whole sentence, because the useful part is WHY: which expense, which month,
@@ -214,7 +226,10 @@ test('an AMBIGUOUS expense match does NOT read as «nothing matched»', async ({
   }`);
   await signIn(page);
   await openBell(page);
-  await page.screenshot({ path: path.join(OUT, 'inbox_ambiguous_expense.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_ambiguous_expense.png'),
+    fullPage: true
+  });
   const text = await page.locator('body').innerText();
   expect(text).toMatch(/περισσότερες από μία δαπάν|more than one expense/i);
   // And it must NOT claim nothing was found.
@@ -239,7 +254,10 @@ test('an AMBIGUOUS shared meter says so, and proposes no apartment', async ({
   }`);
   await signIn(page);
   await openBell(page);
-  await page.screenshot({ path: path.join(OUT, 'inbox_ambiguous_shared.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_ambiguous_shared.png'),
+    fullPage: true
+  });
   const text = await page.locator('body').innerText();
   expect(text).toMatch(/κοινόχρηστ|shared meter/i);
   expect(text).toMatch(/περισσότερ|more than one/i);
@@ -267,7 +285,10 @@ test('a MATCHED bill names the expense it belongs to', async ({ page }) => {
   }`);
   await signIn(page);
   await openBell(page);
-  await page.screenshot({ path: path.join(OUT, 'inbox_matched.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_matched.png'),
+    fullPage: true
+  });
   const text = await page.locator('body').innerText();
   expect(text).toContain('ΔΕΗ');
   expect(text).toContain('120');
@@ -299,7 +320,10 @@ test('a SHARED-METER hit gives the building but offers a NEW expense', async ({
   }`);
   await signIn(page);
   await openBell(page);
-  await page.screenshot({ path: path.join(OUT, 'inbox_shared_hit.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'inbox_shared_hit.png'),
+    fullPage: true
+  });
   const text = await page.locator('body').innerText();
   // A building select or the create-expense affordance must be present; a green
   // «matched» with an empty expense name would be a lie.
@@ -317,9 +341,11 @@ test('DISMISS removes the item from the bell', async ({ page }) => {
   await signIn(page);
   await openBell(page);
   const before = await page.locator('body').innerText();
-  expect(before).toMatch(/Αποτυχία ανάλυσης/);
+  expect(before).toMatch(/αποτυχία ανάλυσης/i);
 
-  const dismiss = page.getByRole('button', { name: /Απόρριψη|Παράβλεψη|Διαγραφή/ }).first();
+  const dismiss = page
+    .getByRole('button', { name: /Απόρριψη|Παράβλεψη|Διαγραφή/ })
+    .first();
   const found = await dismiss.isVisible().catch(() => false);
   test.skip(!found, 'dismiss affordance not found on the card');
   await dismiss.click();
@@ -331,7 +357,7 @@ test('DISMISS removes the item from the bell', async ({ page }) => {
       () =>
         mongoExec(
           `var i = db.inboxitems.findOne({_id: ObjectId('${id}')}); print(i ? i.status : 'gone');`
-        ).trim(),
+        )?.trim(),
       { timeout: 20000 }
     )
     .not.toBe('pending');

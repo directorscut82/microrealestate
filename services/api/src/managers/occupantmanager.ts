@@ -610,8 +610,8 @@ async function _notifyUnitVacant(
       realmId,
       code: 'unit-vacant',
       // Same guard as the bill-due notice: parenthesise the building only when
-      // it has a name, so an unnamed building can't render «Μονάδα Α1 ()».
-      message: `🏠 Μονάδα ${unit.name || unit.unitLabel || unit.atakNumber}${building.name ? ` (${building.name})` : ''} έμεινε κενή — τα κοινόχρηστα βαρύνουν τον ιδιοκτήτη`,
+      // it has a name, so an unnamed building can't render «Η μονάδα Α1 ()».
+      message: `🏠 Η μονάδα ${unit.name || unit.unitLabel || unit.atakNumber}${building.name ? ` (${building.name})` : ''} έμεινε κενή. Τα κοινόχρηστα βαρύνουν τον ιδιοκτήτη.`,
       link: `/buildings/${building._id}`,
       dedupeKey: `vacant:${building._id}:${unit.propertyId}:${moment.utc().format('YYYYMMDD')}`
     },

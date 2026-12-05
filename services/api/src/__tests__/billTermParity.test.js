@@ -218,7 +218,10 @@ describe('advice must match the FAILURE KIND, and the provider messages must not
     const dialog = read(
       '../../../../webapps/landlord/src/components/buildings/BillImportDialog.js'
     );
-    expect(dialog).toContain('error?.response?.data?.message');
+    // …and only a text the server marked as Greek (greekReasonOf), else the dialog's own words
+    expect(dialog).toContain(
+      'greekReasonOf(error, { statuses: [403, 413, 422, 429] })'
+    );
     expect(dialog).toMatch(/status === 413/);
   });
 

@@ -222,7 +222,7 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     expect(state.edits[0].text).toContain('δεν διαβάστηκε');
   });
 
-  it('a parse THROW is contained: item created with parseError, no crash', async () => {
+  it('a parse THROW is contained: item created with the approved parseError, no crash', async () => {
     const { deps, state } = makeDeps({ updates: [photoMsg(42, 1001)] });
     deps.parseBill = async () => {
       throw new Error('Image too large to OCR');
@@ -231,7 +231,10 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     // The parse is fire-and-forget now, so wait for it before asserting what it wrote.
     await _awaitParseQueue();
     expect(r.ingested).toBe(1);
-    expect(state.created[0].parseError).toBe('Image too large to OCR');
+    // A caught error's text is never stored where the bell prints it (lead's ruling R1).
+    expect(state.created[0].parseError).toBe(
+      'Η ανάλυση απέτυχε απρόσμενα. Καταχωρήστε τον λογαριασμό χειροκίνητα ή στείλτε τον ξανά.'
+    );
   });
 
   it('dedups on telegramMessageId (already-ingested message is skipped)', async () => {

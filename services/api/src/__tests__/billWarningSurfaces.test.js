@@ -203,9 +203,12 @@ describe('chargeableAmount is bounded before it can be charged', () => {
     // allocation into monthlyCharges and every money surface renders NaN, because
     // nothing downstream compares it to anything.
     expect(billmanager).toContain('Bill chargeableAmount must be a non-negative number');
-    expect(billmanager).toContain('Bill chargeableAmount is implausibly large');
     const at = billmanager.indexOf('const _ca = Number(chargeableAmount);');
     expect(at).toBeGreaterThan(-1);
+    // the approved sentence of sheet 3 row 19 (α), written in the Greek of the api
+    expect(billmanager.slice(at, at + 800)).toContain(
+      'ξεπερνά τα 1.000.000,00 €. Ελέγξτε μήπως διαβάστηκε λάθος.'
+    );
     const block = billmanager.slice(at, at + 400);
     expect(block).toContain('!Number.isFinite(_ca)');
     expect(block).toContain('_ca < 0');
@@ -305,7 +308,7 @@ describe('a message that says the figure was SUBSTITUTED must name the figure', 
       chargeableAmount: 69.94,
       priorBalance: 200
     });
-    expect(msg).toContain('200.00');
-    expect(msg).not.toContain('220.00');
+    expect(msg).toContain('200,00');
+    expect(msg).not.toContain('220,00');
   });
 });

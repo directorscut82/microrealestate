@@ -23,6 +23,7 @@ import { BillTerm, Collections, Crypto, logger } from '@microrealestate/common';
 import axios from 'axios';
 import * as billStorage from '../managers/billstorage.js';
 import { classifyDocumentText, DocClass } from '../utils/docclassify.js';
+import { euro } from '../utils/greektext.js';
 import * as recapture from '../managers/recapturesession.js';
 import {
   parseBillPdf,
@@ -756,7 +757,7 @@ export function _parserWarningMessage(
       // BillFields.priorBalance.
       const arrears =
         bill?.priorBalance ?? Math.round((owed - chargeable) * 100) / 100;
-      return `Ο λογαριασμός περιλαμβάνει ${arrears.toFixed(2)}€ από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα ${chargeable.toFixed(2)}€ της τρέχουσας.`;
+      return `Ο λογαριασμός περιλαμβάνει ${euro(arrears)} από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα ${euro(chargeable)} της τρέχουσας.`;
     }
     case 'breakdown-does-not-sum-to-subtotal':
       return 'Η ανάλυση του λογαριασμού δεν αθροίζει στο μερικό σύνολο — ελέγξτε το ποσό στο έντυπο.';
@@ -767,9 +768,9 @@ export function _parserWarningMessage(
     // landlord could not even have corrected it. Found by a source-derived census of the
     // codes the parsers emit; a hand-maintained list had simply never heard of them.
     case 'subtotal-label-overridden-by-breakdown-sum':
-      return `Το τυπωμένο μερικό σύνολο διαφωνεί με τις αναλυτικές γραμμές, οπότε οι ενοικιαστές χρεώνονται το άθροισμα των γραμμών, ${chargeable.toFixed(2)}€. Ελέγξτε το στο έντυπο.`;
+      return `Το τυπωμένο μερικό σύνολο διαφωνεί με τις αναλυτικές γραμμές, οπότε οι ενοικιαστές χρεώνονται το άθροισμα των γραμμών, ${euro(chargeable)}. Ελέγξτε το στο έντυπο.`;
     case 'subtotal-derived-from-breakdown':
-      return `Ο λογαριασμός δεν αναγράφει μερικό σύνολο για την περίοδο, οπότε οι ενοικιαστές χρεώνονται ${chargeable.toFixed(2)}€, από το άθροισμα των αναλυτικών γραμμών.`;
+      return `Ο λογαριασμός δεν αναγράφει μερικό σύνολο για την περίοδο, οπότε οι ενοικιαστές χρεώνονται ${euro(chargeable)}, από το άθροισμα των αναλυτικών γραμμών.`;
     case 'breakdown-exceeds-subtotal':
       return 'Μέρος των αναλυτικών γραμμών υπερβαίνει ήδη το αναγραφόμενο μερικό σύνολο — πιθανή λάθος ανάγνωση του ποσού.';
     // The one that costs money if ignored, and on THIS lane the amount is read-only, so
@@ -1484,7 +1485,7 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
         // the problem.
         parsed = null;
         parseError =
-          'Το PDF έχει επικεφαλίδα μισθωτηρίου αλλά δεν διαβάστηκαν στοιχεία μισθωτή/ακινήτου. Εισάγετέ το από την εφαρμογή (Ενοικιαστές → Εισαγωγή PDF).';
+          'Το PDF μοιάζει με μισθωτήριο, αλλά δεν διαβάστηκαν στοιχεία ενοικιαστή ή ακινήτου. Εισαγάγετέ το από τους Ενοικιαστές, με «Εισαγωγή μισθωτηρίου από TAXIS».';
       } else {
         const t0 = parsed.tenants?.[0];
         const prop = parsed.properties?.[0];
@@ -1527,12 +1528,12 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
       if (!parsed?.owner?.taxId) {
         parsed = null;
         parseError =
-          'Το PDF μοιάζει με Ε9 αλλά δεν διαβάστηκαν στοιχεία ιδιοκτήτη. Εισάγετέ το από την εφαρμογή (Κτίρια → Εισαγωγή Ε9).';
+          'Το PDF μοιάζει με Ε9, αλλά δεν διαβάστηκαν τα στοιχεία του ιδιοκτήτη. Εισαγάγετέ το από τα Κτίρια, με «Εισαγωγή από Ε9».';
       } else if (!parsed.buildings?.length) {
         const landOnly = (parsed.skippedLandPlots || 0) > 0;
         parsed = null;
         parseError = landOnly
-          ? 'Το Ε9 περιέχει μόνο γήπεδα/οικόπεδα (ΠΙΝΑΚΑΣ 2) — δεν υπάρχουν κτίρια για εισαγωγή.'
+          ? 'Το Ε9 έχει μόνο γήπεδα ή οικόπεδα (ΠΙΝΑΚΑΣ 2) και κανένα κτίριο, οπότε δεν υπάρχει τίποτα για εισαγωγή.'
           : 'Δεν βρέθηκαν κτίρια στο Ε9.';
       } else {
         const nUnits = parsed.buildings.reduce(
@@ -1549,7 +1550,12 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
     }
   } catch (err: any) {
     parsed = null;
-    parseError = `Η ανάλυση απέτυχε: ${err?.message || err}`;
+    // The error's text may quote the document and is English: the log gets its class
+    // only, the bell gets the sentence the api wrote.
+    logger.error(
+      `telegram-inbox: reading item ${itemId} failed (${err?.constructor?.name ?? typeof err})`
+    );
+    parseError = `Η ανάλυση απέτυχε απρόσμενα. ${_manualFallback(docKind === 'lease' ? 'leaseImport' : 'e9Import')}`;
   }
 
   // Archive the original — for these kinds it is LOAD-BEARING, not just an
@@ -1720,9 +1726,9 @@ async function _parseAndFinish(
                       : 'expense-has-no-start-term',
                 message:
                   fit.reason === 'before-start'
-                    ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))} — δεν θα χρεωθεί σε κανέναν.`
+                    ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
                     : fit.reason === 'after-end'
-                      ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))} — δεν θα χρεωθεί σε κανέναν.`
+                      ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
                       : `Η δαπάνη «${exp.name}» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.`
               });
             }
@@ -1733,7 +1739,11 @@ async function _parseAndFinish(
       parseError = parseResult?.error || 'Αποτυχία ανάλυσης λογαριασμού';
     }
   } catch (err: any) {
-    parseError = err?.message || 'Αποτυχία ανάλυσης λογαριασμού';
+    // As in the document lane: the class in the log, the api's own sentence in the row.
+    logger.error(
+      `telegram-inbox: reading item ${itemId} failed (${err?.constructor?.name ?? typeof err})`
+    );
+    parseError = `Η ανάλυση απέτυχε απρόσμενα. ${_manualFallback('bill')}`;
   }
 
   // Archive the source bytes to B2 at ingest (best-effort — a failure returns
@@ -1894,10 +1904,10 @@ async function _botTokenForRealm(
  */
 function _manualFallback(kind: string | undefined): string {
   if (kind === 'leaseImport') {
-    return 'Εισάγετε το μισθωτήριο από την εφαρμογή (Ενοικιαστές → Εισαγωγή PDF) ή στείλτε το ξανά.';
+    return 'Εισαγάγετε το μισθωτήριο από τους Ενοικιαστές, με «Εισαγωγή μισθωτηρίου από TAXIS», ή στείλτε το ξανά.';
   }
   if (kind === 'e9Import') {
-    return 'Εισάγετε το Ε9 από την εφαρμογή (Κτίρια → Εισαγωγή Ε9) ή στείλτε το ξανά.';
+    return 'Εισαγάγετε το Ε9 από τα Κτίρια, με «Εισαγωγή από Ε9», ή στείλτε το ξανά.';
   }
   return 'Καταχωρήστε τον λογαριασμό χειροκίνητα ή στείλτε τον ξανά.';
 }

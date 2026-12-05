@@ -37,7 +37,14 @@
  *   - the realm is the canonical test realm; notices are additive and are
  *     removed in afterAll
  */
-import { APIRequestContext, expect, Page, request, test } from '@playwright/test';
+import {
+  APIRequestContext,
+  expect,
+  Locator,
+  Page,
+  request,
+  test
+} from '@playwright/test';
 import { getAccessToken } from './lib/api';
 import { mongoExec } from './lib/mongoExec';
 
@@ -92,34 +99,52 @@ const NOTICES = [
   },
   {
     code: 'unpaid-rents',
-    message: '⏱ Απλήρωτα ενοίκια Ιουλίου 2026: 2 — ΑΛΦΑ (500,00 €), ΒΗΤΑ (300,00 €)',
+    message:
+      '⏱ Απλήρωτα ενοίκια Ιουλίου 2026 (2 ενοικιαστές): ΑΛΦΑ (500,00 €), ΒΗΤΑ (300,00 €)',
     link: '/rents/2026.07'
   },
   {
     code: 'deposit-unreturned',
     message:
-      '💰 Εγγύηση δεν έχει επιστραφεί: ΕΝΟΙΚΟΣ ΔΟΚΙΜΗΣ — 500,00 €, μίσθωση έληξε 01/07/2026',
+      '💰 Η εγγύηση δεν έχει επιστραφεί: ΕΝΟΙΚΟΣ ΔΟΚΙΜΗΣ, 500,00 €. Η μίσθωση έληξε στις 01/07/2026.',
     link: '/tenants/000000000000000000000001'
   },
   {
     code: 'holdover-lease',
     message:
-      '⚠️ Μίσθωση έληξε πριν 7 ημέρες χωρίς ενέργεια (λήξη ή παράταση): ΕΝΟΙΚΟΣ ΔΟΚΙΜΗΣ',
+      '⚠️ Η μίσθωση του ενοικιαστή ΕΝΟΙΚΟΣ ΔΟΚΙΜΗΣ έληξε πριν από 7 ημέρες, χωρίς τερματισμό ή επέκταση.',
     link: '/tenants/000000000000000000000001'
   },
   {
     code: 'unit-vacant',
     message:
-      '🏠 Μονάδα Α1 (ΟΔΟΣ ΑΛΦΑ 1) έμεινε κενή — τα κοινόχρηστα βαρύνουν τον ιδιοκτήτη',
+      '🏠 Η μονάδα Α1 (ΟΔΟΣ ΑΛΦΑ 1) έμεινε κενή. Τα κοινόχρηστα βαρύνουν τον ιδιοκτήτη.',
     link: '/buildings/000000000000000000000002'
   },
   {
     code: 'inbox-ttl',
     message:
-      '🗑 Λογαριασμός στο κουδούνι θα διαγραφεί αυτόματα σε ~5 ημέρες (εκκρεμεί από 09/06)',
+      '🗑 Ο λογαριασμός θα διαγραφεί αυτόματα από τις ειδοποιήσεις σε περίπου 5 ημέρες (εκκρεμεί από 09/06/2026).',
     link: ''
   }
 ] as const;
+
+/**
+ * What the bell prints of a notice's message: the writers prefix an emoji for Telegram, and
+ * the bell strips a LEADING pictograph (the row has its own icon) — the same pattern as
+ * `NoticeCard` in InboxBell.js. The rest of the sentence is shown verbatim.
+ */
+const asRendered = (message: string): string =>
+  message.replace(/^[⌚-⏿■-➿⬀-⯿\uFE0F\u{1F300}-\u{1FAFF}]{1,3}\s*/u, '');
+
+/**
+ * The row of a notice this spec seeded, found by the text it shows. Counting the bell's
+ * buttons would count every pending notice of the organisation, the spec's own or not.
+ */
+const rowOf = (popover: Locator, message: string): Locator =>
+  popover
+    .getByText(asRendered(message), { exact: true })
+    .locator('xpath=ancestor::div[contains(@class, "border-b")][1]');
 
 /** Insert notices with the EXACT shape noticeHelpers.createNotice writes. */
 function seedNotices(realmId: string, codes: readonly string[]): number {
@@ -172,7 +197,9 @@ async function openBell(page: Page) {
   // (Greek «Ειδοποιήσεις»); match on either locale so the spec survives a
   // realm-locale change.
   const trigger = page
-    .locator('button[aria-label="Ειδοποιήσεις"], button[aria-label="Notifications"]')
+    .locator(
+      'button[aria-label="Ειδοποιήσεις"], button[aria-label="Notifications"]'
+    )
     .first();
   await expect(trigger, 'bell trigger must render in the header').toBeVisible({
     timeout: 25_000
@@ -205,7 +232,10 @@ test.describe('Spec 48 — notification bell', () => {
         'holdover-lease',
         'unit-vacant'
       ]);
-      test.skip(n === -1, 'portainer token unavailable — mongo seed impossible');
+      test.skip(
+        n === -1,
+        'portainer token unavailable — mongo seed impossible'
+      );
       expect(n, 'four notices seeded').toBe(4);
 
       await signIn(page);
@@ -243,7 +273,10 @@ test.describe('Spec 48 — notification bell', () => {
         realmId,
         NOTICES.map((x) => x.code)
       );
-      test.skip(n === -1, 'portainer token unavailable — mongo seed impossible');
+      test.skip(
+        n === -1,
+        'portainer token unavailable — mongo seed impossible'
+      );
       expect(n, 'all 8 notices seeded').toBe(8);
 
       await signIn(page);
@@ -253,7 +286,7 @@ test.describe('Spec 48 — notification bell', () => {
       // the list is rendering an item twice.
       for (const notice of NOTICES) {
         await expect(
-          popover.getByText(notice.message, { exact: true }),
+          popover.getByText(asRendered(notice.message), { exact: true }),
           `notice ${notice.code} must render its Greek message verbatim`
         ).toHaveCount(1, { timeout: 20_000 });
       }
@@ -265,16 +298,19 @@ test.describe('Spec 48 — notification bell', () => {
         /NaN|undefined/
       );
       // The header label must NOT claim pending action for notice-only content.
-      expect(body, 'header must not read "8 εκκρεμούν" for pure notices').not.toMatch(
-        /8\s+εκκρεμ/
-      );
+      expect(
+        body,
+        'header must not read "8 εκκρεμούν" for pure notices'
+      ).not.toMatch(/8\s+εκκρεμ/);
     } finally {
       cleanupNotices();
       await api.dispose();
     }
   });
 
-  test('48.3 · «Άνοιγμα» navigates AND closes the popover', async ({ page }) => {
+  test('48.3 · «Άνοιγμα» navigates AND closes the popover', async ({
+    page
+  }) => {
     test.setTimeout(180_000);
     const api = await request.newContext();
     try {
@@ -282,7 +318,10 @@ test.describe('Spec 48 — notification bell', () => {
       cleanupNotices();
       // unpaid-rents links to /rents/2026.07 — a real, zero-padded route.
       const n = seedNotices(realmId, ['unpaid-rents']);
-      test.skip(n === -1, 'portainer token unavailable — mongo seed impossible');
+      test.skip(
+        n === -1,
+        'portainer token unavailable — mongo seed impossible'
+      );
       expect(n).toBe(1);
 
       await signIn(page);
@@ -319,21 +358,34 @@ test.describe('Spec 48 — notification bell', () => {
       const { realmId } = await resolveRealm(api);
       cleanupNotices();
       const n = seedNotices(realmId, ['holdover-lease', 'unit-vacant']);
-      test.skip(n === -1, 'portainer token unavailable — mongo seed impossible');
+      test.skip(
+        n === -1,
+        'portainer token unavailable — mongo seed impossible'
+      );
       expect(n).toBe(2);
 
       await signIn(page);
       const { popover } = await openBell(page);
 
-      const rows = popover.locator('button', { hasText: /Απόρριψη|Dismiss/ });
-      await expect(rows, 'two dismissable notices').toHaveCount(2, {
+      // The two notices this spec seeded (not every pending notice of the organisation).
+      const messageOf = (code: string) =>
+        NOTICES.find((n) => n.code === code)!.message;
+      const seeded = [
+        rowOf(popover, messageOf('holdover-lease')),
+        rowOf(popover, messageOf('unit-vacant'))
+      ];
+      const dismiss = () =>
+        seeded[0]
+          .or(seeded[1])
+          .getByRole('button', { name: /Απόρριψη|Dismiss/ });
+      await expect(dismiss(), 'two dismissable notices').toHaveCount(2, {
         timeout: 20_000
       });
-      await rows.first().click();
+      await dismiss().first().click();
 
       // Value delta, not existence: one row must disappear.
       await expect(
-        popover.locator('button', { hasText: /Απόρριψη|Dismiss/ }),
+        dismiss(),
         'dismissing one notice leaves exactly one'
       ).toHaveCount(1, { timeout: 20_000 });
 
@@ -369,7 +421,10 @@ test.describe('Spec 48 — notification bell', () => {
       const { realmId } = await resolveRealm(api);
       cleanupNotices();
       const n = seedNotices(realmId, ['bill-due']);
-      test.skip(n === -1, 'portainer token unavailable — mongo seed impossible');
+      test.skip(
+        n === -1,
+        'portainer token unavailable — mongo seed impossible'
+      );
       // A legacy/corrupt row: kind:'notice' with the subdoc missing entirely.
       mongoExec(`
         db.inboxitems.insert({
@@ -386,7 +441,7 @@ test.describe('Spec 48 — notification bell', () => {
       // The healthy notice must STILL render — a malformed sibling must not
       // take down the list (React would blank the subtree on a throw).
       await expect(
-        popover.getByText(NOTICES[2].message, { exact: true }),
+        popover.getByText(asRendered(NOTICES[2].message), { exact: true }),
         'the well-formed notice renders despite a malformed sibling'
       ).toHaveCount(1, { timeout: 20_000 });
       const body = (await popover.textContent()) || '';

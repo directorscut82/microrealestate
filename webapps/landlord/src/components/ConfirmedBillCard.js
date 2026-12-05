@@ -31,8 +31,7 @@ export default function ConfirmedBillCard({ entry, onOk }) {
       {entry.chargeError ? (
         <div className="text-xs rounded-md bg-destructive/5 border border-destructive/30 p-2 text-destructive">
           {t(
-            'Bills saved. {{failed}} could not charge tenants — charge them from the building statement.',
-            { failed: 1 }
+            'The bill was recorded, but it was not charged to the tenants. Charge it from the building’s Monthly entry.'
           )}
         </div>
       ) : (
