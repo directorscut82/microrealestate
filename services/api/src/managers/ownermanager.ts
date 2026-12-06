@@ -1058,6 +1058,38 @@ export async function _occupiedKeysForBuildings(
   );
 }
 
+// The owner bar of one building: what its owners owe up to `upToTerm` (the months that have
+// come, of any year, less their payments) and what was paid on the rows of the months of `year`
+// up to it. Both are the owners' ledger as the owners' list reads it, netting included
+// (_aggregateOwners), summed over every owner of the building, so that over the buildings the
+// first adds up to the list's «Οφειλές».
+export async function ownerBarOfBuilding(
+  realmId: string,
+  realm: any,
+  building: any,
+  year: number,
+  upToTerm: number
+): Promise<{ owed: number; paid: number }> {
+  const occupiedKeys = await _occupiedKeysForBuildings(realmId, [building]);
+  const owners = _aggregateOwners(
+    [building],
+    occupiedKeys,
+    undefined,
+    realm,
+    upToTerm
+  );
+  let owed = 0;
+  let paid = 0;
+  for (const agg of owners.values()) {
+    owed = _round(owed + agg.totalOutstanding);
+    for (const c of agg.charges) {
+      if (c.term > upToTerm || Math.floor(c.term / 1000000) !== year) continue;
+      paid = _round(paid + c.paidAmount);
+    }
+  }
+  return { owed, paid };
+}
+
 // Mark owners who ALSO rent a unit (occupancy pill). A tenant whose taxId or
 // name matches an owner identity is "alsoRents".
 export async function _markAlsoRents(

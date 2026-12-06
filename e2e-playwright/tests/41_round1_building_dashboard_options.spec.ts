@@ -56,15 +56,24 @@ interface BaseSeed {
   realmName: string;
 }
 
-const createdBuildingIds: Array<{ token: string; realmId: string; id: string }> = [];
+const createdBuildingIds: Array<{
+  token: string;
+  realmId: string;
+  id: string;
+}> = [];
 // Tenants and properties this run created MUST be tracked and torn down too.
 // afterAll used to delete only buildings, so every E2E-S41-*-Tenant it created
 // leaked into the shared CYPRESS realm — 12 accumulated across three runs and
 // poisoned spec 19's L01 (the canonical tenant's status stopped flipping to
 // `partial` under the extra outstanding load). Delete tenants BEFORE properties
 // (an occupied property is un-deletable) and both before buildings.
-const createdTenantIds: Array<{ token: string; realmId: string; id: string }> = [];
-const createdPropertyIds: Array<{ token: string; realmId: string; id: string }> = [];
+const createdTenantIds: Array<{ token: string; realmId: string; id: string }> =
+  [];
+const createdPropertyIds: Array<{
+  token: string;
+  realmId: string;
+  id: string;
+}> = [];
 
 const yyyymmddhh = (year: number, month: number) =>
   Number(`${year}${String(month).padStart(2, '0')}0100`);
@@ -99,7 +108,8 @@ async function createFreshBuilding(
 ): Promise<string> {
   const headers = authHeaders(base.token, base.realmId);
   const name = `E2E-S41-${scenarioTag}-${RUN_ID}`;
-  const atakPrefix = `S41${scenarioTag}${RUN_ID}`.slice(0, 19);
+  // exactly 6 digits (the api refuses anything else); the band 97xxxx is no other spec's
+  const atakPrefix = `97${String((Number(RUN_ID) + createdBuildingIds.length) % 10000).padStart(4, '0')}`;
   const created = await api.post(`${GATEWAY}/api/v2/buildings`, {
     headers,
     data: {
@@ -115,7 +125,11 @@ async function createFreshBuilding(
       .catch(() => '')})`
   ).toContain(created.status());
   const body = (await created.json()) as { _id: string };
-  createdBuildingIds.push({ token: base.token, realmId: base.realmId, id: body._id });
+  createdBuildingIds.push({
+    token: base.token,
+    realmId: base.realmId,
+    id: body._id
+  });
   return body._id;
 }
 
@@ -129,10 +143,10 @@ async function addUnit(
   data: Record<string, unknown>
 ): Promise<string> {
   const headers = authHeaders(base.token, base.realmId);
-  const r = await api.post(
-    `${GATEWAY}/api/v2/buildings/${buildingId}/units`,
-    { headers, data }
-  );
+  const r = await api.post(`${GATEWAY}/api/v2/buildings/${buildingId}/units`, {
+    headers,
+    data
+  });
   expect(
     [200, 201],
     `add unit (status=${r.status()}, body=${await r.text().catch(() => '')})`
@@ -261,20 +275,32 @@ async function createRentedProperty(
 
   // Need a lease to attach the tenant.
   const leasesResp = await api.get(`${GATEWAY}/api/v2/leases`, { headers });
-  const leases = (await leasesResp.json()) as Array<{ _id: string; name: string }>;
+  const leases = (await leasesResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let lease = leases.find((l) => l.name === 'E2E-Lease');
   if (!lease) {
     const created = await api.post(`${GATEWAY}/api/v2/leases`, {
       headers,
-      data: { name: 'E2E-Lease', description: 'E2E', timeRange: 'years', numberOfTerms: 1 }
+      data: {
+        name: 'E2E-Lease',
+        description: 'E2E',
+        timeRange: 'years',
+        numberOfTerms: 1
+      }
     });
     expect([200, 201]).toContain(created.status());
     lease = (await created.json()) as { _id: string; name: string };
   }
 
   const today = new Date();
-  const beginUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1));
-  const endUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 7, 0));
+  const beginUtc = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1)
+  );
+  const endUtc = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 7, 0)
+  );
   const toApi = (d: Date) =>
     `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
 
@@ -392,14 +418,20 @@ async function fetchBuildingFinance(
   expect(tenantsResp.status(), 'fetch tenants for finance').toBe(200);
   const tenants = (await tenantsResp.json()) as Array<{
     _id: string;
-    properties?: Array<{ propertyId?: string | { _id: string }; rent?: number }>;
+    properties?: Array<{
+      propertyId?: string | { _id: string };
+      rent?: number;
+    }>;
     terminationDate?: string | null;
   }>;
   const tenantRentByPropertyId = new Map<string, number>();
   for (const t of tenants) {
     if (t.terminationDate) continue;
     for (const prop of t.properties || []) {
-      const pid = typeof prop.propertyId === 'string' ? prop.propertyId : prop.propertyId?._id;
+      const pid =
+        typeof prop.propertyId === 'string'
+          ? prop.propertyId
+          : prop.propertyId?._id;
       if (pid) tenantRentByPropertyId.set(String(pid), Number(prop.rent) || 0);
     }
   }
@@ -421,7 +453,9 @@ async function fetchBuildingFinance(
   for (const u of building.units || []) {
     if (u.occupancyType !== 'rented') continue;
     const pid = u.propertyId
-      ? (typeof u.propertyId === 'string' ? u.propertyId : u.propertyId._id)
+      ? typeof u.propertyId === 'string'
+        ? u.propertyId
+        : u.propertyId._id
       : null;
     if (!pid) continue;
     monthlyEsoda += tenantRentByPropertyId.get(String(pid)) || 0;
@@ -458,22 +492,27 @@ async function fetchBuildingFinance(
     )
     .reduce((s: number, e: any) => s + expenseMonthlyCost(e), 0);
 
-  const repairEksoda = (building.units || []).reduce((sum: number, unit: any) => {
-    const charges = unit.monthlyCharges || [];
-    return (
-      sum +
-      charges
-        .filter(
-          (c: any) =>
-            c.repairId &&
-            Math.floor(Number(c.term || 0) / 1000000) === currentYear
-        )
-        .reduce((s: number, c: any) => s + (Number(c.amount) || 0), 0)
-    );
-  }, 0);
+  const repairEksoda = (building.units || []).reduce(
+    (sum: number, unit: any) => {
+      const charges = unit.monthlyCharges || [];
+      return (
+        sum +
+        charges
+          .filter(
+            (c: any) =>
+              c.repairId &&
+              Math.floor(Number(c.term || 0) / 1000000) === currentYear
+          )
+          .reduce((s: number, c: any) => s + (Number(c.amount) || 0), 0)
+      );
+    },
+    0
+  );
 
   const recordedOwnerEksoda = (building.ownerMonthlyExpenses || [])
-    .filter((e: any) => Math.floor(Number(e.term || 0) / 1000000) === currentYear)
+    .filter(
+      (e: any) => Math.floor(Number(e.term || 0) / 1000000) === currentYear
+    )
     // Mirror production (BuildingDashboard.js recordedOwnerEksoda) EXACTLY —
     // three exclusions, not one:
     //  - 'vacant' and its occupancy-twin 'owner-resident': a vacant/owner-
@@ -906,10 +945,9 @@ test('41.8 · owner-tracked starting in July → contributes 6× not 12× (F4 pr
       finance.ownerEksoda,
       'F4 — July-start owner-tracked expense must prorate to 6 months × ownerAmount = 600 (not 1200)'
     ).toBe(600);
-    expect(
-      finance.annualEksoda,
-      'annualEksoda = ownerEksoda here = 600'
-    ).toBe(600);
+    expect(finance.annualEksoda, 'annualEksoda = ownerEksoda here = 600').toBe(
+      600
+    );
   } finally {
     await api.dispose();
   }
@@ -930,12 +968,7 @@ test('41.9 · repair monthlyCharges spanning 18 months → repairEksoda only cur
 
     // Need a unit with a property + tenant link — repair distribution requires
     // the property/tenant context to attach monthlyCharges (Stage 1 I-3.f).
-    const { propertyId } = await createRentedProperty(
-      api,
-      base,
-      'f1rep',
-      300
-    );
+    const { propertyId } = await createRentedProperty(api, base, 'f1rep', 300);
     const unitId = await addUnit(api, base, buildingId, {
       atakNumber: 'S41-F1-UNIT',
       isManaged: true,
@@ -950,7 +983,8 @@ test('41.9 · repair monthlyCharges spanning 18 months → repairEksoda only cur
     // Each charge is 50 EUR; we mint 6 charges in lastYear, 6 in currentYear,
     // 6 in nextYear → 18 months total. Only the currentYear slice (6 × 50 = 300)
     // must contribute to repairEksoda.
-    const charges: Array<{ term: number; amount: number; repairId: string }> = [];
+    const charges: Array<{ term: number; amount: number; repairId: string }> =
+      [];
     const repairId = `S41-REP-${RUN_ID}`;
     for (const yearOffset of [-1, 0, 1]) {
       for (let m = 1; m <= 6; m++) {
@@ -1198,9 +1232,7 @@ test('41.10 · owner-expense breakdown expands on tap (F5 — click-to-expand ro
   // Tapping again must collapse it — proves it is a real toggle, not a
   // one-way reveal that merely happened to be open.
   await expenseRow.click();
-  await expect
-    .poll(() => detailLine.count(), { timeout: 10_000 })
-    .toBe(0);
+  await expect.poll(() => detailLine.count(), { timeout: 10_000 }).toBe(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -1430,10 +1462,9 @@ test('41.13 · owner-expenses projection row shows 0,00 € not −0,00 € when
 
   // The owner-expenses HEAD row.
   const ownerRow = page.locator('tr', { hasText: /Έξοδα ιδιοκτήτη/ }).first();
-  await expect(
-    ownerRow,
-    'Greek owner-expenses head row renders'
-  ).toBeVisible({ timeout: 20_000 });
+  await expect(ownerRow, 'Greek owner-expenses head row renders').toBeVisible({
+    timeout: 20_000
+  });
 
   // The regression: the row must NOT contain «−0,00» in any of its money cells.
   // A minus glyph (U+2212) on a zero is precisely the defect. Assert the exact

@@ -14,6 +14,11 @@
  * Seeding: a dedicated building (unique name + fixed ids) inserted via mongo
  * with two owner-direct ownerMonthlyExpenses for the CURRENT term — one paid
  * (€200), one unpaid (€300). Total €500, paid €200. Dropped in afterAll.
+ *
+ * The bar is the OWNERS' ledger (order F2QB: what the building's owners owe up to
+ * today, and what was paid on this year's months that have come), so the one unit
+ * has an owner: rows of a building with no owner are nobody's debt, as on the
+ * owners' list. Before that order the page added up the building's own rows.
  * Skips when portainer-token is absent (CI dry-run).
  */
 import { expect, request, test } from '@playwright/test';
@@ -57,7 +62,8 @@ function seedBuilding() {
       _id: ObjectId("${BID}"), realmId: rid, name: "${B_NAME}", atakPrefix: "E2E50",
       address: { street1: "T", city: "T", zipCode: "00000" },
       units: [
-        { _id: ObjectId(), atakNumber: "E2E50-U1", isManaged: true, occupancyType: "rented", propertyId: "aa0000000000000000005101", generalThousandths: 1000, heatingThousandths: 0, elevatorThousandths: 0, surface: 60, monthlyCharges: [] }
+        { _id: ObjectId(), atakNumber: "E2E50-U1", isManaged: true, occupancyType: "rented", propertyId: "aa0000000000000000005101", generalThousandths: 1000, heatingThousandths: 0, elevatorThousandths: 0, surface: 60, monthlyCharges: [],
+          owners: [{ name: "E2E50-Owner", taxId: "999000050", percentage: 100, type: "external" }] }
       ],
       expenses: [
         { _id: ObjectId(), name: "E2E50-Cleaning", type: "cleaning", amount: 50, allocationMethod: "general_thousandths", isRecurring: true, startTerm: ${YEAR}010100, customAllocations: [], chargeOwnerWhenVacant: false }
@@ -117,11 +123,16 @@ test.beforeAll(async () => {
     .filter(Boolean)
     .pop()!;
   const m = lastLine.match(/[a-f0-9]{24}/i);
-  expect(m, `seed realmId hex not found (realm missing?): ${lastLine}`).toBeTruthy();
+  expect(
+    m,
+    `seed realmId hex not found (realm missing?): ${lastLine}`
+  ).toBeTruthy();
 });
 
 test.afterAll(async () => {
-  mongoExec(`db.buildings.deleteOne({_id: ObjectId("${BID}")}); print("cleaned");`);
+  mongoExec(
+    `db.buildings.deleteOne({_id: ObjectId("${BID}")}); print("cleaned");`
+  );
 });
 
 test('50.1 — Overview renders the owner paid/unpaid tile with correct paid/total (€200 / €500)', async ({
@@ -139,9 +150,10 @@ test('50.1 — Overview renders the owner paid/unpaid tile with correct paid/tot
   const tileHeader = page.getByText(
     /Owner expenses short|Owner expenses|Έξοδα ιδιοκτητών/
   );
-  await expect(tileHeader.first(), 'paid/unpaid tile header present').toBeVisible(
-    { timeout: 15_000 }
-  );
+  await expect(
+    tileHeader.first(),
+    'paid/unpaid tile header present'
+  ).toBeVisible({ timeout: 15_000 });
 
   // The "paid / total" figure: 200 / 500. Locale formats the number; match
   // the digits with optional thousands/decimal separators around them.
@@ -175,7 +187,9 @@ test('50.2 — the tile value is refetch-resilient (navigate away + back)', asyn
   await signIn(page);
   await openOverview(page);
   await expect(
-    page.getByText(/Owner expenses short|Owner expenses|Έξοδα ιδιοκτητών/).first()
+    page
+      .getByText(/Owner expenses short|Owner expenses|Έξοδα ιδιοκτητών/)
+      .first()
   ).toBeVisible({ timeout: 15_000 });
 
   // Navigate away to the buildings list, then back. The value must re-render
@@ -222,7 +236,10 @@ test.skip('50.3 — [moved to owner tab] marking the unpaid charge paid in the b
     .last();
   // The breakdown only renders when the term has owner-direct rows; the
   // current term does. Wait for it.
-  await expect(mgmtRow, 'unpaid owner-direct row visible in breakdown').toBeVisible({
+  await expect(
+    mgmtRow,
+    'unpaid owner-direct row visible in breakdown'
+  ).toBeVisible({
     timeout: 15_000
   });
 
@@ -237,7 +254,10 @@ test.skip('50.3 — [moved to owner tab] marking the unpaid charge paid in the b
 
   // Wait for the PATCH to round-trip and the mongo flag to flip.
   await expect
-    .poll(() => readPaidTotal(), { timeout: 15_000, intervals: [500, 1000, 2000] })
+    .poll(() => readPaidTotal(), {
+      timeout: 15_000,
+      intervals: [500, 1000, 2000]
+    })
     .toBe(TOTAL);
 
   // Now the Overview tile must show paid == total (500 / 500) and the

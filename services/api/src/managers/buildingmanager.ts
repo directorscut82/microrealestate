@@ -20,12 +20,16 @@ import {
   unitRowsProblem
 } from './chargecarry.js';
 import type { ShareOutcome } from './chargecarry.js';
+// Deep path: the barrel of common is replaced wholesale by `unstable_mockModule` in dozens of
+// suites that load this file, and a new export there would break every one (as orgclock does).
+import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
 import {
   carryOwnerPayments,
   applyCarriedSettlement,
   recomputeOwnerExpensePaid,
   ownerSlicesOf,
-  ownerKeyOf
+  ownerKeyOf,
+  ownerBarOfBuilding
 } from './ownermanager.js';
 import {
   validateObjectId,
@@ -58,7 +62,7 @@ import {
   repairTenantSharePercentage
 } from '../businesslogic/tasks/1_base.js';
 import moment from 'moment';
-import { orgNow, orgToday } from '../utils/orgclock.js';
+import { orgNow, orgTerm, orgToday } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
 import { refusal } from '../utils/refusal.js';
 import { num } from '../utils/greektext.js';
@@ -848,7 +852,9 @@ export async function one(req: Req, res: Res) {
   _findBuilding(dbBuilding, req.params.id);
 
   const buildings = await _toBuildingData(realm!._id, [dbBuilding]);
-  return res.json(buildings[0]);
+  // A copy: computing the owner figures hangs the tenant groups on the building it is given.
+  const ownerYear = await computeOwnerYear(realm, { ...dbBuilding });
+  return res.json({ ...buildings[0], ownerYear });
 }
 
 // The building `manager` subdoc — validated and normalised in ONE place because
@@ -7665,6 +7671,29 @@ export async function redistributeRepairsForProperties(
   }
 }
 
+// What a euro of `computeOwnerEksodaByMonth` is: the fixed owner amount of an expense (`fixed`), a
+// typed figure of a variable expense (`typed`), the share of an empty (`vacant`) or an
+// owner-occupied (`resident`) apartment, or anything else (`other`: repairs, credits).
+export type OwnerOwedKind = 'fixed' | 'typed' | 'vacant' | 'resident' | 'other';
+export type OwnerOwedPart = {
+  kind: OwnerOwedKind;
+  expenseId: string;
+  owed: number;
+};
+function _ownerOwedKindOfRow(source: unknown): OwnerOwedKind {
+  switch (source || 'expense') {
+    case 'owner-fixed':
+      return 'fixed';
+    case 'expense':
+      return 'typed';
+    case 'vacant':
+      return 'vacant';
+    case 'owner-resident':
+      return 'resident';
+    default:
+      return 'other';
+  }
+}
 // EKSODA-DASHBOARD: the OWNER-BORNE expense the landlord must pay each month,
 // per term across the calendar year — the expense twin of the rent `revenues`
 // series. Combines two sources under ONE rule (see "source-of-truth" below):
@@ -7700,6 +7729,9 @@ export async function computeOwnerEksodaByMonth(
 ): Promise<{
   owedByTerm: Map<number, number>;
   paidByTerm: Map<number, number>;
+  // The same euros as `owedByTerm`, told apart by what they are: per term, one entry per
+  // (kind, expense). The entries of a term add up to its `owedByTerm`.
+  owedByKind: Map<number, OwnerOwedPart[]>;
   // per-term breakdown lines so the dashboard tooltip can list, per month,
   // each (owner, category) the eksoda is composed of — the expense twin of the
   // rent tooltip's per-tenant lines. `paid` is filled only for materialised
@@ -7724,6 +7756,7 @@ export async function computeOwnerEksodaByMonth(
 }> {
   const owedByTerm = new Map<number, number>();
   const paidByTerm = new Map<number, number>();
+  const owedByKind = new Map<number, OwnerOwedPart[]>();
   const detailByTerm = new Map<
     number,
     Array<{
@@ -7741,9 +7774,19 @@ export async function computeOwnerEksodaByMonth(
       }>;
     }>
   >();
-  const addOwed = (term: number, amt: number) => {
+  const addOwed = (
+    term: number,
+    amt: number,
+    kind: OwnerOwedKind = 'other',
+    expenseId = ''
+  ) => {
     if (!(amt > 0)) return;
     owedByTerm.set(term, (owedByTerm.get(term) || 0) + amt);
+    const parts = owedByKind.get(term) || [];
+    const part = parts.find((p) => p.kind === kind && p.expenseId === expenseId);
+    if (part) part.owed += amt;
+    else parts.push({ kind, expenseId, owed: amt });
+    owedByKind.set(term, parts);
   };
   const addPaid = (term: number, amt: number) => {
     if (!(amt > 0)) return;
@@ -8052,7 +8095,12 @@ export async function computeOwnerEksodaByMonth(
     // recorded payment; the dashboard bridge floors notPaid at max(0, owed−paid)
     // so an over-payment never goes negative. (fromFlag covers a bare manual
     // paid:true with no payments[].)
-    addOwed(term, amount);
+    addOwed(
+      term,
+      amount,
+      _ownerOwedKindOfRow(row.source),
+      String(row.expenseId || '')
+    );
     const fromPayments = ((row.payments || []) as any[]).reduce(
       (s, p) => s + (Number(p.amount) || 0),
       0
@@ -8122,7 +8170,7 @@ export async function computeOwnerEksodaByMonth(
       if (covered.has(covKey(e._id, null, term))) continue; // legacy lump
       if (ownerFixedMaterialised.has(ownerFixedKey(e._id, term))) continue; // per-unit
       const fixedAmt = Math.round(Number(e.ownerAmount) * 100) / 100;
-      addOwed(term, fixedAmt);
+      addOwed(term, fixedAmt, 'fixed', String(e._id));
       addDetail(
         term,
         buildingOwnerName,
@@ -8167,7 +8215,12 @@ export async function computeOwnerEksodaByMonth(
           );
           const shareR = Math.round(share * 100) / 100;
           if (!(shareR > 0)) continue;
-          addOwed(term, shareR);
+          addOwed(
+            term,
+            shareR,
+            isResident ? 'resident' : 'vacant',
+            String(e._id)
+          );
           addDetail(
             term,
             unitOwnerName(unit.propertyId),
@@ -8209,7 +8262,7 @@ export async function computeOwnerEksodaByMonth(
       !repairOwnerPortionMaterialised.has(repairOwnerKey(repairIdStr, term))
     ) {
       const ownerPortionR = Math.round(ownerPortion * 100) / 100;
-      addOwed(term, ownerPortionR);
+      addOwed(term, ownerPortionR, 'other', repairIdStr);
       addDetail(
         term,
         buildingOwnerName,
@@ -8269,7 +8322,7 @@ export async function computeOwnerEksodaByMonth(
           term
         );
         const shareR = Math.round(share * 100) / 100;
-        addOwed(term, shareR);
+        addOwed(term, shareR, 'other', repairIdStr);
         addDetail(
           term,
           unitOwnerName(unit.propertyId),
@@ -8286,9 +8339,189 @@ export async function computeOwnerEksodaByMonth(
     }
   }
 
-  return { owedByTerm, paidByTerm, detailByTerm };
+  return { owedByTerm, paidByTerm, detailByTerm, owedByKind };
 }
 
+const _cents = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+// The values to the cent, and the difference to `target` (the cents the rounding of each lost or
+// gained) on the largest of them, so that they add up to it.
+function _settleCents(values: number[], target: number): number[] {
+  const out = values.map(_cents);
+  const diff = _cents(target - out.reduce((s, v) => s + v, 0));
+  if (diff !== 0 && out.length) {
+    let largest = 0;
+    out.forEach((v, i) => {
+      if (v > out[largest]) largest = i;
+    });
+    out[largest] = _cents(out[largest] + diff);
+  }
+  return out;
+}
+
+export type OwnerYearLine = { toDate: number; toCome: number; total: number };
+export type OwnerYear = OwnerYearLine & {
+  year: number;
+  month: number;
+  // the part of `toCome` that is the average of the variable expenses with no typed amount
+  variable: number;
+  expenses: Array<
+    OwnerYearLine & { name: string; monthly: number; months: number }
+  >;
+  other: OwnerYearLine;
+  shares: { vacant: OwnerYearLine; ownerResident: OwnerYearLine };
+  owed: number;
+  paid: number;
+};
+
+// «Έξοδα ιδιοκτήτη» of a building for the ORGANISATION's current year, the figures «Επισκόπηση»
+// prints for it: `toDate` the months that have come, `toCome` the months after the current one plus
+// the average of the variable expenses with no typed amount, `total` their sum — so toDate and
+// total are the first number and the bracket of the building there — and the lines of the card of
+// the building page, which add up to each of them. `owed` / `paid` are the owner bar: what the
+// building's owners owe up to the current month (earlier years included), what was paid on the
+// months of this year that have come.
+export async function computeOwnerYear(
+  realm: any,
+  building: any
+): Promise<OwnerYear> {
+  const nowTerm = orgTerm();
+  const year = Math.floor(nowTerm / 1000000);
+  const month = Math.floor((nowTerm % 1000000) / 10000);
+  const realmId = String(realm._id);
+  const { owedByTerm, owedByKind } = await computeOwnerEksodaByMonth(
+    realmId,
+    building,
+    year
+  );
+  // «Επισκόπηση» counts the twelve first-of-month terms of the year and nothing else
+  // (_expensesRollup); a stored row with another term is in none of its months, so in none here.
+  const monthTerms = new Set<number>();
+  for (let m = 1; m <= 12; m++) {
+    monthTerms.add(
+      Number(moment.utc(`${m}/${year}`, 'MM/YYYY').format('YYYYMMDDHH'))
+    );
+  }
+  let toDateRaw = 0;
+  let aheadRaw = 0;
+  for (const [term, owed] of owedByTerm) {
+    if (!monthTerms.has(Number(term))) continue;
+    if (Number(term) <= nowTerm) toDateRaw += owed;
+    else aheadRaw += owed;
+  }
+
+  // The average of the variable expenses, in all and per expense (the same function, the other
+  // variable expenses switched off) — the estimate is not part of the month-by-month figure.
+  const expenses: any[] = building.expenses || [];
+  const variableOf = (list: any[]) =>
+    _cents(
+      computeBuildingProjection(
+        { ...building, expenses: list },
+        new Map(),
+        year,
+        { year, month }
+      ).variableOwnerProjected
+    );
+  const variable = variableOf(expenses);
+  const estimates = new Map<string, number>();
+  if (variable > 0) {
+    const tracked = expenses.filter((e) => e.trackOwnerExpense);
+    for (const e of tracked) {
+      const own = variableOf(
+        expenses.map((x) =>
+          x === e || !x.trackOwnerExpense ? x : { ...x, trackOwnerExpense: false }
+        )
+      );
+      if (own > 0) estimates.set(String(e._id), own);
+    }
+  }
+
+  type Slot = { toDate: number; toCome: number; fixedMonths: number };
+  const slot = (): Slot => ({ toDate: 0, toCome: 0, fixedMonths: 0 });
+  const byExpense = new Map<string, Slot>();
+  const expenseIds = new Set(expenses.map((e) => String(e._id)));
+  const other = slot();
+  const vacant = slot();
+  const resident = slot();
+  for (const [term, parts] of owedByKind) {
+    if (!monthTerms.has(Number(term))) continue;
+    const column = Number(term) <= nowTerm ? 'toDate' : 'toCome';
+    for (const p of parts) {
+      let target = other;
+      if (p.kind === 'vacant') target = vacant;
+      else if (p.kind === 'resident') target = resident;
+      else if (
+        (p.kind === 'fixed' || p.kind === 'typed') &&
+        expenseIds.has(p.expenseId)
+      ) {
+        // a stored row of an expense that is gone has no line of its own: it is «Λοιπά»
+        target = byExpense.get(p.expenseId) || slot();
+        byExpense.set(p.expenseId, target);
+        if (p.kind === 'fixed') target.fixedMonths += 1;
+      }
+      target[column] += p.owed;
+    }
+  }
+  const estimated = [...estimates.entries()];
+  const estimateValues = _settleCents(
+    estimated.map(([, v]) => v),
+    variable
+  );
+  estimated.forEach(([id], i) => {
+    const target = byExpense.get(id) || slot();
+    byExpense.set(id, target);
+    target.toCome += estimateValues[i];
+  });
+
+  const rowToDate = _cents(toDateRaw);
+  const rowToCome = _cents(_cents(aheadRaw) + variable);
+  const lines = expenses
+    .filter((e) => {
+      const s = byExpense.get(String(e._id));
+      return !!s && (_cents(s.toDate) !== 0 || _cents(s.toCome) !== 0);
+    })
+    .map((e) => ({ e, s: byExpense.get(String(e._id)) as Slot }));
+  const items = [...lines.map((l) => l.s), other, vacant, resident];
+  const toDate = _settleCents(
+    items.map((s) => s.toDate),
+    rowToDate
+  );
+  const toCome = _settleCents(
+    items.map((s) => s.toCome),
+    rowToCome
+  );
+  const figures = (i: number): OwnerYearLine => ({
+    toDate: toDate[i],
+    toCome: toCome[i],
+    total: _cents(toDate[i] + toCome[i])
+  });
+  const bar = await ownerBarOfBuilding(realmId, realm, building, year, nowTerm);
+  return {
+    year,
+    month,
+    toDate: rowToDate,
+    toCome: rowToCome,
+    total: _cents(rowToDate + rowToCome),
+    variable,
+    expenses: lines.map(({ e, s }, i) => {
+      const recurringFixed =
+        !!(e.isRecurring ?? e.recurring) && s.fixedMonths > 0;
+      return {
+        name: String(e.name || ''),
+        monthly: recurringFixed ? _cents(Number(e.ownerAmount) || 0) : 0,
+        months: recurringFixed ? s.fixedMonths : 0,
+        ...figures(i)
+      };
+    }),
+    other: figures(lines.length),
+    shares: {
+      vacant: figures(lines.length + 1),
+      ownerResident: figures(lines.length + 2)
+    },
+    owed: bar.owed,
+    paid: bar.paid
+  };
+}
 // §5: the per-term GROSS Αχρέωτα (uncollected vacant-unit expense money) for
 // every month of `year`. Runs the SAME breakdown engine getExpenseBreakdown
 // uses, per month, taking ONLY ownerUnbilledTotal (recipient:'owner',

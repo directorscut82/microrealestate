@@ -18,7 +18,6 @@ import { LuArchive, LuBuilding2, LuCar, LuHome, LuUser } from 'react-icons/lu';
 import moment from 'moment';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { enteredFiguresOfYear } from '../../utils/expenseRows';
-import { projectOwnerShares } from '../../utils/ownerShareProjection';
 import NumberFormat from '../NumberFormat';
 import { Button } from '../ui/button';
 import UncollectedPaymentDialog from './UncollectedPaymentDialog';
@@ -249,27 +248,48 @@ function UnitCountCell({ n, label, tone }) {
   );
 }
 
-function BuildingProjectionTable({ finance, t }) {
+function BuildingProjectionTable({ finance, ownerYear, t }) {
   const [expanded, setExpanded] = useState({});
   const formatNumber = useFormatNumber();
   const toggle = (key) =>
     setExpanded((s) => ({ ...s, [key]: !s[key] }));
 
-  const now = new Date();
   const MONTH_GEN = [
     'Ιανουαρίου', 'Φεβρουαρίου', 'Μαρτίου', 'Απριλίου', 'Μαΐου', 'Ιουνίου',
     'Ιουλίου', 'Αυγούστου', 'Σεπτεμβρίου', 'Οκτωβρίου', 'Νοεμβρίου', 'Δεκεμβρίου'
   ];
-  const monthLabel = MONTH_GEN[now.getMonth()];
+  // The month of the header is the organisation's, as the server answers it.
+  const monthLabel =
+    MONTH_GEN[(ownerYear?.month ?? new Date().getMonth() + 1) - 1];
 
+  const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  // The income is the page's own: what each lease brings in the months of the year it is active
+  // (`finance`), split by the same clock as the owner expenses: the months that have come, the rest.
   const incomeTotal = finance.annualEsoda;
-  const rentActual = finance.annualRentOnly;
-  const chargesActual = finance.annualRentExpenses;
+  const rentTotal = finance.annualRentOnly;
+  const chargesTotal = finance.annualRentExpenses;
+  const rentDone = finance.annualRentOnlyDone;
+  const chargesDone = finance.annualRentExpensesDone;
+  const incomeDone = rentDone + chargesDone;
+  const rentEst = cents(rentTotal - rentDone);
+  const chargesEst = cents(chargesTotal - chargesDone);
+  const incomeEst = cents(incomeTotal - incomeDone);
 
-  const expTotal = finance.ownerBorneTotal;
-  const recordedVal = finance.recordedOwnerEksoda;
-  const vacantVal = finance.vacantOwnerResidentEksoda;
-
+  // The owner expenses are the server's (`ownerYear`): the months that have come, the
+  // estimate of the rest, their total — row by row, adding up to the row.
+  const shares = ownerYear?.shares;
+  const sharesLine = shares && {
+    toDate: cents(shares.vacant.toDate + shares.ownerResident.toDate),
+    toCome: cents(shares.vacant.toCome + shares.ownerResident.toCome),
+    total: cents(shares.vacant.total + shares.ownerResident.total)
+  };
+  // A5 (user decision 2026-06-20): NET subtracts ONLY owner-borne expenses — what the tenants
+  // pay flows on to providers, never the owner's. The income is split by the same clock.
+  const netFirst = ownerYear ? cents(incomeDone - ownerYear.toDate) : 0;
+  const netEst = ownerYear ? cents(incomeEst - ownerYear.toCome) : 0;
+  const netTotal = ownerYear ? cents(incomeTotal - ownerYear.total) : 0;
+  const toneOf = (v) =>
+    v > 0 ? 'text-olive' : v < 0 ? 'text-oxide' : 'text-ink-muted';
 
   // `neg` prefixes a minus so a cost reads as a deduction. Zero is not a
   // deduction: prefixing unconditionally rendered «−0,00 €» on a building with
@@ -329,6 +349,22 @@ function BuildingProjectionTable({ finance, t }) {
     </tr>
   );
 
+  // A part of a sub-row, with the three columns of the sub-row it belongs to
+  const PartRow = ({ label, line }) => (
+    <tr className="text-label text-ink-muted">
+      <td className="py-0.5 pl-10">{label}</td>
+      <td className="py-0.5 text-right font-mono tabular-nums">
+        <NumberFormat value={line.toDate} showZero />
+      </td>
+      <td className="py-0.5 text-right font-mono tabular-nums">
+        <NumberFormat value={line.toCome} showZero />
+      </td>
+      <td className="py-0.5 text-right font-mono tabular-nums">
+        <NumberFormat value={line.total} showZero />
+      </td>
+    </tr>
+  );
+
   return (
     <div className="mt-3">
       <table className="w-full text-body">
@@ -347,99 +383,111 @@ function BuildingProjectionTable({ finance, t }) {
         <tbody>
           <HeadRow
             label={t('Income')}
-            actual={incomeTotal}
-            est={0}
+            actual={incomeDone}
+            est={incomeEst}
             total={incomeTotal}
           />
           <SubRow
             label={t('Rents')}
-            actual={rentActual}
-            est={0}
-            total={rentActual}
+            actual={rentDone}
+            est={rentEst}
+            total={rentTotal}
             expandKey="rents"
           />
           <SubRow
             label={t('Charges on rent short')}
-            actual={chargesActual}
-            est={0}
-            total={chargesActual}
+            actual={chargesDone}
+            est={chargesEst}
+            total={chargesTotal}
             expandKey="charges"
           />
 
-          <tr><td colSpan={4} className="border-t border-stone-line" /></tr>
+          {ownerYear && (
+            <>
+              <tr><td colSpan={4} className="border-t border-stone-line" /></tr>
 
-          <HeadRow
-            label={t('Owner expenses')}
-            actual={expTotal}
-            est={0}
-            total={expTotal}
-            cls="text-oxide"
-            neg
-          />
-          {(finance.fixedOwnerDetail || []).map((exp, i) => (
-            <SubRow
-              key={`fixed-${i}`}
-              label={exp.name}
-              actual={exp.annual}
-              est={0}
-              total={exp.annual}
-              expandKey={`fixed-${i}`}
-            >
-              {/* i18n (2026-07): was `${exp.monthly} €/…` — a raw JS number, so
-                  a monthly share of 41.5 printed «41.5 €» with a DOT decimal on
-                  a Greek screen, and «months» was hardcoded plural («× 1
-                  μήνες»). The monthly figure now goes through the org's
-                  currency formatter and the month count through a
-                  {{count}}-pluralised key. */}
-              <DetailRow
-                label={t('{{amount}} per month × {{count}} months', {
-                  amount: formatNumber(exp.monthly),
-                  count: exp.months
-                })}
-                value={<NumberFormat value={exp.annual} showZero />}
+              <HeadRow
+                label={t('Owner expenses')}
+                actual={ownerYear.toDate}
+                est={ownerYear.toCome}
+                total={ownerYear.total}
+                cls="text-oxide"
+                neg
               />
-            </SubRow>
-          ))}
-          {recordedVal > 0 && (
-            <SubRow
-              label={t('Other')}
-              actual={recordedVal}
-              est={0}
-              total={recordedVal}
-              expandKey="recorded"
-            />
-          )}
-          {vacantVal > 0 && (
-            <SubRow
-              label={t('Vacant / owner-occupied unit shares')}
-              actual={vacantVal}
-              est={0}
-              total={vacantVal}
-              expandKey="vacant"
-            >
-              {finance.ownerResidentEksoda > 0 && (
-                <DetailRow label={t('Owner occupied')} value={<NumberFormat value={finance.ownerResidentEksoda} showZero />} />
+              {ownerYear.expenses.map((exp, i) => (
+                <SubRow
+                  key={`fixed-${i}`}
+                  label={exp.name}
+                  actual={exp.toDate}
+                  est={exp.toCome}
+                  total={exp.total}
+                  expandKey={`fixed-${i}`}
+                >
+                  {/* i18n (2026-07): was `${exp.monthly} €/…` — a raw JS number, so
+                      a monthly share of 41.5 printed «41.5 €» with a DOT decimal on
+                      a Greek screen, and «months» was hardcoded plural («× 1
+                      μήνες»). The monthly figure now goes through the org's
+                      currency formatter and the month count through a
+                      {{count}}-pluralised key. The line is shown only when it is
+                      what it says: the months times the amount are the line's
+                      total. */}
+                  {exp.months > 0 &&
+                    cents(exp.monthly * exp.months) === cents(exp.total) && (
+                      <DetailRow
+                        label={t('{{amount}} per month × {{count}} months', {
+                          amount: formatNumber(exp.monthly),
+                          count: exp.months
+                        })}
+                        value={<NumberFormat value={exp.total} showZero />}
+                      />
+                    )}
+                </SubRow>
+              ))}
+              {ownerYear.other.total > 0 && (
+                <SubRow
+                  label={t('Other')}
+                  actual={ownerYear.other.toDate}
+                  est={ownerYear.other.toCome}
+                  total={ownerYear.other.total}
+                  expandKey="recorded"
+                />
               )}
-              {finance.vacantShareEksoda > 0 && (
-                <DetailRow label={t('Vacant units')} value={<NumberFormat value={finance.vacantShareEksoda} showZero />} />
+              {sharesLine.total > 0 && (
+                <SubRow
+                  label={t('Vacant / owner-occupied unit shares')}
+                  actual={sharesLine.toDate}
+                  est={sharesLine.toCome}
+                  total={sharesLine.total}
+                  expandKey="vacant"
+                >
+                  {shares.ownerResident.total > 0 && (
+                    <PartRow
+                      label={t('Owner occupied')}
+                      line={shares.ownerResident}
+                    />
+                  )}
+                  {shares.vacant.total > 0 && (
+                    <PartRow label={t('Vacant units')} line={shares.vacant} />
+                  )}
+                </SubRow>
               )}
-            </SubRow>
+
+              <tr><td colSpan={4} className="border-t border-stone-line" /></tr>
+
+              <tr className="font-semibold">
+                <td className="py-2 text-ink">{t('Net')}</td>
+                <td className={cn('py-2 text-right font-mono tabular-nums', toneOf(netFirst))}>
+                  <NumberFormat value={netFirst} showZero />
+                </td>
+                <td className={cn('py-2 text-right font-mono tabular-nums', toneOf(netEst))}>
+                  <NumberFormat value={netEst} showZero />
+                </td>
+                <td className={cn('py-2 text-right font-mono tabular-nums font-semibold', toneOf(netTotal))}>
+                  <NumberFormat value={netTotal} showZero />
+                </td>
+              </tr>
+            </>
           )}
-
-          <tr><td colSpan={4} className="border-t border-stone-line" /></tr>
-
-          <tr className="font-semibold">
-            <td className="py-2 text-ink">{t('Net')}</td>
-            <td className={cn('py-2 text-right font-mono tabular-nums', finance.net > 0 ? 'text-olive' : finance.net < 0 ? 'text-oxide' : 'text-ink-muted')}>
-              <NumberFormat value={finance.net} showZero />
-            </td>
-            <td className="py-2 text-right font-mono tabular-nums text-ink-muted">
-              <NumberFormat value={0} showZero />
-            </td>
-            <td className={cn('py-2 text-right font-mono tabular-nums font-semibold', finance.net > 0 ? 'text-olive' : finance.net < 0 ? 'text-oxide' : 'text-ink-muted')}>
-              <NumberFormat value={finance.net} showZero />
-            </td>
-          </tr>
         </tbody>
       </table>
       <p className="text-label text-ink-muted mt-3">
@@ -729,16 +777,29 @@ export default function BuildingDashboard({ building }) {
     // active in the current year — a tenant who started in March is billed 10
     // months, NOT 12. The old `monthlyEsoda × 12` over-counted every mid-year
     // lease (the 7.800-vs-7.560,56 discrepancy). Active months come from the
-    // shared _monthsInYear via the lease window (DD/MM/YYYY strings from
+    // lease window (DD/MM/YYYY strings from
     // frontdata; missing → treated as full-year active).
+    // The year and the month are the ORGANISATION's, as the server answers them (`ownerYear`); with
+    // no answer, the browser's year and every month counted as come. `all` is the lease's months of
+    // the year, `done` those of them up to and including the current month.
+    const incomeYear = building?.ownerYear?.year ?? currentYear;
+    const incomeMonth = building?.ownerYear?.month ?? 12;
     const _leaseActiveMonths = (info) => {
       const b = info.beginDate ? moment(info.beginDate, 'DD/MM/YYYY', true) : null;
       const e = info.endDate ? moment(info.endDate, 'DD/MM/YYYY', true) : null;
       const startMonth = b && b.isValid() ? b.month() + 1 : 1;
-      const startYear = b && b.isValid() ? b.year() : currentYear;
+      const startYear = b && b.isValid() ? b.year() : incomeYear;
       const endMonth = e && e.isValid() ? e.month() + 1 : 12;
-      const endYear = e && e.isValid() ? e.year() : currentYear;
-      return _monthsInYear(startMonth, startYear, endMonth, endYear);
+      const endYear = e && e.isValid() ? e.year() : incomeYear;
+      if (startYear > incomeYear || endYear < incomeYear) {
+        return { all: 0, done: 0 };
+      }
+      const from = startYear < incomeYear ? 1 : startMonth;
+      const to = endYear > incomeYear ? 12 : endMonth;
+      return {
+        all: Math.max(0, to - from + 1),
+        done: Math.max(0, Math.min(to, incomeMonth) - from + 1)
+      };
     };
     // Also keep a "current month" roll for surfaces that want the monthly figure.
     let monthlyRentOnly = 0;
@@ -746,6 +807,9 @@ export default function BuildingDashboard({ building }) {
     // Annual, active-months-prorated components (drive Έσοδα on the card).
     let annualRentOnly = 0;
     let annualRentExpenses = 0;
+    // The same, the months up to the organisation's current one only (the rest is the estimate).
+    let annualRentOnlyDone = 0;
+    let annualRentExpensesDone = 0;
     for (const unit of sortedUnits) {
       if (!unit.propertyId) continue;
       const property = propertyMap.get(
@@ -758,8 +822,10 @@ export default function BuildingDashboard({ building }) {
       monthlyRentOnly += rent;
       monthlyRentExpenses += exp;
       const months = _leaseActiveMonths(tenantInfo);
-      annualRentOnly += rent * months;
-      annualRentExpenses += exp * months;
+      annualRentOnly += rent * months.all;
+      annualRentExpenses += exp * months.all;
+      annualRentOnlyDone += rent * months.done;
+      annualRentExpensesDone += exp * months.done;
     }
     const monthlyEsoda = monthlyRentOnly + monthlyRentExpenses;
 
@@ -892,187 +958,6 @@ export default function BuildingDashboard({ building }) {
           .reduce((s, c) => s + (Number(c.amount) || 0), 0)
       );
     }, 0);
-    // Owner expenses comprise three additive streams (no overlap between them):
-    //  1. ownerMonthlyExpenses entries — variable owner amounts entered per
-    //     term via MonthlyStatement, plus owner-portion of repairs (Stage 1).
-    //  2. BuildingExpense.ownerAmount where trackOwnerExpense+isRecurring —
-    //     the fixed monthly owner-only portion of a recurring expense, which
-    //     is NEVER persisted to ownerMonthlyExpenses (those rows are reserved
-    //     for variable amounts). Without this projection the dashboard
-    //     undercounts by the entire fixed owner share.
-    const recordedOwnerEksoda = (building?.ownerMonthlyExpenses || [])
-      .filter((e) => Math.floor(Number(e.term || 0) / 1000000) === currentYear)
-      // EXCLUDE the recurring-building-expense owner rows (vacant +
-      // owner-resident + owner-fixed; see the three exclusions below): a vacant
-      // or owner-occupied unit's share of a recurring building EXPENSE is routed
-      // to the owner, but that euro is ALREADY counted once in
-      // recurringMonthlyEksoda * 12 (the full expense amount). Routing changes
-      // WHO pays, not the building total — counting it here too would
-      // double-count the headline.
-      //   We deliberately do NOT exclude source:'repair-vacant' (a vacant
-      //   unit's tenant-portion share of a REPAIR routed to the owner):
-      //   repairEksoda above sums only unit.monthlyCharges with a repairId,
-      //   and the repair-vacant euro lives in ownerMonthlyExpenses, not
-      //   monthlyCharges — so it is counted NOWHERE else. Excluding it (the
-      //   old `source !== 'vacant'` was written before the two vacant kinds
-      //   were disambiguated) dropped the vacant unit's repair cost from
-      //   annualEksoda and over-reported Net (DASH-REPAIR-UNDERCOUNT).
-      //   ALSO exclude source:'owner-fixed': the fixed owner-only amount is
-      //   materialised into owner ledger rows (per term, for settlement /
-      //   καταβολές), but the ANNUAL headline counts it via the
-      //   fixedOwnerProrated projection below — a complete projection that
-      //   does NOT depend on whether the materialiser has run for every month
-      //   of the year. Counting both would double-count.
-      //   ALSO exclude source:'owner-resident' — the occupancy-TWIN of
-      //   'vacant': an owner-occupied unit's share of a recurring building
-      //   expense routed to the resident owner. That euro is ALSO already in
-      //   recurringMonthlyEksoda * 12 (the full expense amount, occupancy-
-      //   blind), so counting it here too would double-count the headline,
-      //   exactly like 'vacant' (June 2026 round-4 — owner-resident is now
-      //   materialised flag-independently, so this exclusion is load-bearing).
-      .filter(
-        (e) =>
-          e.source !== 'vacant' &&
-          e.source !== 'owner-resident' &&
-          e.source !== 'owner-fixed'
-      )
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-    // F4-buildingdash: prorate by the months the expense is actually
-    // active in the current calendar year. A new owner-tracked expense
-    // starting in July must contribute 6 months × ownerAmount, not 12 ×.
-    // Same for an expense ending mid-year — only the months that fall
-    // inside [Jan 1 of currentYear .. Dec 31 of currentYear] count.
-    const _fixedOwnerExpenses = (building?.expenses || []).filter(
-      (e) =>
-        e.trackOwnerExpense &&
-        (e.isRecurring ?? e.recurring) &&
-        Number(e.ownerAmount) > 0 &&
-        isExpenseActiveForTerm(e, currentTerm)
-    );
-    const fixedOwnerProrated = _fixedOwnerExpenses.reduce(
-      (sum, e) => sum + (Number(e.ownerAmount) || 0) * _expenseActiveMonths(e),
-      0
-    );
-    const fixedOwnerDetail = _fixedOwnerExpenses.map((e) => ({
-      name: e.name || '',
-      monthly: Number(e.ownerAmount) || 0,
-      months: _expenseActiveMonths(e),
-      annual: (Number(e.ownerAmount) || 0) * _expenseActiveMonths(e)
-    }));
-    const ownerEksoda = recordedOwnerEksoda + fixedOwnerProrated;
-
-    // Owner-side paid vs unpaid (current calendar year). Drives the progress
-    // tile under the income card. Settlement is DERIVED from each row's
-    // καταβολές: paidAmount = Σ payments.amount (partial payments count), and
-    // the row's outstanding = amount − paidAmount. Every owner-liability source
-    // is settleable now (expense, repair, vacant, repair-vacant, AND the
-    // materialised owner-fixed) — they all appear in the ledger and the owner
-    // pays them via owner καταβολές. ownerLedgerTotal is the sum of the rows'
-    // amounts; ownerPaid the sum of payments; ownerUnpaid the remainder.
-    // Round-1 audit H3 (+ Step-7): drop STALE vacant/owner-resident rows before
-    // summing, mirroring the read-side predicate
-    // (OwnerStatement.isOwnerExpenseRowStale) so this tile can't inflate the
-    // owner liability past every other surface. We drop ONLY the deterministic,
-    // TERM-INDEPENDENT stale conditions: source expense gone /
-    // chargeOwnerWhenVacant off (vacant) / expense inactive for the row's term.
-    // We deliberately DO NOT apply an occupancy-based drop here: the client has
-    // only CURRENT occupancy (tenantByPropertyId), not the per-(propertyId,term)
-    // occupancy the server uses — a current move-IN would otherwise wrongly
-    // erase a genuinely-owed PAST-term owner-resident row (Step-7 H3). The
-    // server's _aggregateOwners already drops occupancy-stale rows term-anchored;
-    // this tile only needs the expense-existence/flag/active checks. NEVER drop
-    // a row carrying recorded καταβολές — that money is real.
-    const _expByIdH3 = new Map(
-      (building?.expenses || []).map((x) => [String(x._id), x])
-    );
-    // Match the SERVER's owner-side activeness predicate
-    // (OwnerStatement.isExpenseActiveForTermMonth) at YYYYMM granularity. The
-    // shared isExpenseActiveForTerm above compares recurring startTerm at full
-    // YYYYMMDDHH granularity — but an owner row's term is always start-of-month
-    // (YYYYMM0100), so a recurring expense with a mid-month startTerm (day != 01,
-    // e.g. 2026011500) would make `rowTerm(2026010100) < startTerm` TRUE and
-    // wrongly drop a row the server KEEPS (Step-7 H3-v2 undercount). Compare at
-    // month granularity here so the tile agrees with the ledger/statement.
-    const _activeForTermMonthH3 = (exp, term) => {
-      const ymTerm = Math.floor(Number(term) / 10000); // YYYYMMDDHH → YYYYMM
-      if (exp.startTerm && ymTerm < Math.floor(Number(exp.startTerm) / 10000))
-        return false;
-      if (exp.endTerm && ymTerm > Math.floor(Number(exp.endTerm) / 10000))
-        return false;
-      return true;
-    };
-    const _isOwnerRowStaleH3 = (e) => {
-      const src = e.source || 'expense';
-      if (src !== 'vacant' && src !== 'owner-resident') return false;
-      const hasPayments = (e.payments || []).some(
-        (p) => Number(p && p.amount) > 0
-      );
-      if (hasPayments) return false;
-      const exp = _expByIdH3.get(String(e.expenseId));
-      if (!exp) return true; // source expense gone
-      if (src === 'vacant' && !exp.chargeOwnerWhenVacant) return true;
-      if (!_activeForTermMonthH3(exp, Number(e.term))) return true;
-      return false;
-    };
-    const ownerLedgerThisYear = (building?.ownerMonthlyExpenses || []).filter(
-      (e) =>
-        Math.floor(Number(e.term || 0) / 1000000) === currentYear &&
-        !_isOwnerRowStaleH3(e)
-    );
-    // Per-row paid amount = Σ recorded καταβολές, OR the full amount when the
-    // row carries the manual paid flag (paid:true) with no payment record.
-    // Bridging both keeps old checkbox-marked-paid rows (paid via the now-
-    // removed breakdown toggle, flag carried forward, no payments[]) counted
-    // as paid alongside new payment-recorded settlements — no interim
-    // regression while the owner-debt tab (which records καταβολές) is built.
-    const _rowAmount = (e) => Number(e.amount) || 0;
-    const _rowPaidAmount = (e) => {
-      const fromPayments = (e.payments || []).reduce(
-        (s, p) => s + (Number(p.amount) || 0),
-        0
-      );
-      // A 'credit' row (amount 0, καταβολές preserved when its source expense/
-      // repair was deleted/shrunk) is paid VERBATIM — clamping to amount(=0)
-      // hid the owner's recorded money on this tile while all four server
-      // readers (eksoda, ledger, statement, dashboard rollup) counted it
-      // (Step-7 round-3 reader-consistency finding). Match them here.
-      if (e.source === 'credit') return fromPayments;
-      const fromFlag = e.paid ? _rowAmount(e) : 0;
-      return Math.min(Math.max(fromPayments, fromFlag), _rowAmount(e));
-    };
-    // NET same-obligation rows before totalling, mirroring the server ledger
-    // (ownermanager._aggregateOwners) + statement netting. A cancel→un-cancel /
-    // chargeOwnerWhenVacant OFF→ON pair leaves an inert credit {amount 0, paid X}
-    // beside a re-opened liability {amount X, paid 0} for the SAME obligation
-    // (expenseId|term|propertyId). Summing each row's own amount/paid would
-    // DOUBLE-COUNT the denominator (X credit + X liability = 2X owed) and show a
-    // phantom half-paid bar. Collapse each obligation group to one effective
-    // {amount = Σamount, paid = min(Σpaid, Σamount)} so the tile agrees with the
-    // server (Step-7 round-4 reader-disagreement / round-4 denominator finding).
-    const _obKey = (e) =>
-      `${String(e.expenseId)}|${String(e.term)}|${
-        e.propertyId == null ? '' : String(e.propertyId)
-      }`;
-    const _obGroups = new Map();
-    for (const e of ownerLedgerThisYear) {
-      const k = _obKey(e);
-      const g = _obGroups.get(k) || { amount: 0, paid: 0 };
-      g.amount += _rowAmount(e);
-      g.paid += _rowPaidAmount(e);
-      _obGroups.set(k, g);
-    }
-    let ownerLedgerTotal = 0;
-    let ownerPaid = 0;
-    for (const g of _obGroups.values()) {
-      // Denominator = the obligation's owed (Σamount), but never less than its
-      // paid so a credit-only obligation (amount 0, paid X) still surfaces the
-      // tile and counts its X. Paid is capped at that denominator so an
-      // overpayment can't push the bar past 100%.
-      const denom = Math.max(g.amount, g.paid);
-      ownerLedgerTotal += denom;
-      ownerPaid += Math.min(g.paid, denom);
-    }
-    const ownerUnpaid = Math.max(0, ownerLedgerTotal - ownerPaid);
 
     // Annual income = active-months-prorated rent + expenses (NOT flat ×12).
     const annualEsoda = annualRentOnly + annualRentExpenses;
@@ -1088,45 +973,6 @@ export default function BuildingDashboard({ building }) {
       variableProjectedEksoda +
       oneTimeEksoda +
       repairEksoda;
-    // Total building cash flow (kept for the breakdown tiles).
-    const annualEksoda = passThroughEksoda + ownerEksoda;
-    // Step-7 A5 fix (DASH-A5-VACANT-OWNER-SHARE): a vacant/owner-occupied unit's
-    // share of a recurring/one-time building expense is genuine owner cost
-    // (materialised source:'vacant'/'owner-resident'), but it is EXCLUDED from
-    // ownerEksoda (correct — the FULL expense is in passThroughEksoda). Since A5
-    // no longer subtracts passThrough from Net, that owner share would vanish
-    // from Net.
-    //
-    // BUG (2026-07, dashboard-vs-building-screen disagreement): summing the
-    // materialised rows AS-IS counted these shares for ONLY the month(s) the
-    // per-term materialiser (_recomputeVacantOwnerCharges) has run — usually
-    // just the current month — while the fixed owner-portion above is PROJECTED
-    // across all active months (fixedOwnerProrated). So a €51,24/mo owner cost
-    // read 180 (fixed ×6) + 21,24 (1 materialised month) = 201,24 here, but the
-    // server dashboard (computeOwnerEksodaByMonth) projected the SAME shares ×6
-    // = 307,44. A RECURRING FIXED expense's share recurs every active month like
-    // its fixed portion, so while its latest stored month is the current one or
-    // later, the active months after it are projected from it. A stored month
-    // counts ONCE: since D-12 every month's rows are stored when the month comes,
-    // so a month with no row had no share (a gap is not filled, a share that
-    // stopped is not carried on), and multiplying each stored row by the active
-    // months counted every month twelve times. A variable or one-time source
-    // expense counts its stored rows only.
-    const { vacant: vacantShareEksoda, ownerResident: ownerResidentEksoda } =
-      projectOwnerShares({
-        rows: ownerLedgerThisYear,
-        expenses: building?.expenses,
-        year: currentYear,
-        currentTerm,
-        monthlyCostOf: _expenseMonthlyCost
-      });
-    const vacantOwnerResidentEksoda = ownerResidentEksoda + vacantShareEksoda;
-    // A5 (user decision 2026-06-20): NET subtracts ONLY owner-borne expenses
-    // (έξοδα ιδιοκτήτη) — pass-through κοινόχρηστα/tenant-repairs are the
-    // tenants' money flowing to providers, never the owner's. Owner-borne =
-    // ownerEksoda (direct + repairs + fixed) + the vacant/owner-resident
-    // expense shares. (Future: a φόρος line subtracted too.)
-    const net = annualEsoda - ownerEksoda - vacantOwnerResidentEksoda;
     // Repairs OPERATIONAL state (not just billed euros) — the overview
     // never surfaced building.repairs, so planned/in-progress/emergency
     // work was invisible until you opened the Repairs tab.
@@ -1149,36 +995,17 @@ export default function BuildingDashboard({ building }) {
       // NOT counted ×12), so the two sum to annualEsoda exactly.
       annualRentOnly,
       annualRentExpenses,
+      annualRentOnlyDone,
+      annualRentExpensesDone,
       recurringMonthlyEksoda,
       variableYtdEksoda,
       oneTimeEksoda,
       repairEksoda,
-      ownerEksoda,
-      // owner-borne total used by the headline + Net so Income − this === Net
-      // exactly (includes the vacant/owner-resident expense shares).
-      ownerBorneTotal: ownerEksoda + vacantOwnerResidentEksoda,
-      vacantOwnerResidentEksoda,
-      // The three additive owner-borne components, for the ΕΤΗΣΙΑ ΠΡΟΒΟΛΗ
-      // breakdown (all already projected across active months):
-      //   fixedOwnerProrated  = Σ ownerAmount × active-months (the fixed owner
-      //     portion) — note ownerEksoda also includes recordedOwnerEksoda
-      //     (variable owner amounts + owner-portion of repairs), surfaced as a
-      //     separate «Λοιπά» line so the three cells still sum to ownerBorneTotal.
-      fixedOwnerProrated,
-      fixedOwnerDetail,
-      recordedOwnerEksoda,
-      ownerResidentEksoda,
-      vacantShareEksoda,
       // ΕΝΟΙΚΙΑΣΤΕΣ pass-through, actuals + projection split for the cells:
       recurringAnnualEksoda, // Σταθερά, active-months-prorated (was ×12)
       variableProjectedEksoda, // Κυμαινόμενα projected remainder (εκτ.)
       passThroughEksoda,
-      annualEksoda,
-      net,
-      repairStats,
-      ownerPaid,
-      ownerUnpaid,
-      ownerLedgerTotal
+      repairStats
     };
   }, [
     sortedUnits,
@@ -1186,8 +1013,8 @@ export default function BuildingDashboard({ building }) {
     tenantByPropertyId,
     building?.expenses,
     building?.units,
-    building?.ownerMonthlyExpenses,
-    building?.repairs
+    building?.repairs,
+    building?.ownerYear
   ]);
 
   if (!building) return null;
@@ -1199,9 +1026,14 @@ export default function BuildingDashboard({ building }) {
           Same rhythm as the realm-wide Επισκόπηση ΕΤΗΣΙΑ ΠΡΟΒΟΛΗ table. */}
       <Card className="p-5">
         <SectionLabel>
-          {t('Annual projection')} {new Date().getFullYear()}
+          {t('Annual projection')}{' '}
+          {building.ownerYear?.year ?? new Date().getFullYear()}
         </SectionLabel>
-        <BuildingProjectionTable finance={finance} t={t} />
+        <BuildingProjectionTable
+          finance={finance}
+          ownerYear={building.ownerYear}
+          t={t}
+        />
       </Card>
 
       {/* CARD 2 — ΑΠΟ ΑΡΧΗΣ ΕΤΟΥΣ: this year's actuals, both bars in ONE card
@@ -1212,7 +1044,12 @@ export default function BuildingDashboard({ building }) {
         const ytd = building?.tenantRentYTD || { collected: 0, owed: 0 };
         const rentTotal = (Number(ytd.collected) || 0) + (Number(ytd.owed) || 0);
         const hasRent = rentTotal > 0;
-        const hasOwner = finance.ownerLedgerTotal > 0;
+        // The owner bar is the server's: what the building's owners owe up to today (earlier years
+        // included), and what was paid on the months of this year that have come.
+        const ownerPaid = building?.ownerYear?.paid ?? 0;
+        const ownerOwed = building?.ownerYear?.owed ?? 0;
+        const ownerTotal = Math.round((ownerPaid + ownerOwed) * 100) / 100;
+        const hasOwner = ownerPaid > 0 || ownerOwed > 0;
         if (!hasRent && !hasOwner) return null;
         return (
           <Card className="p-5">
@@ -1255,31 +1092,31 @@ export default function BuildingDashboard({ building }) {
                   label={t('Owner expenses short')}
                   valueNode={
                     <>
-                      <NumberFormat value={finance.ownerPaid} showZero />
+                      <NumberFormat value={ownerPaid} showZero />
                       <span className="text-ink-muted">
                         {' / '}
                         <NumberFormat
-                          value={finance.ownerLedgerTotal}
+                          value={ownerTotal}
                           showZero
                         />
                       </span>
                     </>
                   }
                   pct={Math.round(
-                    (finance.ownerPaid / finance.ownerLedgerTotal) * 100
+                    (ownerPaid / ownerTotal) * 100
                   )}
                   fill="olive"
-                  subdued={finance.ownerLedgerTotal < 1}
+                  subdued={ownerTotal < 1}
                   footLeft={
                     <>
                       {t('Settled')}:{' '}
-                      <NumberFormat value={finance.ownerPaid} showZero />
+                      <NumberFormat value={ownerPaid} showZero />
                     </>
                   }
                   footRight={
                     <>
                       {t('Owner owed')}:{' '}
-                      <NumberFormat value={finance.ownerUnpaid} showZero />
+                      <NumberFormat value={ownerOwed} showZero />
                     </>
                   }
                 />
