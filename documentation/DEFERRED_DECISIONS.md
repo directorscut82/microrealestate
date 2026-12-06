@@ -889,6 +889,14 @@ case this writer exists for.
 **Declined by the owner, not built:** hiding months that have not started, freezing
 past months, correcting payments or keeping a surplus.
 
+**What that leaves, 06/12/2026 (order F2P, «same rule as for tenants»).** Months that have
+not come stay LISTED wherever charges are listed (the owner's page, the payment window, the
+export's payment cells). Only the TOTALS stopped counting them: «Ιδιοκτήτες» and one
+owner's header show what has come due and is not paid (`_aggregateOwners(…, upToTerm)`), the
+owners' export leaves a month that has not come empty and carries «Οφειλή προηγούμενων
+ετών». A payment that landed on a month to come stays in the payment cells and enters the
+list's figures when that month comes.
+
 ## D-13 — A lease made longer bills the months it adds — RESOLVED (2026-11-29)
 
 **What was decided.** An extension makes the lease longer, and nothing else: the import's

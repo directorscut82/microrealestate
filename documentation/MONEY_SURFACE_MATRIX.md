@@ -23,13 +23,13 @@
 | Building Έξοδα tab (Μηνιαία Καταχώρηση + ΧΡΕΩΣΕΙΣ breakdown) | `components/buildings/BuildingExpensePanel.js` | monthlyCharges, breakdown rows + `basis` | `[BUILDINGS, id]`, `['expense-breakdown']` |
 | Building expense list / repairs | `ExpenseList.js`, `RepairList.js` | expenses, repairs | `[BUILDINGS]`, `[BUILDINGS, id]` |
 | Property «Έξοδα ακινήτου» card | `components/properties/PropertyExpensesCard.js` | per-property expense lines (`useFetchPropertyExpenses`) | property-expenses |
-| Owner list | `components/owners/OwnerList.js`, `OwnerListItem.js` | totalOutstanding | `[OWNERS]` |
-| Owner detail (ΧΡΕΩΣΕΙΣ ledger + payments) | `pages/[organization]/owners/[id].js` | buildOwnerStatement charges (`amount`/`paidAmount`/`outstanding`/`coOwners`) | `[OWNERS, ownerKey]` |
+| Owner list | `components/owners/OwnerList.js`, `OwnerListItem.js` | `totalAmount` / `totalPaid` / `totalOutstanding` of `GET /owners`: the rows up to the organisation's current month, earlier years included (`_aggregateOwners(…, upToTerm)`); a month that has not come is not in them, and «Οφειλές» + paid = total (except where a row was paid more than its amount: it owes nothing and its payment counts as recorded, as before) | `[OWNERS]` |
+| Owner detail (ΧΡΕΩΣΕΙΣ ledger + payments) | `pages/[organization]/owners/[id].js` | buildOwnerStatement charges (`amount`/`paidAmount`/`outstanding`/`coOwners`); the header totals are the list's (months that have come), `charges` lists EVERY stored month (D-12) and the payment button opens whenever one of them is outstanding | `[OWNERS, ownerKey]` |
 | Owner payment dialog | `components/owners/OwnerPaymentDialog.js` | owner charges | `[OWNERS]` |
 | Main dashboard — rent chart | `components/dashboard/MonthFigures.js`, `YearFigures.js` | rent paid/owed per month + breakdown | `[DASHBOARD]` |
 | Main dashboard — owner-expense chart (tooltip breakdown) | `components/dashboard/ExpensesYearFigures.js` | dashboardData.expenses + per-owner breakdown | `[DASHBOARD]` |
 | Accounting — tenant settlements (xlsx) | `components/accounting/TenantSettlements.js` + `accountingmanager.settlementsAsXlsx` | per-month paid/owed; owed cells only for months that have come; «Οφειλή προηγούμενων ετών» = what the months before January of the year still owe; «Σύνολο οφειλών» = that column + the twelve cells | `[ACCOUNTING]` |
-| Accounting — owner settlements (xlsx) | `components/accounting/OwnerStatements.js` + `accountingmanager` owner xlsx | per-month owner paid/owed | `[ACCOUNTING]` |
+| Accounting — owner settlements (xlsx) | `components/accounting/OwnerStatements.js` + `accountingmanager` owner xlsx | per-month owner paid/owed; owed cells only for months that have come; «Οφειλή προηγούμενων ετών» = what the months before January of the year still owe; «Σύνολο οφειλών» = that column + the twelve cells; payment cells and «Σύνολο καταβολών» hold every stored payment, a month to come included | `[ACCOUNTING]` |
 | Rents grid + payment | `pages/.../rents`, `RentTable.js`, `RentDetails.js`, `RentOverview.js`, `payment/*` | rent totals, allocation | `[RENTS]` |
 | Tenant detail | `pages/[organization]/tenants/[id].js`, `tenants/RentOverviewCard.js` | rent + buildingCharges | `[TENANTS]` |
 | Receipt PDF (ΑΠΟΔΕΙΞΗ) | `pdfgenerator/templates/invoice.ejs` + `data/invoice` | rent.buildingCharges (+ basis, item 6) | n/a (server render) |

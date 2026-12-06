@@ -187,7 +187,9 @@ function OwnerDetail() {
                 <Button
                   onClick={() => setPayOpen(true)}
                   className="gap-2"
-                  disabled={Number(owner.totalOutstanding) <= 0.005}
+                  // the window lists every outstanding charge, months to come included
+                  // (D-12): it opens whenever it has one, whatever «Οφειλές» counts
+                  disabled={!charges.some((c) => Number(c.outstanding) > 0.005)}
                 >
                   <LuWallet className="size-4" />
                   {t('Record an owner payment')}

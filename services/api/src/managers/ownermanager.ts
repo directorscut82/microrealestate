@@ -7,7 +7,7 @@ import {
 import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import { validateFiniteNumber, validateStringField } from '../validators.js';
 import moment from 'moment';
-import { orgToday } from '../utils/orgclock.js';
+import { orgTerm, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
 
 // Per-owner € split for DISPLAY — re-exported from the SINGLE canonical
@@ -293,6 +293,12 @@ type OwnerAgg = {
 // page was summing all-time totals (no year filter), contradicting the
 // year-scoped statement PDF beside it. Absent year → all-time (the standalone
 // Owners page). Exported for the H9 jest proof.
+// `upToTerm` (optional): the owners list and one owner's page pass the organisation's
+// current term (the export bounds its own month cells), so the three TOTALS (amount, paid,
+// outstanding) count only the months that have come — a month to come is never
+// owed. `charges` always keeps every month, so what is LISTED per month (the
+// page, the payment window, the payment grid) is unchanged (D-12); the payment
+// paths pass nothing and read the totals of every stored row, as they always did.
 export function _aggregateOwners(
   buildings: any[],
   occupiedKeys?: Set<string>,
@@ -301,7 +307,8 @@ export function _aggregateOwners(
   // building/floor context suffix. Absent → Greek default (every co-owner realm
   // is Greek; matches the existing hardcoded «Λοιποί ιδιοκτήτες» label). Additive
   // so the other call sites are unaffected.
-  realm?: any
+  realm?: any,
+  upToTerm?: number
 ): Map<string, OwnerAgg> {
   const owners = new Map<string, OwnerAgg>();
   const occSet = occupiedKeys || new Set<string>();
@@ -995,6 +1002,15 @@ export function _aggregateOwners(
       total = _round(total + c.outstanding);
     });
     agg.totalOutstanding = total;
+    if (upToTerm !== undefined) {
+      // A row whose term is unreadable is not a month that has not come: it stays counted.
+      const due = agg.charges.filter((c) => !(c.term > upToTerm));
+      const sumOf = (key: 'amount' | 'paidAmount' | 'outstanding') =>
+        due.reduce((s, c) => _round(s + c[key]), 0);
+      agg.totalAmount = sumOf('amount');
+      agg.totalPaid = sumOf('paidAmount');
+      agg.totalOutstanding = sumOf('outstanding');
+    }
   }
 
   return owners;
@@ -1142,7 +1158,9 @@ export async function all(req: Req, res: Res) {
     buildings as any[],
     occupiedKeys,
     Number.isFinite(year) ? year : undefined,
-    realm
+    realm,
+    // the Accounting tab (?year=) is not owed-to-date: it keeps the year's totals
+    year ? undefined : orgTerm()
   );
   await _markAlsoRents(String(realm!._id), owners);
   const list = Array.from(owners.values())
@@ -1171,7 +1189,13 @@ export async function one(req: Req, res: Res) {
     String(realm!._id),
     buildings as any[]
   );
-  const owners = _aggregateOwners(buildings as any[], occupiedKeys);
+  const owners = _aggregateOwners(
+    buildings as any[],
+    occupiedKeys,
+    undefined,
+    undefined,
+    orgTerm()
+  );
   await _markAlsoRents(String(realm!._id), owners);
   const agg = owners.get(ownerKey);
   if (!agg) throw new ServiceError('Owner not found', 404);

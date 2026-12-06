@@ -1,4 +1,4 @@
-import { Collections } from '@microrealestate/common';
+import { Collections, OwnerStatement } from '@microrealestate/common';
 import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import i18n from 'i18n';
 import moment from 'moment';
@@ -686,7 +686,9 @@ async function settlementsAsCsv(req: Req, res: Res) {
 // πληρωμή/οφειλή pairs + Σύνολα), but over owner-ledger data: paid-by-month
 // from each charge's payments[] grouped by term→month, owed-by-month from each
 // charge's NETTED `outstanding` (the same figure _aggregateOwners / the owner
-// statement show). Year-scoped via _aggregateOwners(..., year).
+// statement show). Like the tenants' file, a month that has come owes what is left of its
+// charges, a month that has not come owes nothing, and the months before January of the
+// year are one figure (earlier years' unpaid).
 async function ownerSettlementsAsCsv(req: Req, res: Res) {
   const realm = req.realm!;
   const realmId = String(realm._id);
@@ -700,24 +702,39 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
     realmId,
     buildings as AnyRecord[]
   );
+  // Every year's charges: what is owed from the years before is part of this file.
   const owners = OwnerManager._aggregateOwners(
     buildings as AnyRecord[],
-    occupiedKeys,
-    year
+    occupiedKeys
   );
   await OwnerManager._markAlsoRents(realmId, owners);
+  const nowTerm = orgTerm();
 
   const monthNames = moment
     .localeData(realm.locale)
     .months() as unknown as string[];
 
-  const rows = Array.from(owners.values()).map((agg: AnyRecord) => {
+  const rows = Array.from(owners.values()).flatMap((agg: AnyRecord) => {
     const paidByMonth: number[] = new Array(12).fill(0);
     const owedByMonth: number[] = new Array(12).fill(0);
+    let owedBefore = 0;
+    let chargesInYear = 0;
     for (const c of agg.charges || []) {
-      // term YYYYMM..; month index 0-11. Year already scoped by _aggregateOwners.
-      const mi = Math.floor((Number(c.term) % 1000000) / 10000) - 1;
+      // term YYYYMM..; a row whose term cannot be read belongs to no month of any file
+      const term = Number(c.term);
+      if (!(term > 0)) continue;
+      const chargeYear = Math.floor(term / 1000000);
+      if (chargeYear < year) {
+        // the months before January of the year: what is still unpaid today
+        if (term <= nowTerm) {
+          owedBefore = _round(owedBefore + (Number(c.outstanding) || 0));
+        }
+        continue;
+      }
+      if (chargeYear > year) continue;
+      const mi = Math.floor((term % 1000000) / 10000) - 1;
       if (mi < 0 || mi > 11) continue;
+      chargesInYear++;
       // Use the charge's SETTLED paidAmount (from _aggregateOwners), NOT a raw
       // re-sum of payments[]. A tile-flagged cashless row (flag=settled) has
       // paidAmount == its billed amount but EMPTY payments[]; re-summing
@@ -726,23 +743,42 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
       // Payment columns) ≠ Total payments, an unreconcilable gap (flag-lift Step-7
       // MEDIUM). Reading paidAmount makes the month cells AND the total both
       // reflect settlement, so the export self-reconciles (Σ months === total).
+      // A payment on a month to come is a payment: it is shown, as it always was.
       paidByMonth[mi] = _round(paidByMonth[mi] + (Number(c.paidAmount) || 0));
-      owedByMonth[mi] = _round(owedByMonth[mi] + (Number(c.outstanding) || 0));
+      // a month that has not come owes nothing
+      if (term <= nowTerm) {
+        owedByMonth[mi] = _round(owedByMonth[mi] + (Number(c.outstanding) || 0));
+      }
+    }
+    // The unnamed co-owner placeholder has a line only when it has something in this file;
+    // a named owner is always listed, as before.
+    if (
+      OwnerStatement.isLoipoiKey(agg.ownerKey) &&
+      chargesInYear === 0 &&
+      owedBefore <= 0
+    ) {
+      return [];
     }
     // Total = Σ of the month cells so the sheet always reconciles column-to-total
     // (mirrors the rent twin settlementsAsCsv, which also derives totalPaid from
     // paidByMonth rather than agg.totalPaid).
     const totalPaid = _round(paidByMonth.reduce((s, v) => s + v, 0));
-    return {
-      name: _sanitizeCsvText(agg.name || ''),
-      taxId: _sanitizeCsvText(agg.taxId || ''),
-      units: Number(agg.unitCount) || 0,
-      buildings: agg.buildingIds ? agg.buildingIds.size : 0,
-      paidByMonth,
-      owedByMonth,
-      totalPaid,
-      totalOwed: _round(Number(agg.totalOutstanding) || 0)
-    };
+    const totalOwed = _round(
+      owedBefore + owedByMonth.reduce((s, v) => s + v, 0)
+    );
+    return [
+      {
+        name: _sanitizeCsvText(agg.name || ''),
+        taxId: _sanitizeCsvText(agg.taxId || ''),
+        units: Number(agg.unitCount) || 0,
+        buildings: agg.buildingIds ? agg.buildingIds.size : 0,
+        owedBefore,
+        paidByMonth,
+        owedByMonth,
+        totalPaid,
+        totalOwed
+      }
+    ];
   });
   // Useful default order: biggest outstanding first, then name.
   rows.sort(
@@ -756,7 +792,9 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
     { header: i18n.__('Name'), key: 'name', width: 28 },
     { header: i18n.__('Tax ID'), key: 'taxId', width: 16 },
     { header: i18n.__('Units'), key: 'units', width: 10 },
-    { header: i18n.__('Buildings'), key: 'buildings', width: 10 }
+    { header: i18n.__('Buildings'), key: 'buildings', width: 10 },
+    // wide enough for the bold Greek header «Οφειλή προηγούμενων ετών» to be read in full
+    { header: i18n.__('Owed from earlier years'), key: 'owedBefore', width: 30 }
   ];
   monthNames.forEach((m, i) => {
     columns.push({ header: `${m} (${i18n.__('Payment')})`, key: `p${i}`, width: 13 });
@@ -774,6 +812,7 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
       taxId: r.taxId,
       units: r.units,
       buildings: r.buildings,
+      owedBefore: r.owedBefore > 0 ? r.owedBefore : null,
       totalPaid: r.totalPaid,
       totalOwed: r.totalOwed
     };
@@ -782,7 +821,7 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
       rowObj[`o${i}`] = r.owedByMonth[i] > 0 ? r.owedByMonth[i] : null;
     }
     const added = ws.addRow(rowObj);
-    ['totalPaid', 'totalOwed'].forEach((k) => {
+    ['owedBefore', 'totalPaid', 'totalOwed'].forEach((k) => {
       const c = added.getCell(k);
       if (typeof c.value === 'number') c.numFmt = moneyFmt;
     });
