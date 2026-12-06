@@ -18,6 +18,7 @@ import { LuArchive, LuBuilding2, LuCar, LuHome, LuUser } from 'react-icons/lu';
 import moment from 'moment';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { enteredFiguresOfYear } from '../../utils/expenseRows';
+import { projectOwnerShares } from '../../utils/ownerShareProjection';
 import NumberFormat from '../NumberFormat';
 import { Button } from '../ui/button';
 import UncollectedPaymentDialog from './UncollectedPaymentDialog';
@@ -1103,31 +1104,22 @@ export default function BuildingDashboard({ building }) {
     // across all active months (fixedOwnerProrated). So a €51,24/mo owner cost
     // read 180 (fixed ×6) + 21,24 (1 materialised month) = 201,24 here, but the
     // server dashboard (computeOwnerEksodaByMonth) projected the SAME shares ×6
-    // = 307,44. A RECURRING expense's vacant/owner-resident share recurs every
-    // active month exactly like its fixed portion, so it must be projected the
-    // same way. Project each row's amount across its SOURCE EXPENSE's active
-    // months, reusing the SHARED _expenseActiveMonths (same month-count as the
-    // fixed owner portion + income proration) so no two surfaces can diverge.
-    // Non-recurring (one-time) source expenses keep a single month — no recur.
-    const _projectOwnerShare = (row) => {
-      const exp = _expByIdH3.get(String(row.expenseId));
-      // A VARIABLE owner expense (recurring but amount 0 — its monthly figure is
-      // landlord-typed per term) must NOT be flat-projected: each month differs,
-      // so its future months are unknown. Count only its ENTERED (materialised)
-      // months — exactly like the κυμαινόμενα cell — matching the server
-      // dashboard (which sums the per-term rows, not a projection). Only a
-      // FIXED recurring expense (amount>0) is projected across active months.
-      const isRecurring = exp && (exp.isRecurring ?? exp.recurring);
-      const isVariable = isRecurring && _expenseMonthlyCost(exp) === 0;
-      const months = isRecurring && !isVariable ? _expenseActiveMonths(exp) : 1;
-      return (Number(row.amount) || 0) * months;
-    };
-    const ownerResidentEksoda = ownerLedgerThisYear
-      .filter((e) => e.source === 'owner-resident')
-      .reduce((sum, e) => sum + _projectOwnerShare(e), 0);
-    const vacantShareEksoda = ownerLedgerThisYear
-      .filter((e) => e.source === 'vacant')
-      .reduce((sum, e) => sum + _projectOwnerShare(e), 0);
+    // = 307,44. A RECURRING FIXED expense's share recurs every active month like
+    // its fixed portion, so while its latest stored month is the current one or
+    // later, the active months after it are projected from it. A stored month
+    // counts ONCE: since D-12 every month's rows are stored when the month comes,
+    // so a month with no row had no share (a gap is not filled, a share that
+    // stopped is not carried on), and multiplying each stored row by the active
+    // months counted every month twelve times. A variable or one-time source
+    // expense counts its stored rows only.
+    const { vacant: vacantShareEksoda, ownerResident: ownerResidentEksoda } =
+      projectOwnerShares({
+        rows: ownerLedgerThisYear,
+        expenses: building?.expenses,
+        year: currentYear,
+        currentTerm,
+        monthlyCostOf: _expenseMonthlyCost
+      });
     const vacantOwnerResidentEksoda = ownerResidentEksoda + vacantShareEksoda;
     // A5 (user decision 2026-06-20): NET subtracts ONLY owner-borne expenses
     // (έξοδα ιδιοκτήτη) — pass-through κοινόχρηστα/tenant-repairs are the
