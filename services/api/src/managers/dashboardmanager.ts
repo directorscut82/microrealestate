@@ -1160,8 +1160,11 @@ export async function overview(req: Req, res: Res) {
   const now = moment.utc();
   const year = Number(req.params.year) || now.year();
   const isCurrentYear = year === now.year();
-  const currentMonthIdx = isCurrentYear ? now.month() + 1 : 12; // 1..12
   const nowTerm = orgTerm();
+  // The last term of the view: months after it are not counted; the months that have not come
+  // are not in what the ledger still owes (owedbymonth.ts) at all.
+  const yearEndTerm = (year + 1) * 1000000 - 1;
+  const _yearOf = (r: AnyRecord) => Math.floor(Number(r.term || 0) / 1000000);
 
   // ── Fetch tenants (rents for the requested year) ──
   const yearStr = String(year);
@@ -1201,6 +1204,21 @@ export async function overview(req: Req, res: Res) {
                 grandTotal: '$$r.total.grandTotal',
                 balance: '$$r.total.balance',
                 payment: '$$r.total.payment'
+              },
+              // The bill split of each month says whose the debt of a year before is.
+              preTaxAmounts: {
+                $map: {
+                  input: '$$r.preTaxAmounts',
+                  as: 'p',
+                  in: { amount: '$$p.amount' }
+                }
+              },
+              charges: {
+                $map: {
+                  input: '$$r.charges',
+                  as: 'c',
+                  in: { amount: '$$c.amount' }
+                }
               }
             }
           }
@@ -1244,6 +1262,7 @@ export async function overview(req: Req, res: Res) {
   // "01..".."09.." — that mis-ordering is what put Oct/Nov/Dec's bars in the
   // Jan/Feb/Mar slots and left a fake gap Apr→Sep).
   const incomeByMonthNum = new Map<number, number>();
+  const owedNowByTenant = new Map<AnyRecord, Map<number, number>>();
   for (const t of allTenants) {
     let bid: string | null = null;
     for (const tp of t.properties || []) {
@@ -1255,34 +1274,27 @@ export async function overview(req: Req, res: Res) {
     }
     let collected = 0;
     let owed = 0;
-    let latestArrear = 0;
-    // Up to the current month a month owes what is left of its bill once the oldest bills
-    // of the whole ledger are settled (owedbymonth.ts); the months after it as before.
+    // What the tenant owes today, up to the end of the year viewed: what each month that has
+    // come still owes once the oldest bills of the whole ledger are settled (owedbymonth.ts),
+    // the months of the years before this one included. A month that has not come is not in it.
     const owedNow = owedByMonth(t.ledger, nowTerm);
+    owedNowByTenant.set(t, owedNow);
+    for (const [term, left] of owedNow) if (term <= yearEndTerm) owed += left;
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
-      const grand = Number(rent?.total?.grandTotal) || 0;
       const payment = Number(rent?.total?.payment) || 0;
-      const balance = Number(rent?.total?.balance) || 0;
-      const monthDue = Math.max(0, grand - Math.max(0, balance));
       collected += payment;
       const termCharges = (rent.charges || []).reduce(
         (s: number, c: AnyRecord) => s + (Number(c?.amount) || 0),
         0
       );
       chargesOnRentCollected += termCharges;
-      const monthOwed =
-        owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
-      owed += monthOwed;
       const termMonth = Math.floor(Number(rent.term || 0) / 10000) % 100;
       if (payment > 0)
         incomeByMonthNum.set(
           termMonth,
           (incomeByMonthNum.get(termMonth) || 0) + payment
         );
-      // Track the most-recent month's shortfall for the arrears list.
-      if (termMonth <= currentMonthIdx && monthOwed > 0.005)
-        latestArrear = monthOwed;
     }
     incomeCollected += collected;
     incomeOwed += owed;
@@ -1302,8 +1314,8 @@ export async function overview(req: Req, res: Res) {
         owed: _round(owed)
       });
     }
-    if (latestArrear > 0.005) {
-      arrears.push({ name: _tenantName(t), owed: _round(latestArrear) });
+    if (owed > 0.005) {
+      arrears.push({ name: _tenantName(t), owed: _round(owed) });
     }
   }
   incomeCollected = _round(incomeCollected);
@@ -1524,15 +1536,24 @@ export async function overview(req: Req, res: Res) {
 
   for (const t of allTenants) {
     const tenantProps = t.properties || [];
-    const owedNow = owedByMonth(t.ledger, nowTerm);
-    for (const rent of t.rents || []) {
-      if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
-      const payment = Number(rent?.total?.payment) || 0;
-      const grand = Number(rent?.total?.grandTotal) || 0;
-      const balance = Number(rent?.total?.balance) || 0;
-      const monthDue = Math.max(0, grand - Math.max(0, balance));
-      const monthOwed =
-        owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
+    const owedNow = owedNowByTenant.get(t) as Map<number, number>;
+    // Two rows of one month share one figure of owedNow: it is attributed once.
+    const attributed = new Set<number>();
+    // The rows of the year (its payments, and what its months still owe) and the rows of the
+    // years before it, which only still owe: their payments are not this year's income.
+    const rows: AnyRecord[] = [
+      ...(t.rents || []).filter((r: AnyRecord) => _yearOf(r) === year),
+      ...(t.ledger || []).filter((r: AnyRecord) => _yearOf(r) < year)
+    ];
+    for (const rent of rows) {
+      const term = Number(rent.term);
+      const payment =
+        _yearOf(rent) === year ? Number(rent?.total?.payment) || 0 : 0;
+      let monthOwed = 0;
+      if (term <= yearEndTerm && !attributed.has(term)) {
+        monthOwed = owedNow.get(term) ?? 0;
+        attributed.add(term);
+      }
 
       // Skip terms with zero billed (no money flows either direction)
       if (payment <= 0 && monthOwed <= 0) continue;

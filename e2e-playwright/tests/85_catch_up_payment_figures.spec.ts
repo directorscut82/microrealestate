@@ -18,9 +18,8 @@
  *
  * Every figure is read before and after the payment, so what the other fixtures of the
  * organisation hold does not matter. The months are the clock's, in the local calendar. In
- * January and February some of the months fall in the year before: the overview only holds
- * the current year's rows (the expectation counts the months that are), the tile counts
- * every month that has come, of any year.
+ * January and February some of the months fall in the year before: the tile and the
+ * overview count every month that has come, of any year.
  * Self-cleaning: the tenants, the buildings and the apartments are removed before and after.
  */
 import { APIRequestContext, expect, request, test } from '@playwright/test';
@@ -41,8 +40,6 @@ const RENT = 500;
 const BILLED = [monthRef(-3), monthRef(-2), monthRef(-1), monthRef(0)];
 const PAID_ON = BILLED[2];
 const THIS_YEAR = monthRef(0).year;
-const inThisYear = (months: typeof BILLED) =>
-  months.filter((m) => m.year === THIS_YEAR).length;
 
 const S = {
   tenant: 'E2E85-S-CatchUp',
@@ -207,9 +204,7 @@ test("85.1 — S: 1.500 € on one month's page pays the three months it covers,
     .soft(after.exported, 'the export, month by month')
     .toEqual([0, 0, 0, RENT]);
 
-  // the building's tile counts every month that has come; «Επισκόπηση» holds the rows of
-  // the current year
-  const settled = inThisYear(BILLED.slice(0, 3));
+  // the building's tile and «Επισκόπηση» count every month that has come, of any year
   expect
     .soft(cents(after.tile.owed - before.tile.owed), 'the building tile, owed')
     .toBe(-RENT * 3);
@@ -218,7 +213,7 @@ test("85.1 — S: 1.500 € on one month's page pays the three months it covers,
       cents(after.incomeOwed - before.incomeOwed),
       '«Επισκόπηση», incomeOwed'
     )
-    .toBe(-RENT * settled);
+    .toBe(-RENT * 3);
 
   // the year's income counts the whole 1.500 €, by the date of the payment
   expect
@@ -245,7 +240,6 @@ test('85.2 — P: 1.000 € against 1.500 € owed pays the two oldest months; 1
     .soft(cents(after.exported.reduce((sum, v) => sum + v, 0)), 'owed in all')
     .toBe(1000);
 
-  const settled = inThisYear(BILLED.slice(0, 2));
   expect
     .soft(cents(after.tile.owed - before.tile.owed), 'the building tile, owed')
     .toBe(-RENT * 2);
@@ -254,7 +248,7 @@ test('85.2 — P: 1.000 € against 1.500 € owed pays the two oldest months; 1
       cents(after.incomeOwed - before.incomeOwed),
       '«Επισκόπηση», incomeOwed'
     )
-    .toBe(-RENT * settled);
+    .toBe(-RENT * 2);
 
   // the whole 1.000 € is rent of earlier months, received: it counts
   expect

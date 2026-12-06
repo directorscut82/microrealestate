@@ -430,7 +430,8 @@ describe('«Επισκόπηση»', () => {
     );
     expect(o.arrears.find((a) => a.name === NAMES.S).owed).toBe(500);
     expect(o.arrears.find((a) => a.name === NAMES.C).owed).toBe(500);
-    expect(o.arrears.find((a) => a.name === NAMES.P).owed).toBe(500);
+    // P's 1.000 does not reach November and December: the list holds his whole debt
+    expect(o.arrears.find((a) => a.name === NAMES.P).owed).toBe(1000);
   });
 
   it('a debt of the year before is settled by this year\'s money first', async () => {
