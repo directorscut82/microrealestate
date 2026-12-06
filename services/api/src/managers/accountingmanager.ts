@@ -566,8 +566,9 @@ async function settlementsAsCsv(req: Req, res: Res) {
     // The rows are not projected with their `term`; a month's term is its year and month.
     const termOf = (rent: AnyRecord) =>
       Number(rent.year) * 1000000 + Number(rent.month) * 10000 + 100;
-    // Up to the current month a month owes what is left of its bill once the oldest
-    // bills are settled (owedbymonth.ts); the months after it are shown as before.
+    // A month that has come owes what is left of its bill once the oldest bills are
+    // settled (owedbymonth.ts); a month that has not come owes nothing. What the months
+    // before January of the year still owe is one figure, kept apart.
     const owedNow = OwedByMonth.owedByMonth(
       (tenant.rents || []).map((rent: AnyRecord) => ({
         term: termOf(rent),
@@ -583,17 +584,18 @@ async function settlementsAsCsv(req: Req, res: Res) {
         (s: number, p: AnyRecord) => s + (Number(p.amount) || 0),
         0
       );
-      const grand = Number(rent?.total?.grandTotal) || 0;
-      const payment = Number(rent?.total?.payment) || 0;
-      const balance = Number(rent?.total?.balance) || 0;
-      const monthDue = Math.max(0, grand - Math.max(0, balance));
       paidByMonth[mi] = _round(paid);
-      owedByMonth[mi] = _round(
-        owedNow.get(termOf(rent)) ?? Math.max(0, monthDue - payment)
-      );
+      owedByMonth[mi] = _round(owedNow.get(termOf(rent)) ?? 0);
     });
+    let owedBefore = 0;
+    owedNow.forEach((left, term) => {
+      if (term < year * 1000000) owedBefore += left;
+    });
+    owedBefore = _round(owedBefore);
     const totalPaid = _round(paidByMonth.reduce((s, v) => s + v, 0));
-    const totalOwed = _round(owedByMonth.reduce((s, v) => s + v, 0));
+    const totalOwed = _round(
+      owedBefore + owedByMonth.reduce((s, v) => s + v, 0)
+    );
 
     return {
       name: _sanitizeCsvText(tenant.name),
@@ -602,6 +604,7 @@ async function settlementsAsCsv(req: Req, res: Res) {
       beginDate,
       endDate,
       deposit: _round(tenant.guaranty || 0),
+      owedBefore,
       paidByMonth,
       owedByMonth,
       totalPaid,
@@ -620,7 +623,9 @@ async function settlementsAsCsv(req: Req, res: Res) {
     { header: i18n.__('Properties'), key: 'properties', width: 24 },
     { header: i18n.__('Contract begin date'), key: 'beginDate', width: 14 },
     { header: i18n.__('Contract end date'), key: 'endDate', width: 14 },
-    { header: i18n.__('Deposit'), key: 'deposit', width: 12 }
+    { header: i18n.__('Deposit'), key: 'deposit', width: 12 },
+    // wide enough for the bold Greek header «Οφειλή προηγούμενων ετών» to be read in full
+    { header: i18n.__('Owed from earlier years'), key: 'owedBefore', width: 30 }
   ];
   monthNames.forEach((m, i) => {
     columns.push({ header: `${m} (${i18n.__('Payment')})`, key: `p${i}`, width: 13 });
@@ -643,6 +648,7 @@ async function settlementsAsCsv(req: Req, res: Res) {
       beginDate: r.beginDate,
       endDate: r.endDate,
       deposit: r.deposit,
+      owedBefore: r.owedBefore > 0 ? r.owedBefore : null,
       totalPaid: r.totalPaid,
       totalOwed: r.totalOwed
     };
@@ -653,7 +659,7 @@ async function settlementsAsCsv(req: Req, res: Res) {
     }
     const added = ws.addRow(rowObj);
     // apply the currency format to all numeric (deposit + month pairs + sums).
-    ['deposit', 'totalPaid', 'totalOwed'].forEach((k) => {
+    ['deposit', 'owedBefore', 'totalPaid', 'totalOwed'].forEach((k) => {
       const c = added.getCell(k);
       if (typeof c.value === 'number') c.numFmt = moneyFmt;
     });

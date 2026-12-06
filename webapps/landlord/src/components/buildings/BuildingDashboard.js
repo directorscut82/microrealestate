@@ -1252,7 +1252,7 @@ export default function BuildingDashboard({ building }) {
                   }
                   footRight={
                     <>
-                      {t('Rent owed')}:{' '}
+                      {t('Rent owed to date')}:{' '}
                       <NumberFormat value={ytd.owed} showZero />
                     </>
                   }

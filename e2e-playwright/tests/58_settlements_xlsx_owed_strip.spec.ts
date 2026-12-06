@@ -26,8 +26,17 @@ const GATEWAY = process.env.NAS_GATEWAY_URL || 'http://192.168.0.96:1350';
 const ORG = process.env.TEST_ORG_NAME || 'CYPRESS-TEST-DO-NOT-USE';
 
 const TENANT = 'E2E58-ArrearsTenant';
+// The three months that have come: this one and the two before it, in the local calendar.
+// Not «January to March»: in January and February the later months have not come, and a
+// month that has not come owes nothing. The first two may fall in the year before.
 const now = new Date();
+const BILLED = [-2, -1, 0].map((offset) => {
+  const first = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  return { year: first.getFullYear(), month: first.getMonth() + 1 };
+});
 const YEAR = now.getFullYear();
+const termOf = (m: { year: number; month: number }) =>
+  `${m.year}${String(m.month).padStart(2, '0')}0100`;
 
 let realmId = '';
 let token = '';
@@ -38,7 +47,7 @@ function q(s: string) {
   return s.replace(/"/g, '\\"');
 }
 
-// A tenant €1000/mo, unpaid Jan/Feb/Mar of the current year. grandTotal is the
+// A tenant €1000/mo, unpaid for the three months that have come. grandTotal is the
 // CUMULATIVE running ledger (1000, 2000, 3000); balance is the carried-in prior
 // deficit (0, 1000, 2000). The settlements aggregate matches on rents.year and
 // reads rents.month — so seed those explicitly.
@@ -50,12 +59,12 @@ function seedTenant() {
     db.occupants.deleteMany({name: /^E2E58-/});
     db.occupants.insertOne({
       realmId: rid, name: "${TENANT}", isCompany: false,
-      beginDate: new Date(${YEAR},0,1), endDate: new Date(${YEAR},11,31), terminationDate: null,
-      properties: [{ propertyId: "aa0000000000000000005801", entryDate: new Date(${YEAR},0,1), exitDate: new Date(${YEAR},11,31), property: { name: "E2E58-P", type: "apartment" } }],
+      beginDate: new Date(${BILLED[0].year},${BILLED[0].month - 1},1), endDate: new Date(${YEAR},11,31), terminationDate: null,
+      properties: [{ propertyId: "aa0000000000000000005801", entryDate: new Date(${BILLED[0].year},${BILLED[0].month - 1},1), exitDate: new Date(${YEAR},11,31), property: { name: "E2E58-P", type: "apartment" } }],
       rents: [
-        { term:${YEAR}010100, year:${YEAR}, month:1, total:{ grandTotal:1000, payment:0, balance:0 },    payments:[] },
-        { term:${YEAR}020100, year:${YEAR}, month:2, total:{ grandTotal:2000, payment:0, balance:1000 }, payments:[] },
-        { term:${YEAR}030100, year:${YEAR}, month:3, total:{ grandTotal:3000, payment:0, balance:2000 }, payments:[] }
+        { term:${termOf(BILLED[0])}, year:${BILLED[0].year}, month:${BILLED[0].month}, total:{ grandTotal:1000, payment:0, balance:0 },    payments:[] },
+        { term:${termOf(BILLED[1])}, year:${BILLED[1].year}, month:${BILLED[1].month}, total:{ grandTotal:2000, payment:0, balance:1000 }, payments:[] },
+        { term:${termOf(BILLED[2])}, year:${BILLED[2].year}, month:${BILLED[2].month}, total:{ grandTotal:3000, payment:0, balance:2000 }, payments:[] }
       ]
     });
     print(rid);
@@ -68,7 +77,11 @@ test.beforeAll(async () => {
   token = await getAccessToken(ctx);
   await ctx.dispose();
   const raw = seedTenant();
-  const last = String(raw).split('\n').map((l) => l.trim()).filter(Boolean).pop()!;
+  const last = String(raw)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .pop()!;
   expect(last).not.toBe('NO_REALM');
   realmId = last.match(/[a-f0-9]{24}/i)![0];
 });
@@ -116,12 +129,16 @@ test('58.1 — settlements XLSX Σ-owed is the true arrears €3,000, not the cu
     });
     if (isTenantRow) {
       const c = row.getCell(totalOwedCol).value;
-      owedVal = typeof c === 'object' && c !== null && 'result' in (c as any)
-        ? Number((c as any).result)
-        : Number(c);
+      owedVal =
+        typeof c === 'object' && c !== null && 'result' in (c as any)
+          ? Number((c as any).result)
+          : Number(c);
     }
   });
-  expect(owedVal, `tenant ${TENANT} row found with a Total-owed cell`).not.toBeNull();
+  expect(
+    owedVal,
+    `tenant ${TENANT} row found with a Total-owed cell`
+  ).not.toBeNull();
   // 3 × €1000 monthly bill = €3,000 — NOT the cumulative 1000+2000+3000 = €6,000.
   expect(Math.abs(Number(owedVal) - 3000)).toBeLessThanOrEqual(0.5);
 });

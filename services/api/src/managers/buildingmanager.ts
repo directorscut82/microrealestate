@@ -181,19 +181,14 @@ async function _toBuildingData(
     if (!bid) continue;
     let collected = 0;
     let owed = 0;
-    // Up to the current month a month owes what is left of its bill once the oldest bills
-    // of the WHOLE ledger are settled (owedbymonth.ts); the months after it as before.
-    const owedNow = owedByMonth(t.rents, nowTerm);
+    // Owed is what is owed TODAY, as «Ενοίκια» shows it: what is left of every month up to
+    // the current one, of any year, once the oldest bills of the WHOLE ledger are settled
+    // (owedbymonth.ts). A month that has not come adds nothing; collected is this year's.
+    for (const left of owedByMonth(t.rents, nowTerm).values()) owed += left;
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== currentYear)
         continue;
-      const grand = Number(rent?.total?.grandTotal) || 0;
-      const payment = Number(rent?.total?.payment) || 0;
-      const balance = Number(rent?.total?.balance) || 0;
-      // THIS month's bill only (strip the carried-in prior-months deficit).
-      const monthDue = Math.max(0, grand - Math.max(0, balance));
-      collected += payment;
-      owed += owedNow.get(Number(rent.term)) ?? Math.max(0, monthDue - payment);
+      collected += Number(rent?.total?.payment) || 0;
     }
     const slot = rentYTDByBuilding.get(bid) || { collected: 0, owed: 0 };
     slot.collected = _r2(slot.collected + collected);

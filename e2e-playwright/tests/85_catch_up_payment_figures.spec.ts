@@ -18,12 +18,13 @@
  *
  * Every figure is read before and after the payment, so what the other fixtures of the
  * organisation hold does not matter. The months are the clock's, in the local calendar. In
- * January and February some of the months fall in the year before, and the tile and the
- * overview only hold the current year's rows: the expectation counts the months that are.
+ * January and February some of the months fall in the year before: the overview only holds
+ * the current year's rows (the expectation counts the months that are), the tile counts
+ * every month that has come, of any year.
  * Self-cleaning: the tenants, the buildings and the apartments are removed before and after.
  */
 import { APIRequestContext, expect, request, test } from '@playwright/test';
-import ExcelJS from 'exceljs';
+import { readSettlements, SettlementsSheet } from './lib/settlements';
 import { ensureSeedLease, LeaseSeed } from './lib/api';
 import {
   createLedgerTenant,
@@ -130,7 +131,7 @@ async function createFixture(f: typeof S) {
 /** What the tenant's «Οφειλή» cell of each billed month holds in the export (empty = 0). */
 async function exportedOwed(tenantName: string) {
   const owed: number[] = [];
-  const sheets = new Map<number, ExcelJS.Worksheet>();
+  const sheets = new Map<number, SettlementsSheet>();
   for (const month of BILLED) {
     if (!sheets.has(month.year)) {
       const r = await api.get(
@@ -140,21 +141,13 @@ async function exportedOwed(tenantName: string) {
         }
       );
       expect(r.status(), `export of ${month.year}`).toBe(200);
-      const wb = new ExcelJS.Workbook();
-      await wb.xlsx.load(await r.body());
-      sheets.set(month.year, wb.worksheets[0]);
+      sheets.set(month.year, await readSettlements(await r.body()));
     }
     const sheet = sheets.get(month.year)!;
-    let row: ExcelJS.Row | undefined;
-    sheet.eachRow((candidate, n) => {
-      if (n > 1 && String(candidate.getCell(1).value) === tenantName) {
-        row = candidate;
-      }
-    });
+    const row = sheet.rowOf(tenantName);
     expect(row, `${tenantName} in the export of ${month.year}`).toBeTruthy();
-    // six identification columns, then a (paid, owed) pair for each month of the year
-    const cell = row!.getCell(6 + 2 * (month.month - 1) + 2).value;
-    owed.push(cell === null || cell === undefined ? 0 : cents(Number(cell)));
+    // the month's «Οφειλή» column, found by its header
+    owed.push(sheet.num(row!, sheet.col.owed[month.month - 1]));
   }
   return owed;
 }
@@ -214,11 +207,12 @@ test("85.1 — S: 1.500 € on one month's page pays the three months it covers,
     .soft(after.exported, 'the export, month by month')
     .toEqual([0, 0, 0, RENT]);
 
-  // the building's tile and «Επισκόπηση» hold the rows of the current year
+  // the building's tile counts every month that has come; «Επισκόπηση» holds the rows of
+  // the current year
   const settled = inThisYear(BILLED.slice(0, 3));
   expect
     .soft(cents(after.tile.owed - before.tile.owed), 'the building tile, owed')
-    .toBe(-RENT * settled);
+    .toBe(-RENT * 3);
   expect
     .soft(
       cents(after.incomeOwed - before.incomeOwed),
@@ -254,7 +248,7 @@ test('85.2 — P: 1.000 € against 1.500 € owed pays the two oldest months; 1
   const settled = inThisYear(BILLED.slice(0, 2));
   expect
     .soft(cents(after.tile.owed - before.tile.owed), 'the building tile, owed')
-    .toBe(-RENT * settled);
+    .toBe(-RENT * 2);
   expect
     .soft(
       cents(after.incomeOwed - before.incomeOwed),

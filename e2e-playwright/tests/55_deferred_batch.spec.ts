@@ -24,6 +24,14 @@ const now = new Date();
 const YEAR = now.getFullYear();
 const MM = String(now.getMonth() + 1).padStart(2, '0');
 const TERM = Number(`${YEAR}${MM}0100`);
+// The three months that have come: this one and the two before it (the first two may fall
+// in the year before). Not «January to March»: a month that has not come owes nothing.
+const BILLED_TERMS = [-2, -1, 0].map((offset) => {
+  const first = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  return Number(
+    `${first.getFullYear()}${String(first.getMonth() + 1).padStart(2, '0')}0100`
+  );
+});
 
 let realmId = '';
 let token = '';
@@ -60,15 +68,15 @@ function seed() {
       ownerMonthlyExpenses: [],
       createdDate:new Date(), updatedDate:new Date(), __v:0
     });
-    // Tenant on P_OCC, €1000/mo, behind 3 months → cumulative grandTotal carries.
+    // Tenant on P_OCC, €1000/mo, behind 3 months that have come → cumulative grandTotal carries.
     db.occupants.insertOne({
       realmId: rid, name:"E2E55-Tenant", isCompany:false,
       beginDate:new Date(${YEAR},0,1), endDate:new Date(${YEAR},11,31), terminationDate:null,
       properties:[{ propertyId:"${P_OCC}", entryDate:new Date(${YEAR},0,1), exitDate:new Date(${YEAR},11,31), property:{ name:"E2E55-POcc" } }],
       rents: [
-        { term:${YEAR}010100, total:{ grandTotal:1000, payment:0, balance:0 } },
-        { term:${YEAR}020100, total:{ grandTotal:2000, payment:0, balance:1000 } },
-        { term:${YEAR}030100, total:{ grandTotal:3000, payment:0, balance:2000 } }
+        { term:${BILLED_TERMS[0]}, total:{ grandTotal:1000, payment:0, balance:0 } },
+        { term:${BILLED_TERMS[1]}, total:{ grandTotal:2000, payment:0, balance:1000 } },
+        { term:${BILLED_TERMS[2]}, total:{ grandTotal:3000, payment:0, balance:2000 } }
       ]
     });
     print(rid);
@@ -81,7 +89,11 @@ test.beforeAll(async () => {
   token = await getAccessToken(ctx);
   await ctx.dispose();
   const raw = seed();
-  const last = String(raw).split('\n').map((l) => l.trim()).filter(Boolean).pop()!;
+  const last = String(raw)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .pop()!;
   expect(last).not.toBe('NO_REALM');
   realmId = last.match(/[a-f0-9]{24}/i)![0];
   auth = { Authorization: `Bearer ${token}`, organizationid: realmId };

@@ -310,12 +310,13 @@ describe('the accounting export «Καταβολές»', () => {
     expect(rows[NAMES.S]['Total payments']).toBe(1500);
   });
 
-  it('the months after the current one stay as they were', async () => {
-    // today is November: December has not come round, its bill is shown as it always was
+  it('a month after the current one is not owed yet: its cell is empty', async () => {
+    // today is November: December has not come round, it owes nothing
     setClock('2026-11-20T10:00:00Z');
     db.tenants = [tenantOf('S', ledgerOf({ pay: [0, 0, 0, 0] }))];
     const rows = await settlementsSheet(2026);
-    expect(owedCells(rows[NAMES.S])).toEqual([500, 500, 500, 500]);
+    expect(owedCells(rows[NAMES.S])).toEqual([500, 500, 500, null]);
+    expect(rows[NAMES.S]['Total owed']).toBe(1500);
   });
 
   it('a payment recorded on a month that has not come round settles nothing today', async () => {
