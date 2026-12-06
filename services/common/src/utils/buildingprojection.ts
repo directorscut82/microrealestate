@@ -78,6 +78,14 @@ interface BuildingLike {
 }
 
 
+// The estimate of a variable expense's months with no typed amount: the mean of its last three
+// typed months of the year, and those months (YYYYMM0100 terms) — the active ones with none typed.
+export interface VariableEstimatePlan {
+  expenseId: string;
+  average: number;
+  terms: number[];
+}
+
 export interface BuildingProjectionResult {
   annualIncome: number;
   annualIncomeProjected: number;
@@ -86,6 +94,8 @@ export interface BuildingProjectionResult {
   // The two parts of annualOwnerExpensesProjected
   fixedOwnerRemaining: number;
   variableOwnerProjected: number;
+  // The average of each variable expense and the months it stands for (see VariableEstimatePlan)
+  variableEstimates: VariableEstimatePlan[];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -291,6 +301,7 @@ export function computeBuildingProjection(
   // Variable owner expenses (κυμαινόμενα): actuals + 3-month-avg × remaining
   let variableOwnerYtd = 0;
   let variableOwnerProjected = 0;
+  const variableEstimates: VariableEstimatePlan[] = [];
   const _isVariableExpense = (e: ExpenseLike): boolean =>
     isVariableExpense(e, expenseMonthlyCost(e));
   for (const e of (building.expenses || []).filter(_isVariableExpense)) {
@@ -319,10 +330,30 @@ export function computeBuildingProjection(
     variableOwnerYtd += actual;
     const activeMonths = expenseActiveMonths(e, currentYear);
     const remaining = Math.max(0, activeMonths - entered.length);
+    const last3 = entered.slice(-3);
+    const avg = last3.reduce((s, v) => s + v, 0) / last3.length;
     if (remaining > 0 && entered.length > 0) {
-      const last3 = entered.slice(-3);
-      const avg = last3.reduce((s, v) => s + v, 0) / last3.length;
       variableOwnerProjected += avg * ownerRatio * remaining;
+    }
+    // The same average for the months it stands for — the expense's active months of the year with
+    // no typed amount — so that the api can divide each as a typed month is, instead of counting it
+    // all as the owners' (computeVariableEstimate).
+    if (entered.length > 0 && avg > 0) {
+      const st = Number(e.startTerm) || 0;
+      const startMonth = st ? Math.floor((st % 1000000) / 10000) : 1;
+      const startYear = st ? Math.floor(st / 1000000) : currentYear;
+      const fromMonth = startYear < currentYear ? 1 : startMonth;
+      const typedMonths = new Set(
+        [...perTerm.keys()].map((t) => Math.floor(Number(t) / 10000))
+      );
+      const terms: number[] = [];
+      for (let m = fromMonth; m < fromMonth + activeMonths; m++) {
+        const term = currentYear * 1000000 + m * 10000 + 100;
+        if (!typedMonths.has(Math.floor(term / 10000))) terms.push(term);
+      }
+      if (terms.length) {
+        variableEstimates.push({ expenseId: String(e._id), average: avg, terms });
+      }
     }
   }
 
@@ -361,6 +392,7 @@ export function computeBuildingProjection(
     annualOwnerExpenses,
     annualOwnerExpensesProjected,
     fixedOwnerRemaining: round2(fixedOwnerRemaining),
-    variableOwnerProjected: round2(variableOwnerProjected)
+    variableOwnerProjected: round2(variableOwnerProjected),
+    variableEstimates
   };
 }

@@ -23,6 +23,7 @@ import type { ShareOutcome } from './chargecarry.js';
 // Deep path: the barrel of common is replaced wholesale by `unstable_mockModule` in dozens of
 // suites that load this file, and a new export there would break every one (as orgclock does).
 import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
+import type { VariableEstimatePlan } from '@microrealestate/common/dist/utils/buildingprojection.js';
 import {
   carryOwnerPayments,
   applyCarriedSettlement,
@@ -3439,6 +3440,42 @@ function _makePaymentQueue(payments: any[]) {
 // Monthly Statement (batch distribution of expenses to units for a given month)
 // ---------------------------------------------------------------------------
 
+// The share of one unit in the figure typed for an expense in a month: what the statement
+// stamps on the unit's `monthlyCharges` — and what the estimate of the months with no typed
+// amount gives to the average (`computeVariableEstimate`). `building` carries the tenant groups,
+// so that "equal" divides by unique tenant instead of by managed unit.
+function _statementShareOfUnit(
+  building: any,
+  propertyId: unknown,
+  expense: any,
+  amount: number,
+  allocationMethod: string,
+  term: number
+): number {
+  // κυμαινόμενο correction: a variable monthly expense (amount=0 on
+  // the expense record, landlord types the total each month) combined
+  // with allocationMethod='fixed' is an invalid state the old UI
+  // allowed. 'fixed' reads customAllocations which may point to wrong
+  // units. For the monthly-statement save (which IS the variable-amount
+  // path), treat fixed+amount-0 as 'equal' so the typed total splits
+  // correctly across managed occupied units.
+  const effectiveMethod = (() => {
+    if (allocationMethod === 'fixed' && (Number(expense?.amount) || 0) === 0) {
+      return 'equal';
+    }
+    return allocationMethod;
+  })();
+  return computeBuildingChargeForProperty(
+    building,
+    String(propertyId),
+    {
+      ...expense,
+      amount,
+      allocationMethod: effectiveMethod
+    },
+    term
+  );
+}
 export async function saveMonthlyStatement(req: Req, res: Res) {
   const realm = req.realm;
   const { id } = req.params;
@@ -3679,34 +3716,12 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
         const description =
           entry.description || buildingExpense?.name || 'Building charge';
 
-        // Compute share for this unit. Pass the buildingPlain snapshot
-        // (with _tenantGroups attached above) so equal-allocation
-        // groups by unique tenant instead of by managed unit.
-        //
-        // κυμαινόμενο correction: a variable monthly expense (amount=0 on
-        // the expense record, landlord types the total each month) combined
-        // with allocationMethod='fixed' is an invalid state the old UI
-        // allowed. 'fixed' reads customAllocations which may point to wrong
-        // units. For the monthly-statement save (which IS the variable-amount
-        // path), treat fixed+amount-0 as 'equal' so the typed total splits
-        // correctly across managed occupied units.
-        const effectiveMethod = (() => {
-          if (
-            allocationMethod === 'fixed' &&
-            (Number(buildingExpense?.amount) || 0) === 0
-          ) {
-            return 'equal';
-          }
-          return allocationMethod;
-        })();
-        const share = computeBuildingChargeForProperty(
+        const share = _statementShareOfUnit(
           buildingPlain,
-          String(unit.propertyId),
-          {
-            ...(buildingExpense?.toObject?.() || {}),
-            amount: entry.amount,
-            allocationMethod: effectiveMethod
-          },
+          unit.propertyId,
+          buildingExpense?.toObject?.() || {},
+          entry.amount,
+          allocationMethod,
           Number(term)
         );
 
@@ -8359,6 +8374,184 @@ function _settleCents(values: number[], target: number): number[] {
   return out;
 }
 
+// One apartment's part of the estimate of one variable expense in one month, shaped like a line of
+// `computeOwnerEksodaByMonth`'s breakdown so that the overview divides it between owners as it
+// divides every other: by the slices of the apartment's owners.
+export type VariableEstimateLine = {
+  expenseId: string;
+  term: number;
+  ownerName: string | null;
+  owed: number;
+  owners?: ReturnType<typeof ownerSlicesOf>;
+};
+export type VariableEstimate = {
+  total: number;
+  byExpense: Map<string, number>;
+  lines: VariableEstimateLine[];
+};
+
+// A copy to compute on, as the daily job makes one: what `_recomputeVacantOwnerCharges` mutates
+// (`ownerMonthlyExpenses`, which needs `pull` and gives a pushed row its `_id`, as a Mongoose array
+// does, and the months the units hold) is copied. The building it is given is not touched, and
+// nothing is saved.
+function _copyForEstimate(building: any): any {
+  const plain = building.toObject ? building.toObject() : building;
+  const rows: any = [...(plain.ownerMonthlyExpenses || [])];
+  rows.pull = (id: unknown) => {
+    const i = rows.findIndex((e: any) => String(e._id) === String(id));
+    if (i >= 0) rows.splice(i, 1);
+  };
+  // a row with no `_id` could not be pulled again, and the derivation is run twice for a month
+  let pushed = 0;
+  const push = rows.push.bind(rows);
+  rows.push = (...added: any[]) =>
+    push(
+      ...added.map((row) =>
+        row._id ? row : { ...row, _id: `estimate-${(pushed += 1)}` }
+      )
+    );
+  return {
+    ...plain,
+    units: (plain.units || []).map((u: any) => ({
+      ...u,
+      monthlyCharges: [...(u.monthlyCharges || [])]
+    })),
+    ownerMonthlyExpenses: rows
+  };
+}
+
+// The owners' part of a variable expense's months with no typed amount (`plans`, from
+// `computeBuildingProjection`): the change typing the average for that month would make to its
+// owner charges in the month-by-month figure. It is run, not re-derived: each unit's share of the
+// average is what a statement stamps on it (`_statementShareOfUnit`), and the owner rows are what
+// `_recomputeVacantOwnerCharges` writes from them — the function the daily job runs on a copy
+// that is never saved, as this one is. Only the shares of empty and owner-occupied apartments
+// count: the fixed owner amount is in `computeOwnerEksodaByMonth` for every active month, typed or
+// not, and is counted there once.
+//
+// The change has its SIGN. A month that was typed, paid on the owners' side and cleared keeps its
+// paid rows at what was paid, and the month-by-month figure counts them: typing a lower average
+// there would record LESS, so that month's part is negative, and so is whatever is built from it
+// (the expense's estimate, the building's, an owner's slice).
+export async function computeVariableEstimate(
+  realmId: string,
+  building: any,
+  plans: VariableEstimatePlan[]
+): Promise<VariableEstimate> {
+  const estimate: VariableEstimate = {
+    total: 0,
+    byExpense: new Map(),
+    lines: []
+  };
+  if (!plans.length) return estimate;
+  const copy = _copyForEstimate(building);
+  await _attachTenantGroupsToBuildings(realmId, [copy]);
+  const byTerm = new Map<number, VariableEstimatePlan[]>();
+  for (const plan of plans) {
+    for (const term of plan.terms) {
+      byTerm.set(term, [...(byTerm.get(term) || []), plan]);
+    }
+  }
+  // what the copy holds of these expenses' shares in the month, by expense and apartment (the
+  // source, 'vacant' or 'owner-resident', does not matter to the money)
+  const sharesHeld = (term: number, wanted: Set<string>) => {
+    const held = new Map<
+      string,
+      { expenseId: string; propertyId: string; owed: number }
+    >();
+    for (const row of copy.ownerMonthlyExpenses as any[]) {
+      if (
+        Number(row.term) !== term ||
+        !wanted.has(String(row.expenseId)) ||
+        (row.source !== 'vacant' && row.source !== 'owner-resident')
+      ) {
+        continue;
+      }
+      const key = `${row.expenseId}|${row.propertyId}`;
+      const slot = held.get(key) || {
+        expenseId: String(row.expenseId),
+        propertyId: String(row.propertyId),
+        owed: 0
+      };
+      slot.owed = _cents(slot.owed + _cents(row.amount));
+      held.set(key, slot);
+    }
+    return held;
+  };
+  let total = 0;
+  const perExpense = new Map<string, number>();
+  for (const term of [...byTerm.keys()].sort((a, b) => a - b)) {
+    const group = byTerm.get(term) as VariableEstimatePlan[];
+    const wanted = new Set(group.map((p) => p.expenseId));
+    // What the month holds of these expenses with nothing typed: the figure counts it already. An
+    // expense whose shares do not depend on the typed figure (one with an amount of its own, one
+    // split by `fixed`) holds the same rows with the average, and changes nothing.
+    await _recomputeVacantOwnerCharges(copy, realmId, term);
+    const already = sharesHeld(term, wanted);
+    for (const plan of group) {
+      const expense = (copy.expenses || []).find(
+        (e: any) => String(e._id) === plan.expenseId
+      );
+      if (!expense) continue;
+      for (const unit of copy.units) {
+        if (!unit.propertyId) continue;
+        const share = _statementShareOfUnit(
+          copy,
+          unit.propertyId,
+          expense,
+          plan.average,
+          expense.allocationMethod || 'equal',
+          term
+        );
+        if (share > 0) {
+          unit.monthlyCharges.push({
+            term,
+            amount: _cents(share),
+            inputAmount: _cents(plan.average),
+            description: expense.name,
+            expenseId: plan.expenseId
+          });
+        }
+      }
+    }
+    await _recomputeVacantOwnerCharges(copy, realmId, term);
+    const typed = sharesHeld(term, wanted);
+    for (const key of new Set([...already.keys(), ...typed.keys()])) {
+      const { expenseId, propertyId } = (typed.get(key) ||
+        already.get(key)) as { expenseId: string; propertyId: string };
+      const owed = _cents(
+        (typed.get(key)?.owed || 0) - (already.get(key)?.owed || 0)
+      );
+      if (owed === 0) continue;
+      const owners = ((copy.units as any[]).find(
+        (u) => String(u.propertyId) === propertyId
+      )?.owners || []) as any[];
+      const named = owners.filter((o) => o && o.name).map((o) => o.name);
+      // `ownerSlicesOf` divides a positive amount (a negative one would lose its unnamed co-owner's
+      // slice): the change is divided by its size, the slices take its sign
+      const sign = owed < 0 ? -1 : 1;
+      const slices = ownerSlicesOf(owners, Math.abs(owed)).map((s) => ({
+        ...s,
+        amount: s.amount === 0 ? 0 : sign * s.amount
+      }));
+      estimate.lines.push({
+        expenseId,
+        term,
+        ownerName: named.length ? named.join(', ') : null,
+        owed,
+        owners: slices.length ? slices : undefined
+      });
+      total += owed;
+      perExpense.set(expenseId, (perExpense.get(expenseId) || 0) + owed);
+    }
+  }
+  estimate.total = _cents(total);
+  for (const [id, owed] of perExpense) {
+    if (_cents(owed) !== 0) estimate.byExpense.set(id, _cents(owed));
+  }
+  return estimate;
+}
+
 export type OwnerYearLine = { toDate: number; toCome: number; total: number };
 export type OwnerYear = OwnerYearLine & {
   year: number;
@@ -8410,31 +8603,17 @@ export async function computeOwnerYear(
     else aheadRaw += owed;
   }
 
-  // The average of the variable expenses, in all and per expense (the same function, the other
-  // variable expenses switched off) — the estimate is not part of the month-by-month figure.
+  // The estimate of the variable expenses' months with no typed amount, in all and per expense:
+  // the owners' part of the average bill. It is not part of the month-by-month figure.
   const expenses: any[] = building.expenses || [];
-  const variableOf = (list: any[]) =>
-    _cents(
-      computeBuildingProjection(
-        { ...building, expenses: list },
-        new Map(),
-        year,
-        { year, month }
-      ).variableOwnerProjected
-    );
-  const variable = variableOf(expenses);
-  const estimates = new Map<string, number>();
-  if (variable > 0) {
-    const tracked = expenses.filter((e) => e.trackOwnerExpense);
-    for (const e of tracked) {
-      const own = variableOf(
-        expenses.map((x) =>
-          x === e || !x.trackOwnerExpense ? x : { ...x, trackOwnerExpense: false }
-        )
-      );
-      if (own > 0) estimates.set(String(e._id), own);
-    }
-  }
+  const estimate = await computeVariableEstimate(
+    realmId,
+    building,
+    computeBuildingProjection(building, new Map(), year, { year, month })
+      .variableEstimates
+  );
+  const variable = estimate.total;
+  const estimates = estimate.byExpense;
 
   type Slot = { toDate: number; toCome: number; fixedMonths: number };
   const slot = (): Slot => ({ toDate: 0, toCome: 0, fixedMonths: 0 });

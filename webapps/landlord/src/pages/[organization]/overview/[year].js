@@ -13,7 +13,7 @@ import {
 import { fetchOverview, QueryKeys } from '../../../utils/restcalls';
 import { BUILDING_TYPE_LABEL_KEY } from '../../../utils/lineLabels';
 import { ChartContainer } from '../../../components/ui/chart';
-import { minusUnlessZero } from '../../../utils/numberformat';
+import { deductionSign } from '../../../utils/deductionFormat';
 import NumberFormat from '../../../components/NumberFormat';
 import Page from '../../../components/Page';
 import { LuArrowLeft, LuArrowRight } from 'react-icons/lu';
@@ -706,15 +706,15 @@ function ProjectionTable({ totals, proj, year, t }) {
           <tr key={r.label}>
             <td className="py-1.5 text-ink-soft">{r.label}</td>
             <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-              {r.neg ? minusUnlessZero(r.actual) : ''}
+              {r.neg ? deductionSign(r.actual) : ''}
               <NumberFormat value={r.actual} showZero abs={r.neg} />
             </td>
             <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-              {r.neg ? minusUnlessZero(r.est) : ''}
+              {r.neg ? deductionSign(r.est) : ''}
               <NumberFormat value={r.est} showZero abs={r.neg} />
             </td>
             <td className={`py-1.5 text-right font-mono tabular-nums font-semibold ${r.cls}`}>
-              {r.neg ? minusUnlessZero(r.total) : ''}
+              {r.neg ? deductionSign(r.total) : ''}
               <NumberFormat value={r.total} showZero abs={r.neg} />
             </td>
           </tr>

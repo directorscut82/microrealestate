@@ -611,21 +611,21 @@ describe("an owner's expense bracket holds his share of the expenses to come", (
     expect(t.expensesOfOwners).toBeCloseTo(t.expensesOfBuildings, 1);
   });
 
-  it('a building with an estimate and no expense line yet: by what the owners own of it', async () => {
+  it('a building with an estimate and no expense line yet: by the slices of the owners of the apartment that bears it', async () => {
     // a variable expense with January entered (90) and nothing booked in the owners' ledger:
-    // 11 months to come at the 3-month average = 990, shared 60 / 40 on both units
+    // apartment 1 is let, apartment 2 is empty and the owners pay for it: 11 months to come at
+    // the average, half of it (45) the empty apartment's = 495, shared 60 / 40 by its owners
+    // (it was 990, the whole bill, shared by what the owners own)
     const variable = {
       ...FIXED,
       _id: 'eeeeeeeeeeeeeeee0002',
       name: 'ΔΟΚΙΜΗ ΜΕΤΑΒΛΗΤΟ',
       isVariable: true,
+      chargeOwnerWhenVacant: true,
       amount: 0,
       ownerAmount: 0
     };
-    db.tenants = [
-      tenantOf({ props: [{ pid: pid(1), rent: 1000 }] }),
-      tenantOf({ props: [{ pid: pid(2), rent: 500 }] })
-    ];
+    db.tenants = [tenantOf({ props: [{ pid: pid(1), rent: 1000 }] })];
     db.buildings = [
       buildingOf(
         1,
@@ -657,9 +657,9 @@ describe("an owner's expense bracket holds his share of the expenses to come", (
       )
     ];
     const o = await overviewOf();
-    expect(buildingOf_(o, 1).ownerExpensesProjected).toBe(990);
-    expect(expensesOf(ownerOf(o, A))).toEqual([0, 594]);
-    expect(expensesOf(ownerOf(o, B))).toEqual([0, 396]);
+    expect(buildingOf_(o, 1).ownerExpensesProjected).toBe(495);
+    expect(expensesOf(ownerOf(o, A))).toEqual([0, 297]);
+    expect(expensesOf(ownerOf(o, B))).toEqual([0, 198]);
   });
 });
 

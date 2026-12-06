@@ -135,7 +135,9 @@ const variable = () => {
     ...recurring(0, { amount: 0 }),
     _id: `eeeeeeeeeeeeeeee${hex(expenseSeq)}`,
     name: `ΔΟΚΙΜΗ ΜΕΤΑΒΛΗΤΟ ${expenseSeq}`,
-    isVariable: true
+    isVariable: true,
+    // the owners pay for the empty apartments: with none of these let, the whole bill is theirs
+    chargeOwnerWhenVacant: true
   };
 };
 const typedRows = (expense, unitPid, amounts, year = 2027) =>
@@ -249,6 +251,7 @@ beforeAll(async () => {
   jest.unstable_mockModule('../managers/occupantmanager.js', () => ({
     _attachTenantGroupsToBuildings: async () => {}
   }));
+  M.projection = BuildingProjection;
   M.dashboard = await import('../managers/dashboardmanager.js');
   M.building = await import('../managers/buildingmanager.js');
 });
@@ -890,21 +893,20 @@ describe('random organisations', () => {
     const idx = monthIndex(2026, 7) + i;
     return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
   });
-  // The variable part of a building the way the generator makes it: the average of the last
-  // three typed months of 2027 over the months of 2027 with no typed amount
-  const variablePart = (b, view) =>
-    view !== 2027
-      ? 0
-      : round2(
-          b.expenses
-            .filter((e) => e.__typed)
-            .reduce((s, e) => {
-              const t = e.__typed;
-              const last3 = t.slice(-3);
-              const avg = last3.reduce((x, y) => x + y, 0) / last3.length;
-              return s + avg * (12 - t.length);
-            }, 0)
-        );
+  // The variable part of a building: the owners' part of the average of the last three typed months
+  // of 2027 over the months of 2027 with no typed amount, as the estimate works it out (its values
+  // are held to the real save path in variableEstimateMatchesTypedMonth.test.js)
+  const variablePart = async (b, view, clock) =>
+    (
+      await M.building.computeVariableEstimate(
+        REALM._id,
+        b,
+        M.projection.computeBuildingProjection(b, new Map(), view, {
+          year: clock.y,
+          month: clock.m
+        }).variableEstimates
+      )
+    ).total;
 
   it('to date + estimate − variable part = the whole-year month-by-month figure; Σ owners = Σ buildings; nothing negative', async () => {
     let checked = 0;
@@ -940,7 +942,7 @@ describe('random organisations', () => {
               if (Math.floor((Number(term) % 1000000) / 10000) <= end)
                 bToDate += owed;
             }
-            const vp = variablePart(b, view);
+            const vp = await variablePart(b, view, clock);
             const row = buildingRow(o, Number(b.name.slice(-1)));
             expect([where, b.name, row.ownerExpenses]).toEqual([
               where,

@@ -627,3 +627,71 @@ describe('the income rows follow the same split, month by month of each lease', 
     expect(income().rents).toEqual([e(12000), e(0), e(12000)]);
   });
 });
+
+// «Έξοδα ιδιοκτήτη» is a row whose convention is «a cost reads as a deduction»: a cost is printed
+// with a «−» before its amount, so that the three figures of the row add up as printed. An
+// estimate that LOWERS the expected cost (a month typed, paid and cleared holds more than the
+// average would record) is a negative cost: it reads «+», and −1.000 + 40 = −960 still holds.
+describe('the row «Έξοδα ιδιοκτήτη» reads a cost as a deduction, and a negative cost as an addition', () => {
+  it('a cost, in each of the three columns: «−»', async () => {
+    await render(
+      building({
+        ownerYear: ownerYear({
+          toDate: 1000,
+          toCome: 40,
+          total: 1040,
+          expenses: [line('ΕΞΟΔΟ ΔΟΚΙΜΗ', 0, 40)]
+        })
+      })
+    );
+    expect(rowOf('Έξοδα ιδιοκτήτη')).toEqual([
+      'Έξοδα ιδιοκτήτη',
+      '−1.000,00 €',
+      '−40,00 €',
+      '−1.040,00 €'
+    ]);
+  });
+
+  it('zero: no sign at all, never «−0,00 €» or «+0,00 €»', async () => {
+    await render(building({ ownerYear: ownerYear() }));
+    expect(rowOf('Έξοδα ιδιοκτήτη')).toEqual([
+      'Έξοδα ιδιοκτήτη',
+      '0,00 €',
+      '0,00 €',
+      '0,00 €'
+    ]);
+  });
+
+  it('an estimate of −40 lowers the cost: «−1.000,00 € | +40,00 € | −960,00 €» — the three add up; the expense’s own line prints its raw cost', async () => {
+    await render(
+      building({
+        ownerYear: ownerYear({
+          toDate: 1000,
+          toCome: -40,
+          total: 960,
+          expenses: [line('ΕΞΟΔΟ ΔΟΚΙΜΗ', 0, -40)]
+        })
+      })
+    );
+    expect(rowOf('Έξοδα ιδιοκτήτη')).toEqual([
+      'Έξοδα ιδιοκτήτη',
+      '−1.000,00 €',
+      '+40,00 €',
+      '−960,00 €'
+    ]);
+    // the expense's own line is the raw cost, as it always was
+    expect(rowOf('ΕΞΟΔΟ ΔΟΚΙΜΗ')).toEqual([
+      'ΕΞΟΔΟ ΔΟΚΙΜΗ',
+      '0,00 €',
+      '−40,00 €',
+      '−40,00 €'
+    ]);
+    // «Καθαρό» prints its own signed value: 0 − 1.000 | 0 + 40 | 0 − 960
+    expect(rowOf('Καθαρό')).toEqual([
+      'Καθαρό',
+      '−1.000,00 €',
+      '40,00 €',
+      '−960,00 €'
+    ]);
+  });
+});

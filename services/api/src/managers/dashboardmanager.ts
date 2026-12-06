@@ -3,7 +3,11 @@ import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import moment from 'moment';
 import { _isSettledByCarryForward } from './frontdata.js';
 import { buildingLineOf } from './chargecarry.js';
-import { computeOwnerEksodaByMonth } from './buildingmanager.js';
+import {
+  computeOwnerEksodaByMonth,
+  computeVariableEstimate
+} from './buildingmanager.js';
+import type { VariableEstimate } from './buildingmanager.js';
 import { orgTerm } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
 
@@ -1447,6 +1451,7 @@ export async function overview(req: Req, res: Res) {
   const _projNow = { year: now.year(), month: now.month() + 1 };
   let projIncomeProjected = 0;
   let projOwnerExpProjected = 0;
+  const variableEstimateByBuildingId = new Map<string, VariableEstimate>();
   const projByBuildingId = new Map<
     string,
     { incomeRemaining: number; expVariable: number; expRemaining: number }
@@ -1459,9 +1464,16 @@ export async function overview(req: Req, res: Res) {
       _projNow
     );
     projIncomeProjected += r.annualIncomeProjected;
+    // the owners' part of the average of its variable expenses' months with no typed amount
+    const variable = await computeVariableEstimate(
+      String(realmId),
+      b,
+      r.variableEstimates
+    );
+    variableEstimateByBuildingId.set(String(b._id), variable);
     projByBuildingId.set(String(b._id), {
       incomeRemaining: _round(r.annualIncomeProjected),
-      expVariable: _round(r.variableOwnerProjected),
+      expVariable: _round(variable.total),
       expRemaining: 0
     });
   }
@@ -1713,8 +1725,8 @@ export async function overview(req: Req, res: Res) {
   //     bring, equally when none brings anything. A unit without owners goes to «Αδιάθετο»
   //     like its rent.
   //   • owner expenses: the months to come by each owner's own slices of THEIR lines; the average of
-  //     the variable expenses by the owners' slices of the building's expense lines of the year; a
-  //     building with no line yet, by what the owners own of it (the income's shares).
+  //     the variable expenses by the slices of the owners of the apartments that bear it (the empty and
+  //     the owner-occupied ones) — the lines the estimate is made of.
   const incomeRemainingByOwner = new Map<string, number>();
   const expensesRemainingByOwner = new Map<string, number>();
   const baseRentRemainingByOwner = new Map<string, number>();
@@ -1766,7 +1778,18 @@ export async function overview(req: Req, res: Res) {
   };
   for (const b of buildings) {
     const proj = projByBuildingId.get(String(b._id));
-    if (!proj || !(proj.incomeRemaining > 0 || proj.expRemaining > 0)) continue;
+    const variableLines =
+      variableEstimateByBuildingId.get(String(b._id))?.lines || [];
+    if (
+      !proj ||
+      !(
+        proj.incomeRemaining > 0 ||
+        proj.expRemaining > 0 ||
+        variableLines.length > 0
+      )
+    ) {
+      continue;
+    }
     const { shares, rentShares } = _ownerSharesOf(b);
     for (const [nm, share] of shares) {
       _hand(incomeRemainingByOwner, nm, proj.incomeRemaining * share);
@@ -1774,25 +1797,22 @@ export async function overview(req: Req, res: Res) {
     for (const [nm, share] of rentShares) {
       _hand(baseRentRemainingByOwner, nm, proj.incomeRemaining * share);
     }
-    const lines = expensesRollup.ownerOwedByBuildingId.get(String(b._id));
-    const booked = lines ? [...lines.values()].reduce((s, v) => s + v, 0) : 0;
     const ahead = expensesRollup.ownerOwedAheadByBuildingId.get(String(b._id));
     if (ahead) {
       for (const [nm, amount] of ahead) {
         _hand(expensesRemainingByOwner, nm, amount);
       }
     }
-    if (lines && booked > 0) {
-      for (const [nm, amount] of lines) {
-        _hand(
-          expensesRemainingByOwner,
-          nm,
-          (proj.expVariable * amount) / booked
-        );
-      }
-    } else {
-      for (const [nm, share] of shares) {
-        _hand(expensesRemainingByOwner, nm, proj.expVariable * share);
+    // the average of the variable expenses: each apartment's share of it by the slices of ITS owners.
+    // A month's part can be negative (computeVariableEstimate): `_hand` drops what is not above 0.
+    for (const ln of variableLines) {
+      for (const [nm, amount] of _ownerAmountsOfLine(ln)) {
+        if (amount !== 0) {
+          expensesRemainingByOwner.set(
+            nm,
+            (expensesRemainingByOwner.get(nm) || 0) + amount
+          );
+        }
       }
     }
   }

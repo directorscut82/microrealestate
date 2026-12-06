@@ -194,7 +194,7 @@ describe('where the words are chosen', () => {
   it('the zero of the projection table carries no minus', () => {
     const page = src('pages/[organization]/overview/[year].js');
     expect(page).not.toContain("{r.neg ? '−' : ''}");
-    expect(page.match(/minusUnlessZero\(/g)).toHaveLength(3);
+    expect(page.match(/deductionSign\(/g)).toHaveLength(3);
   });
 
   it('the owner contact card and the owners page use the helpers', () => {

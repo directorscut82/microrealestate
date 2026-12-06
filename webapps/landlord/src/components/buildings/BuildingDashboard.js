@@ -18,6 +18,7 @@ import { LuArchive, LuBuilding2, LuCar, LuHome, LuUser } from 'react-icons/lu';
 import moment from 'moment';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { enteredFiguresOfYear } from '../../utils/expenseRows';
+import { deductionSign } from '../../utils/deductionFormat';
 import NumberFormat from '../NumberFormat';
 import { Button } from '../ui/button';
 import UncollectedPaymentDialog from './UncollectedPaymentDialog';
@@ -293,9 +294,10 @@ function BuildingProjectionTable({ finance, ownerYear, t }) {
 
   // `neg` prefixes a minus so a cost reads as a deduction. Zero is not a
   // deduction: prefixing unconditionally rendered «−0,00 €» on a building with
-  // no owner expenses, i.e. a negative amount that does not exist.
+  // no owner expenses, i.e. a negative amount that does not exist. A negative cost
+  // (an estimate that lowers it) reads «+», so that the three figures add up.
   const HeadRow = ({ label, actual, est, total, cls, neg }) => {
-    const sign = (v) => (neg && Number(v) !== 0 ? '−' : '');
+    const sign = (v) => (neg ? deductionSign(v) : '');
     return (
     <tr className="font-medium">
       <td className={`py-2 ${cls || 'text-ink'}`}>{label}</td>

@@ -130,7 +130,9 @@ const variable = () => {
     ...recurring(0, { amount: 0 }),
     _id: `eeeeeeeeeeeeeeee${hex(expenseSeq)}`,
     name: `ΔΟΚΙΜΗ ΜΕΤΑΒΛΗΤΟ ${expenseSeq}`,
-    isVariable: true
+    isVariable: true,
+    // the owners pay for the empty apartments: with none of these let, the whole bill is theirs
+    chargeOwnerWhenVacant: true
   };
 };
 const typedRows = (expense, unitPid, amounts, year = 2027) =>
