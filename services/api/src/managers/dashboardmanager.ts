@@ -948,6 +948,7 @@ async function _expensesRollup(
   totalYearPaid: number;
   expenses: AnyRecord[];
   owedByBuildingId: Map<string, number>;
+  ownerOwedByBuildingId: Map<string, Map<string, number>>;
 }> {
   // Full building docs — computeOwnerEksodaByMonth needs expenses + repairs +
   // units + ownerMonthlyExpenses to compute the owner-borne eksoda LIVE
@@ -974,6 +975,8 @@ async function _expensesRollup(
   // owedByTerm terms diverged from the headline for any non-day-01 term). One
   // source, one filter → Σ per-building === totalYearExpenses by construction.
   const owedByBuildingId = new Map<string, number>();
+  // Per building: what each owner owes of its lines (the overview divides the building's estimate by it).
+  const ownerOwedByBuildingId = new Map<string, Map<string, number>>();
   for (const b of buildings) {
     const { owedByTerm, paidByTerm, detailByTerm } =
       await computeOwnerEksodaByMonth(realmId, b, year);
@@ -1001,6 +1004,8 @@ async function _expensesRollup(
       bOwed += owed;
     }
     owedByBuildingId.set(String(b._id), _round(bOwed));
+    const ownerOwed = new Map<string, number>();
+    ownerOwedByBuildingId.set(String(b._id), ownerOwed);
     // Merge this building's per-(owner, category) detail lines into the month
     // bucket so the tooltip can list them (the expense twin of revenues'
     // per-tenant lines). Tagged with the building so the tooltip can show it.
@@ -1010,6 +1015,12 @@ async function _expensesRollup(
       if (!bucket) continue;
       for (const ln of lines as AnyRecord[]) {
         bucket.breakdown.push({ ...ln, buildingName: b.name || '' });
+        // the lines the overview's «Ανά ιδιοκτήτη» counts: the ones its output keeps with something owed
+        if (_round(Number(ln.owed) || 0) > 0) {
+          for (const [nm, amt] of _ownerAmountsOfLine(ln)) {
+            ownerOwed.set(nm, (ownerOwed.get(nm) || 0) + amt);
+          }
+        }
       }
     }
   }
@@ -1055,10 +1066,34 @@ async function _expensesRollup(
     totalYearExpenses: _round(totalYearExpenses),
     totalYearPaid: _round(totalYearPaid),
     expenses,
-    owedByBuildingId
+    owedByBuildingId,
+    ownerOwedByBuildingId
   };
 }
 
+// What each owner owes of one expense line: his own slice when the line has slices, else the
+// whole line to its owner. The overview's «Ανά ιδιοκτήτη» and its per-building divisions read the
+// lines through this one rule.
+function _ownerAmountsOfLine(ln: AnyRecord): Array<[string, number]> {
+  // ΑΝΑ ΙΔΙΟΚΤΗΤΗ must be per INDIVIDUAL owner (one row each), not per joined
+  // co-owner name. A co-owned line carries `owners[]` slices (name/%/€ incl. a
+  // synthetic «λοιποί» remainder); accumulate each owner's own € slice so the
+  // same owner never appears in two rows. Fall back to the whole line's
+  // ownerName only when there are no slices (single-owner line).
+  const slices = Array.isArray(ln.owners) ? ln.owners : [];
+  if (!slices.length) {
+    return [[ln.ownerName || t_unassignedOwnerLabel(), Number(ln.owed) || 0]];
+  }
+  // An un-named co-owner remainder (isRest) is a real «Λοιποί
+  // ιδιοκτήτες» liability, NOT «Αδιάθετο» — matching the owner ledger,
+  // which routes the same rest slice to the ΛΟΙΠΟΙ placeholder. This is
+  // what makes ΑΝΑ ΙΔΙΟΚΤΗΤΗ reconcile with the eksoda total (the
+  // remainder was counted in the total here but dropped by the ledger).
+  return slices.map((s: AnyRecord): [string, number] => [
+    s?.isRest ? OwnerStatement.LOIPOI_LABEL : s?.name || t_unassignedOwnerLabel(),
+    Number(s?.amount) || 0
+  ]);
+}
 function _tenantName(tenant: AnyRecord): string {
   return (
     tenant.name ||
@@ -1394,7 +1429,8 @@ export async function overview(req: Req, res: Res) {
     totalYearExpenses: 0,
     totalYearPaid: 0,
     expenses: [] as AnyRecord[],
-    owedByBuildingId: new Map<string, number>()
+    owedByBuildingId: new Map<string, number>(),
+    ownerOwedByBuildingId: new Map<string, Map<string, number>>()
   };
   try {
     expensesRollup = await _expensesRollup(String(realmId), year);
@@ -1413,10 +1449,6 @@ export async function overview(req: Req, res: Res) {
   // the total. buildingName is NOT keyed here (Step-7 D4: two buildings can
   // share a name); per-building εκσοδα is computed per-_id below instead.
   const UNASSIGNED_OWNER = t_unassignedOwnerLabel();
-  // «Λοιποί ιδιοκτήτες» — the shared label for the un-named co-owner remainder
-  // (same string as the owner-ledger placeholder, common/ownerstatement.
-  // LOIPOI_LABEL) so ΑΝΑ ΙΔΙΟΚΤΗΤΗ names it identically to the owner list.
-  const LOIPOI_OWNER = OwnerStatement.LOIPOI_LABEL;
   const byCategoryRaw = new Map<string, number>();
   const byLabelRaw = new Map<string, number>();
   const byOwnerRaw = new Map<string, number>();
@@ -1427,25 +1459,8 @@ export async function overview(req: Req, res: Res) {
       byCategoryRaw.set(ln.category, (byCategoryRaw.get(ln.category) || 0) + owed);
       const lbl = ln.label || ln.category;
       byLabelRaw.set(lbl, (byLabelRaw.get(lbl) || 0) + owed);
-      // ΑΝΑ ΙΔΙΟΚΤΗΤΗ must be per INDIVIDUAL owner (one row each), not per joined
-      // co-owner name. A co-owned line carries `owners[]` slices (name/%/€ incl. a
-      // synthetic «λοιποί» remainder); accumulate each owner's own € slice so the
-      // same owner never appears in two rows. Fall back to the whole line's
-      // ownerName only when there are no slices (single-owner line).
-      const slices = Array.isArray(ln.owners) ? ln.owners : [];
-      if (slices.length) {
-        for (const s of slices) {
-          // An un-named co-owner remainder (isRest) is a real «Λοιποί
-          // ιδιοκτήτες» liability, NOT «Αδιάθετο» — matching the owner ledger,
-          // which routes the same rest slice to the ΛΟΙΠΟΙ placeholder. This is
-          // what makes ΑΝΑ ΙΔΙΟΚΤΗΤΗ reconcile with the eksoda total (the
-          // remainder was counted in the total here but dropped by the ledger).
-          const nm = s?.isRest ? LOIPOI_OWNER : s?.name || UNASSIGNED_OWNER;
-          byOwnerRaw.set(nm, (byOwnerRaw.get(nm) || 0) + (Number(s?.amount) || 0));
-        }
-      } else {
-        const owner = ln.ownerName || UNASSIGNED_OWNER;
-        byOwnerRaw.set(owner, (byOwnerRaw.get(owner) || 0) + owed);
+      for (const [nm, amt] of _ownerAmountsOfLine(ln)) {
+        byOwnerRaw.set(nm, (byOwnerRaw.get(nm) || 0) + amt);
       }
     }
   }
@@ -1533,6 +1548,7 @@ export async function overview(req: Req, res: Res) {
   const incomeByOwner = new Map<string, number>();
   const owedByOwner = new Map<string, number>();
   const baseRentByOwner = new Map<string, number>();
+  const baseRentOwedByOwner = new Map<string, number>();
 
   for (const t of allTenants) {
     const tenantProps = t.properties || [];
@@ -1588,12 +1604,15 @@ export async function overview(req: Req, res: Res) {
         const propPayment = payment * propFrac;
         const propOwed = monthOwed * propFrac;
         const baseRentShare = payment > 0 ? payment * (pp.baseRent / billSum) : 0;
+        // what is still owed of this month, reduced to rent the way a payment is: by the month's own bill
+        const baseRentOwedShare = monthOwed > 0 ? monthOwed * (pp.baseRent / billSum) : 0;
         const owners = propIdToOwners.get(pp.propertyId);
         if (!owners || !owners.length) {
           const key = UNASSIGNED_OWNER;
           incomeByOwner.set(key, (incomeByOwner.get(key) || 0) + propPayment);
           owedByOwner.set(key, (owedByOwner.get(key) || 0) + propOwed);
           baseRentByOwner.set(key, (baseRentByOwner.get(key) || 0) + baseRentShare);
+          baseRentOwedByOwner.set(key, (baseRentOwedByOwner.get(key) || 0) + baseRentOwedShare);
           continue;
         }
         const pctSum = owners.reduce((s, o) => s + o.percentage, 0) || 100;
@@ -1603,6 +1622,7 @@ export async function overview(req: Req, res: Res) {
           incomeByOwner.set(nm, (incomeByOwner.get(nm) || 0) + propPayment * frac);
           owedByOwner.set(nm, (owedByOwner.get(nm) || 0) + propOwed * frac);
           baseRentByOwner.set(nm, (baseRentByOwner.get(nm) || 0) + baseRentShare * frac);
+          baseRentOwedByOwner.set(nm, (baseRentOwedByOwner.get(nm) || 0) + baseRentOwedShare * frac);
         }
       }
     }
@@ -1624,14 +1644,96 @@ export async function overview(req: Req, res: Res) {
     return _round(1800 + 8050 + (taxable - 35000) * 0.45);
   }
 
-  // ── Per-owner income projection (from buildingprojection results). ──
-  //    projIncomeTotal/projIncomeProjected are realm-wide. To split per-owner
-  //    we prorate by each owner's share of actual income (same attribution
-  //    logic). For owners with zero actuals, projection = 0 (no lease active).
-  const totalActualIncome = [...incomeByOwner.values()].reduce((s, v) => s + v, 0) || 1;
+  // ── The estimate of the months to come, divided between each building's owners by what they own ──
+  // A building's estimate (what its own bracket above adds) goes to ITS owners. It used to be
+  // handed out by the rent each owner had already collected in the year: nobody got any of it
+  // before the first payment, and an owner whose tenants pay late got less than he owns.
+  //   • income: unit by unit, the way the rent collected and owed above is divided — the unit's
+  //     owners by their percentages (normalised as there); a unit weighs what it is estimated to
+  //     bring, equally when none brings anything. A unit without owners goes to «Αδιάθετο»
+  //     like its rent.
+  //   • owner expenses: by the owners' slices of the building's own expense lines of the year;
+  //     a building with no line yet, by what the owners own of it (the income's shares).
+  const incomeRemainingByOwner = new Map<string, number>();
+  const expensesRemainingByOwner = new Map<string, number>();
+  const baseRentRemainingByOwner = new Map<string, number>();
+  const _hand = (to: Map<string, number>, owner: string, amount: number) => {
+    if (amount > 0) to.set(owner, (to.get(owner) || 0) + amount);
+  };
+  // The same estimate without the leases' charges on rent: what of it is rent, which is what is taxed.
+  const _rentOnlyByPropertyId = new Map(_tenantsByPropertyId);
+  for (const [k, v] of _rentOnlyByPropertyId) {
+    _rentOnlyByPropertyId.set(k, { ...v, expenses: [] });
+  }
+  const _ownerSharesOf = (b: AnyRecord) => {
+    const units = ((b.units || []) as AnyRecord[]).filter((u) => u.propertyId);
+    const estimateOf = (u: AnyRecord, byPropertyId: typeof _tenantsByPropertyId) =>
+      BuildingProjection.computeBuildingProjection(
+        { units: [u] } as any,
+        byPropertyId,
+        year,
+        _projNow
+      ).annualIncomeProjected;
+    const unitEstimate = units.map((u) => estimateOf(u, _tenantsByPropertyId));
+    const unitRentEstimate = units.map((u) => estimateOf(u, _rentOnlyByPropertyId));
+    const estimateSum = unitEstimate.reduce((s, v) => s + v, 0);
+    const shares = new Map<string, number>();
+    const rentShares = new Map<string, number>();
+    units.forEach((u, i) => {
+      const weight = estimateSum > 0 ? unitEstimate[i] / estimateSum : 1 / units.length;
+      const rentWeight =
+        unitEstimate[i] > 0 ? weight * Math.min(1, unitRentEstimate[i] / unitEstimate[i]) : weight;
+      const owners = propIdToOwners.get(String(u.propertyId));
+      if (!owners || !owners.length) {
+        shares.set(UNASSIGNED_OWNER, (shares.get(UNASSIGNED_OWNER) || 0) + weight);
+        rentShares.set(UNASSIGNED_OWNER, (rentShares.get(UNASSIGNED_OWNER) || 0) + rentWeight);
+        return;
+      }
+      const pctSum = owners.reduce((s, o) => s + o.percentage, 0) || 100;
+      for (const o of owners) {
+        const nm = o.name || UNASSIGNED_OWNER;
+        shares.set(nm, (shares.get(nm) || 0) + (weight * o.percentage) / pctSum);
+        rentShares.set(nm, (rentShares.get(nm) || 0) + (rentWeight * o.percentage) / pctSum);
+      }
+    });
+    if (!shares.size) {
+      // a building without a unit has no owner
+      shares.set(UNASSIGNED_OWNER, 1);
+      rentShares.set(UNASSIGNED_OWNER, 1);
+    }
+    return { shares, rentShares };
+  };
+  for (const b of buildings) {
+    const proj = projByBuildingId.get(String(b._id));
+    if (!proj || !(proj.incomeRemaining > 0 || proj.expRemaining > 0)) continue;
+    const { shares, rentShares } = _ownerSharesOf(b);
+    for (const [nm, share] of shares) {
+      _hand(incomeRemainingByOwner, nm, proj.incomeRemaining * share);
+    }
+    for (const [nm, share] of rentShares) {
+      _hand(baseRentRemainingByOwner, nm, proj.incomeRemaining * share);
+    }
+    const lines = expensesRollup.ownerOwedByBuildingId.get(String(b._id));
+    const booked = lines ? [...lines.values()].reduce((s, v) => s + v, 0) : 0;
+    if (lines && booked > 0) {
+      for (const [nm, amount] of lines) {
+        _hand(expensesRemainingByOwner, nm, (proj.expRemaining * amount) / booked);
+      }
+    } else {
+      for (const [nm, share] of shares) {
+        _hand(expensesRemainingByOwner, nm, proj.expRemaining * share);
+      }
+    }
+  }
 
   // ── Assemble perOwner with all columns ──
-  const allOwnerNames = new Set([...byOwnerRaw.keys(), ...incomeByOwner.keys(), ...owedByOwner.keys()]);
+  const allOwnerNames = new Set([
+    ...byOwnerRaw.keys(),
+    ...incomeByOwner.keys(),
+    ...owedByOwner.keys(),
+    ...incomeRemainingByOwner.keys(),
+    ...expensesRemainingByOwner.keys()
+  ]);
   const perOwner = [...allOwnerNames]
     .map((ownerName) => {
       const income = _round(incomeByOwner.get(ownerName) || 0);
@@ -1641,15 +1743,15 @@ export async function overview(req: Req, res: Res) {
       const tax = _rentalIncomeTax(baseRent, year);
       const net = _round(income - ownerExpenses - tax);
       // Projection = collected + owed + remaining (full year):
-      const incFrac = income / totalActualIncome;
-      const remaining = _round(projIncomeProjected * incFrac);
+      const remaining = _round(incomeRemainingByOwner.get(ownerName) || 0);
       const incomeProjectedTotal = _round(income + owed + remaining);
-      const expFrac = ownerExpenses / (expensesRollup.totalYearExpenses || 1);
-      const ownerExpensesProjected = _round(projOwnerExpProjected * expFrac);
-      // Tax projection uses the full-year expected base rent:
-      const baseRentProjected = baseRent > 0
-        ? baseRent * (incomeProjectedTotal / (income || 1))
-        : 0;
+      const ownerExpensesProjected = _round(expensesRemainingByOwner.get(ownerName) || 0);
+      // The tax projection is the rental tax on the base rent collected, still owed and to come
+      // (what a bill holds beyond its rent, and the lease's charges in the estimate, are not rent):
+      const baseRentProjected =
+        baseRent +
+        (baseRentOwedByOwner.get(ownerName) || 0) +
+        (baseRentRemainingByOwner.get(ownerName) || 0);
       const taxProjected = _rentalIncomeTax(baseRentProjected, year);
       const netProjected = _round(
         incomeProjectedTotal - _round(ownerExpenses + ownerExpensesProjected) - taxProjected

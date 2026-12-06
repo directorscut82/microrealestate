@@ -584,9 +584,10 @@ describe('per building and per owner', () => {
     expect(o.perBuilding).toHaveLength(1);
     expect(o.perBuilding[0].collected).toBe(0);
     expect(o.perBuilding[0].collectedProjected).toBe(2500 + 5500);
-    // the owner holds the owed part; no income yet, so no share of the estimate
+    // the sole owner holds the owed part plus the whole of his building's estimate
     expect(o.perOwner).toHaveLength(1);
-    expect(o.perOwner[0].incomeProjected).toBe(2500);
+    expect(o.perOwner[0].incomeProjected).toBe(8000);
+    expect(o.perOwner[0].incomeProjected).toBe(o.perBuilding[0].collectedProjected);
   });
 
   it('a debt of the year before goes to the owners by the bill each month carried', async () => {
@@ -738,7 +739,8 @@ describe('hostile ledgers', () => {
     const o = await overviewOf(2027);
     expect(o.totals.incomeOwed).toBe(1500);
     expect(o.arrears).toEqual([{ name: 'ΔΟΚΙΜΗ ΑΛΦΑ', owed: 1500 }]);
-    expect(ownerBracketOwed(o.perOwner[0])).toBe(1500);
+    // 1.500 owed + 5.500, his share of the eleven months to come
+    expect(round2(ownerBracketOwed(o.perOwner[0]) - o.totals.projection.incomeEstimate)).toBe(1500);
     expect((await overviewOf(2026)).totals.incomeOwed).toBe(1000);
   });
 
