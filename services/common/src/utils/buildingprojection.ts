@@ -83,6 +83,9 @@ export interface BuildingProjectionResult {
   annualIncomeProjected: number;
   annualOwnerExpenses: number;
   annualOwnerExpensesProjected: number;
+  // The two parts of annualOwnerExpensesProjected
+  fixedOwnerRemaining: number;
+  variableOwnerProjected: number;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -356,6 +359,8 @@ export function computeBuildingProjection(
     annualIncome,
     annualIncomeProjected,
     annualOwnerExpenses,
-    annualOwnerExpensesProjected
+    annualOwnerExpensesProjected,
+    fixedOwnerRemaining: round2(fixedOwnerRemaining),
+    variableOwnerProjected: round2(variableOwnerProjected)
   };
 }

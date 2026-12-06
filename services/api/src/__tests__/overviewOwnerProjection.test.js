@@ -504,7 +504,7 @@ describe("an owner's bracket holds his share of the months to come", () => {
 describe("an owner's expense bracket holds his share of the expenses to come", () => {
   it("a building's estimate goes by the slices of that building's own lines, not by the expenses of the whole year", async () => {
     // building 1: ΑΛΦΑ has one expense of 600 in January and nothing to come;
-    // building 2: ΒΗΤΑ has 100 a month all year (1.200 booked, 1.100 more to come after January)
+    // building 2: ΒΗΤΑ has 100 a month all year (100 in January, 1.100 more to come after it)
     db.tenants = [
       tenantOf({ props: [{ pid: pid(1), rent: 1000 }] }),
       tenantOf({ props: [{ pid: pid(2), rent: 1000 }] })
@@ -531,14 +531,14 @@ describe("an owner's expense bracket holds his share of the expenses to come", (
     ];
     const o = await overviewOf();
     expect(buildingOf_(o, 1).ownerExpensesProjected).toBe(600);
-    expect(buildingOf_(o, 2).ownerExpensesProjected).toBe(1200 + 1100);
+    expect(buildingOf_(o, 2).ownerExpensesProjected).toBe(100 + 1100);
     expect(expensesOf(ownerOf(o, A))).toEqual([600, 600]);
-    expect(expensesOf(ownerOf(o, B))).toEqual([1200, 2300]);
+    expect(expensesOf(ownerOf(o, B))).toEqual([100, 1200]);
   });
 
-  it("inside one building the estimate follows the owners' slices of all the building's lines of the year", async () => {
+  it("inside one building the months to come follow the owners' own slices of THEIR lines", async () => {
     // unit 1 books 75 a month, unit 2 books 25 a month and one expense of 300 in January:
-    // so far the owners hold 900 / 600
+    // so far (January) the owners hold 75 / 325
     db.tenants = [
       tenantOf({ props: [{ pid: pid(1), rent: 1000 }] }),
       tenantOf({ props: [{ pid: pid(2), rent: 1000 }] })
@@ -570,10 +570,10 @@ describe("an owner's expense bracket holds his share of the expenses to come", (
       )
     ];
     const o = await overviewOf();
-    // the 1.100 to come is divided by the slices of ALL the building's lines: 900 / 600
-    expect(expensesOf(ownerOf(o, A))).toEqual([900, 900 + 660]);
-    expect(expensesOf(ownerOf(o, B))).toEqual([600, 600 + 440]);
-    expect(buildingOf_(o, 1).ownerExpensesProjected).toBe(1500 + 1100);
+    // the 11 months to come are 11 × 75 and 11 × 25: each owner's own slice of them
+    expect(expensesOf(ownerOf(o, A))).toEqual([75, 75 + 825]);
+    expect(expensesOf(ownerOf(o, B))).toEqual([325, 325 + 275]);
+    expect(buildingOf_(o, 1).ownerExpensesProjected).toBe(400 + 1100);
   });
 
   it('an owner of two buildings holds the sum of his parts of their estimates', async () => {
@@ -604,9 +604,9 @@ describe("an owner's expense bracket holds his share of the expenses to come", (
       )
     ];
     const o = await overviewOf();
-    // booked: A 1.200 + 240, B 240; to come: A 1.100 + 220, B 220
-    expect(expensesOf(ownerOf(o, A))).toEqual([1440, 1440 + 1320]);
-    expect(expensesOf(ownerOf(o, B))).toEqual([240, 240 + 220]);
+    // booked in January: A 100 + 20, B 20; to come: A 1.100 + 220, B 220
+    expect(expensesOf(ownerOf(o, A))).toEqual([120, 120 + 1320]);
+    expect(expensesOf(ownerOf(o, B))).toEqual([20, 20 + 220]);
     const t = brackets(o);
     expect(t.expensesOfOwners).toBeCloseTo(t.expensesOfBuildings, 1);
   });

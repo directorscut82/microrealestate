@@ -940,15 +940,25 @@ export async function all(req: Req, res: Res) {
 // into the MMYYYY shape `revenues` uses ({month, paid, notPaid}). Returns the
 // year total for the Overview "Συνολικά έξοδα για το έτος" row + the per-month
 // `expenses[]` series for the Έξοδα charts.
+//
+// `lastTerm` is the last term that has come (every term, by default): `…ToDate` figures count
+// the months of the year up to it, `…Ahead` ones the months after it. The year's own figures
+// above are not cut.
 async function _expensesRollup(
   realmId: string,
-  year: number
+  year: number,
+  lastTerm: number = Infinity
 ): Promise<{
   totalYearExpenses: number;
   totalYearPaid: number;
   expenses: AnyRecord[];
   owedByBuildingId: Map<string, number>;
   ownerOwedByBuildingId: Map<string, Map<string, number>>;
+  expensesToDate: AnyRecord[];
+  totalToDate: number;
+  owedToDateByBuildingId: Map<string, number>;
+  owedAheadByBuildingId: Map<string, number>;
+  ownerOwedAheadByBuildingId: Map<string, Map<string, number>>;
 }> {
   // Full building docs — computeOwnerEksodaByMonth needs expenses + repairs +
   // units + ownerMonthlyExpenses to compute the owner-borne eksoda LIVE
@@ -961,15 +971,18 @@ async function _expensesRollup(
   // term (YYYYMMDDHH) → MMYYYY bucket key (the shape `revenues` uses).
   const byMonth: AnyRecord = {};
   const termToKey: Record<number, string> = {};
+  const keysToDate = new Set<string>();
   for (let m = 1; m <= 12; m++) {
     const key = moment.utc(`${m}/${year}`, 'MM/YYYY').format('MMYYYY');
     const term = Number(moment.utc(`${m}/${year}`, 'MM/YYYY').format('YYYYMMDDHH'));
     byMonth[key] = { month: key, paid: 0, notPaid: 0, breakdown: [] };
     termToKey[term] = key;
+    if (term <= lastTerm) keysToDate.add(key);
   }
 
   let totalYearExpenses = 0;
   let totalYearPaid = 0;
+  let totalToDate = 0;
   // Per-building owed total, accumulated with the EXACT SAME bucket filter as
   // totalYearExpenses (Step-7 D4 round-2: a separate per-building sum of ALL
   // owedByTerm terms diverged from the headline for any non-day-01 term). One
@@ -977,6 +990,10 @@ async function _expensesRollup(
   const owedByBuildingId = new Map<string, number>();
   // Per building: what each owner owes of its lines (the overview divides the building's estimate by it).
   const ownerOwedByBuildingId = new Map<string, Map<string, number>>();
+  const owedToDateByBuildingId = new Map<string, number>();
+  const owedAheadByBuildingId = new Map<string, number>();
+  // Per building: what each owner owes of the lines of the months after `lastTerm`.
+  const ownerOwedAheadByBuildingId = new Map<string, Map<string, number>>();
   for (const b of buildings) {
     const { owedByTerm, paidByTerm, detailByTerm } =
       await computeOwnerEksodaByMonth(realmId, b, year);
@@ -989,6 +1006,8 @@ async function _expensesRollup(
     // notPaid negative.
     const allTerms = new Set([...owedByTerm.keys(), ...paidByTerm.keys()]);
     let bOwed = 0;
+    let bOwedToDate = 0;
+    let bOwedAhead = 0;
     for (const term of allTerms) {
       const key = termToKey[term];
       const bucket = key ? byMonth[key] : null;
@@ -1002,10 +1021,20 @@ async function _expensesRollup(
       totalYearExpenses += owed;
       totalYearPaid += paid;
       bOwed += owed;
+      if (Number(term) <= lastTerm) {
+        bOwedToDate += owed;
+        totalToDate += owed;
+      } else {
+        bOwedAhead += owed;
+      }
     }
     owedByBuildingId.set(String(b._id), _round(bOwed));
+    owedToDateByBuildingId.set(String(b._id), _round(bOwedToDate));
+    owedAheadByBuildingId.set(String(b._id), _round(bOwedAhead));
     const ownerOwed = new Map<string, number>();
     ownerOwedByBuildingId.set(String(b._id), ownerOwed);
+    const ownerOwedAhead = new Map<string, number>();
+    ownerOwedAheadByBuildingId.set(String(b._id), ownerOwedAhead);
     // Merge this building's per-(owner, category) detail lines into the month
     // bucket so the tooltip can list them (the expense twin of revenues'
     // per-tenant lines). Tagged with the building so the tooltip can show it.
@@ -1019,6 +1048,9 @@ async function _expensesRollup(
         if (_round(Number(ln.owed) || 0) > 0) {
           for (const [nm, amt] of _ownerAmountsOfLine(ln)) {
             ownerOwed.set(nm, (ownerOwed.get(nm) || 0) + amt);
+            if (Number(term) > lastTerm) {
+              ownerOwedAhead.set(nm, (ownerOwedAhead.get(nm) || 0) + amt);
+            }
           }
         }
       }
@@ -1061,13 +1093,19 @@ async function _expensesRollup(
         // largest owed first so the most significant lines lead the tooltip.
         .sort((a, b2) => b2.owed - a.owed)
     }));
+  const expensesToDate = expenses.filter((m) => keysToDate.has(m.month));
 
   return {
     totalYearExpenses: _round(totalYearExpenses),
     totalYearPaid: _round(totalYearPaid),
     expenses,
     owedByBuildingId,
-    ownerOwedByBuildingId
+    ownerOwedByBuildingId,
+    expensesToDate,
+    totalToDate: _round(totalToDate),
+    owedToDateByBuildingId,
+    owedAheadByBuildingId,
+    ownerOwedAheadByBuildingId
   };
 }
 
@@ -1199,6 +1237,11 @@ export async function overview(req: Req, res: Res) {
   // The last term of the view: months after it are not counted; the months that have not come
   // are not in what the ledger still owes (owedbymonth.ts) at all.
   const yearEndTerm = (year + 1) * 1000000 - 1;
+  // The months that have come: those of the view up to the ORGANISATION's current month (a year
+  // after it has none, a year before it has all of them). The rest of the year is estimated.
+  const orgYear = Math.floor(nowTerm / 1000000);
+  const lastTerm =
+    year < orgYear ? yearEndTerm : year === orgYear ? nowTerm : 0;
   const _yearOf = (r: AnyRecord) => Math.floor(Number(r.term || 0) / 1000000);
 
   // ── Fetch tenants (rents for the requested year) ──
@@ -1404,7 +1447,10 @@ export async function overview(req: Req, res: Res) {
   const _projNow = { year: now.year(), month: now.month() + 1 };
   let projIncomeProjected = 0;
   let projOwnerExpProjected = 0;
-  const projByBuildingId = new Map<string, { incomeRemaining: number; expRemaining: number }>();
+  const projByBuildingId = new Map<
+    string,
+    { incomeRemaining: number; expVariable: number; expRemaining: number }
+  >();
   for (const b of buildings) {
     const r = BuildingProjection.computeBuildingProjection(
       b as any,
@@ -1413,14 +1459,13 @@ export async function overview(req: Req, res: Res) {
       _projNow
     );
     projIncomeProjected += r.annualIncomeProjected;
-    projOwnerExpProjected += r.annualOwnerExpensesProjected;
     projByBuildingId.set(String(b._id), {
       incomeRemaining: _round(r.annualIncomeProjected),
-      expRemaining: _round(r.annualOwnerExpensesProjected)
+      expVariable: _round(r.variableOwnerProjected),
+      expRemaining: 0
     });
   }
   projIncomeProjected = _round(projIncomeProjected);
-  projOwnerExpProjected = _round(projOwnerExpProjected);
 
   // ── Owner εκσοδα rollup: reuse _expensesRollup (identical to the dashboard).
   //    Its expenses[].breakdown[] carries per-(ownerName, category, label,
@@ -1430,16 +1475,31 @@ export async function overview(req: Req, res: Res) {
     totalYearPaid: 0,
     expenses: [] as AnyRecord[],
     owedByBuildingId: new Map<string, number>(),
-    ownerOwedByBuildingId: new Map<string, Map<string, number>>()
+    ownerOwedByBuildingId: new Map<string, Map<string, number>>(),
+    expensesToDate: [] as AnyRecord[],
+    totalToDate: 0,
+    owedToDateByBuildingId: new Map<string, number>(),
+    owedAheadByBuildingId: new Map<string, number>(),
+    ownerOwedAheadByBuildingId: new Map<string, Map<string, number>>()
   };
   try {
-    expensesRollup = await _expensesRollup(String(realmId), year);
+    expensesRollup = await _expensesRollup(String(realmId), year, lastTerm);
   } catch (error) {
     logger.error(`overview: expenses rollup failed: ${String(error)}`);
   }
+  // The estimate of a building's owner expenses, once: the month-by-month figure of the months to
+  // come (it knows the fixed amounts, the empty apartments' shares, the one-time expenses and the
+  // repairs of each of them) plus the average of its variable expenses with no typed amount.
+  for (const [id, p] of projByBuildingId) {
+    p.expRemaining = _round(
+      (expensesRollup.owedAheadByBuildingId.get(id) || 0) + p.expVariable
+    );
+    projOwnerExpProjected += p.expRemaining;
+  }
+  projOwnerExpProjected = _round(projOwnerExpProjected);
   // Per-building owner-εκσοδα comes from the SAME rollup (same term filter as
   // the headline total) — Step-7 D4: never re-sum owedByTerm separately.
-  const ownerEksodaByBuildingId = expensesRollup.owedByBuildingId;
+  const ownerEksodaByBuildingId = expensesRollup.owedToDateByBuildingId;
 
   // Flatten breakdown lines across all months → κατανομές by category /
   // label / owner (each summed over the year). Accumulate WITHOUT per-add
@@ -1452,7 +1512,7 @@ export async function overview(req: Req, res: Res) {
   const byCategoryRaw = new Map<string, number>();
   const byLabelRaw = new Map<string, number>();
   const byOwnerRaw = new Map<string, number>();
-  for (const m of expensesRollup.expenses) {
+  for (const m of expensesRollup.expensesToDate) {
     for (const ln of (m.breakdown as AnyRecord[]) || []) {
       const owed = Number(ln.owed) || 0;
       if (!(owed > 0)) continue;
@@ -1652,8 +1712,9 @@ export async function overview(req: Req, res: Res) {
   //     owners by their percentages (normalised as there); a unit weighs what it is estimated to
   //     bring, equally when none brings anything. A unit without owners goes to «Αδιάθετο»
   //     like its rent.
-  //   • owner expenses: by the owners' slices of the building's own expense lines of the year;
-  //     a building with no line yet, by what the owners own of it (the income's shares).
+  //   • owner expenses: the months to come by each owner's own slices of THEIR lines; the average of
+  //     the variable expenses by the owners' slices of the building's expense lines of the year; a
+  //     building with no line yet, by what the owners own of it (the income's shares).
   const incomeRemainingByOwner = new Map<string, number>();
   const expensesRemainingByOwner = new Map<string, number>();
   const baseRentRemainingByOwner = new Map<string, number>();
@@ -1715,13 +1776,23 @@ export async function overview(req: Req, res: Res) {
     }
     const lines = expensesRollup.ownerOwedByBuildingId.get(String(b._id));
     const booked = lines ? [...lines.values()].reduce((s, v) => s + v, 0) : 0;
+    const ahead = expensesRollup.ownerOwedAheadByBuildingId.get(String(b._id));
+    if (ahead) {
+      for (const [nm, amount] of ahead) {
+        _hand(expensesRemainingByOwner, nm, amount);
+      }
+    }
     if (lines && booked > 0) {
       for (const [nm, amount] of lines) {
-        _hand(expensesRemainingByOwner, nm, (proj.expRemaining * amount) / booked);
+        _hand(
+          expensesRemainingByOwner,
+          nm,
+          (proj.expVariable * amount) / booked
+        );
       }
     } else {
       for (const [nm, share] of shares) {
-        _hand(expensesRemainingByOwner, nm, proj.expRemaining * share);
+        _hand(expensesRemainingByOwner, nm, proj.expVariable * share);
       }
     }
   }
@@ -1785,9 +1856,9 @@ export async function overview(req: Req, res: Res) {
       income: incomeCollected,
       incomeOwed,
       chargesOnRent: _round(chargesOnRentCollected),
-      ownerExpenses: _round(expensesRollup.totalYearExpenses),
+      ownerExpenses: _round(expensesRollup.totalToDate),
       ownerExpensesPaid: _round(expensesRollup.totalYearPaid),
-      net: _round(incomeCollected - expensesRollup.totalYearExpenses),
+      net: _round(incomeCollected - expensesRollup.totalToDate),
       projection: {
         incomeEstimate: projIncomeProjected,
         ownerExpensesEstimate: projOwnerExpProjected
