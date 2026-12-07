@@ -8,7 +8,7 @@ import {
   computeVariableEstimate
 } from './buildingmanager.js';
 import type { VariableEstimate } from './buildingmanager.js';
-import { orgTerm } from '../utils/orgclock.js';
+import { orgNow, orgTerm } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -686,7 +686,7 @@ export function _computeRevenues(
 }
 
 export async function all(req: Req, res: Res) {
-  const now = moment.utc();
+  const now = orgNow();
   const beginOfTheMonth = moment.utc(now).startOf('month');
   const endOfTheMonth = moment.utc(now).endOf('month');
   const beginOfTheYear = moment.utc(now).startOf('year');
@@ -1234,7 +1234,7 @@ async function _fetchPendingBills(realmId: string): Promise<AnyRecord[]> {
 export async function overview(req: Req, res: Res) {
   const realmId = req.realm!._id;
   // Year comes from the path; default to current. Validated by the route regex.
-  const now = moment.utc();
+  const now = orgNow();
   const year = Number(req.params.year) || now.year();
   const isCurrentYear = year === now.year();
   const nowTerm = orgTerm();

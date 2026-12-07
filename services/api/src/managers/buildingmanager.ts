@@ -154,7 +154,7 @@ async function _toBuildingData(
   // max(0, grandTotal − max(0, balance)); notPaid += max(0, monthDue − payment).
   // We MUST do the same (project total.balance) so this tile reconciles with it
   // (Step-7 caught the missing strip).
-  const currentYear = new Date().getFullYear();
+  const currentYear = orgNow().year();
   const nowTerm = _currentTerm();
   const propIdToBuildingId = new Map<string, string>();
   for (const b of buildings as any[]) {

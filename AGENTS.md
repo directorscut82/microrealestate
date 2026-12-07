@@ -120,9 +120,10 @@ zone `ORG_TIMEZONE`, default `Europe/Athens`, checked when the api starts), neve
 `moment()`, `moment.utc()` or `new Date()`. It returns the organisation's wall clock as a UTC
 moment, so comparisons with stored UTC-midnight dates and with terms stay as they are. Two
 exceptions on purpose: instants (created/updated dates, TTLs, durations) keep `new Date()`,
-and a contract billed by the HOUR keeps the UTC hour (`Contract.currentTermOf`). Figures,
-documents and the browser's «current month» are NOT converted yet — `grep -rn orgNow
-services/api/src` shows what is.
+and a contract billed by the HOUR keeps the UTC hour (`Contract.currentTermOf`). Converted too: the
+overview, `GET /dashboard`, the building card's rent bar. Still the server's clock: documents' dates,
+the Rents list's status. Headers and titles in the browser follow the browser's clock (`grep -rn orgNow
+services/api/src` shows what is converted).
 
 ### The `64da4117 → ee4a4b10 → 76fd42e6` saga (do NOT repeat)
 

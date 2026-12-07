@@ -184,7 +184,9 @@ export function computeBuildingProjection(
   // currentTerm as YYYYMMDDHH (day=01, hour=00) matching the app convention.
   const currentTerm = _now.year * 1000000 + _now.month * 10000 + 100;
   const currentYear = year;
-  const currentMonthIdx = _now.year === year ? _now.month : 12;
+  // Months of the viewed year that have come: none of a year that has not started, all of a year gone.
+  const currentMonthIdx =
+    year > _now.year ? 0 : year < _now.year ? 12 : _now.month;
   // year*100+month integer for the current month (for expense-window compares).
   const nowYmInt = _now.year * 100 + _now.month;
 
