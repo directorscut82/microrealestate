@@ -79,7 +79,8 @@ interface BuildingLike {
 
 
 // The estimate of a variable expense's months with no typed amount: the mean of its last three
-// typed months of the year, and those months (YYYYMM0100 terms) — the active ones with none typed.
+// typed months up to the end of the year shown, and those months (YYYYMM0100 terms) — the active
+// ones of the year with none typed.
 export interface VariableEstimatePlan {
   expenseId: string;
   average: number;
@@ -306,21 +307,27 @@ export function computeBuildingProjection(
     isVariableExpense(e, expenseMonthlyCost(e));
   for (const e of (building.expenses || []).filter(_isVariableExpense)) {
     if (!e.trackOwnerExpense) continue;
+    // The typed months up to December of the year shown, of whatever year: only the AVERAGE
+    // reaches back before the year (every estimate carries on from what is known, however old —
+    // there is no age limit), and never forward. What is spent and the months still to estimate
+    // are the year's own (`entered`).
     const perTerm = new Map<number, number>();
     for (const unit of building.units || []) {
       for (const c of unit.monthlyCharges || []) {
-        const inYear =
-          Math.floor(Number(c.term || 0) / 1000000) === currentYear;
+        const rowYear = Math.floor(Number(c.term || 0) / 1000000);
+        // a row with no term is no month
+        const upToYear = rowYear > 0 && rowYear <= currentYear;
         // by the row's id; by its text for a row whose id, if any, names no expense
         // (expenserows.ts)
         const matches = isRowOfExpense(c, e, building.expenses);
-        if (!inYear || !matches) continue;
+        if (!upToYear || !matches) continue;
         const slot = perTerm.get(c.term!) || 0;
         perTerm.set(c.term!, Math.max(slot, Number(c.inputAmount ?? c.amount) || 0));
       }
     }
-    const entered = [...perTerm.entries()]
-      .sort((a, b) => a[0] - b[0])
+    const typed = [...perTerm.entries()].sort((a, b) => a[0] - b[0]);
+    const entered = typed
+      .filter(([t]) => Math.floor(Number(t) / 1000000) === currentYear)
       .map(([, v]) => v);
     const ownerRatio =
       expenseMonthlyCost(e) > 0
@@ -330,15 +337,15 @@ export function computeBuildingProjection(
     variableOwnerYtd += actual;
     const activeMonths = expenseActiveMonths(e, currentYear);
     const remaining = Math.max(0, activeMonths - entered.length);
-    const last3 = entered.slice(-3);
+    const last3 = typed.slice(-3).map(([, v]) => v);
     const avg = last3.reduce((s, v) => s + v, 0) / last3.length;
-    if (remaining > 0 && entered.length > 0) {
+    if (remaining > 0 && typed.length > 0) {
       variableOwnerProjected += avg * ownerRatio * remaining;
     }
     // The same average for the months it stands for — the expense's active months of the year with
     // no typed amount — so that the api can divide each as a typed month is, instead of counting it
     // all as the owners' (computeVariableEstimate).
-    if (entered.length > 0 && avg > 0) {
+    if (typed.length > 0 && avg > 0) {
       const st = Number(e.startTerm) || 0;
       const startMonth = st ? Math.floor((st % 1000000) / 10000) : 1;
       const startYear = st ? Math.floor(st / 1000000) : currentYear;

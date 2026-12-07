@@ -739,7 +739,7 @@ describe('hostile input', () => {
     expect(finite(o)).toBe(true);
   });
 
-  it('typed months only in the last year: nothing in this year’s estimate', async () => {
+  it('typed months only in the last year: the average carries on from them — 12 × 200 on two empty apartments (VE2; it was 0)', async () => {
     const v = variable({ startTerm: termOf(2026, 1) });
     const t = typed(v, [300, 200, 100], [1, 2], [1, 2], 2026);
     db.buildings = [
@@ -752,8 +752,8 @@ describe('hostile input', () => {
       )
     ];
     const o = await overviewOf();
-    expect(o.totals.projection.ownerExpensesEstimate).toBe(0);
-    expect((await ownerYearOf()).variable).toBe(0);
+    expect(o.totals.projection.ownerExpensesEstimate).toBe(2400);
+    expect((await ownerYearOf()).variable).toBe(2400);
   });
 
   it('a building with no unit: nothing, and nothing breaks', async () => {
