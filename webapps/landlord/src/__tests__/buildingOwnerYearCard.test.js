@@ -398,7 +398,7 @@ describe('the row «Έξοδα ιδιοκτήτη»: the answer, in three column
   it('a building with nothing to say: no owner row, no «Καθαρό», nothing broken, when the answer is missing', async () => {
     await render(building());
     expect(rowOf('Έξοδα ιδιοκτήτη')).toBeUndefined();
-    expect(rowOf('Καθαρό')).toBeUndefined();
+    expect(rowOf('Καθαρό (προ φόρου)')).toBeUndefined();
   });
 
   it('a building with no expense and no row: the row reads zero, with no line under it', async () => {
@@ -619,7 +619,12 @@ describe('the income rows follow the same split, month by month of each lease', 
     );
     expect(rowOf('Έσοδα').slice(1)).toEqual(split(rent, 1, 12));
     // 1.000 − 100 | 11.000 − 1.100 | 12.000 − 1.200
-    expect(rowOf('Καθαρό')).toEqual(['Καθαρό', e(900), e(9900), e(10800)]);
+    expect(rowOf('Καθαρό (προ φόρου)')).toEqual([
+      'Καθαρό (προ φόρου)',
+      e(900),
+      e(9900),
+      e(10800)
+    ]);
   });
 
   it('with no answer the income is as it was: all of it under the first column', async () => {
@@ -687,8 +692,8 @@ describe('the row «Έξοδα ιδιοκτήτη» reads a cost as a deduction,
       '−40,00 €'
     ]);
     // «Καθαρό» prints its own signed value: 0 − 1.000 | 0 + 40 | 0 − 960
-    expect(rowOf('Καθαρό')).toEqual([
-      'Καθαρό',
+    expect(rowOf('Καθαρό (προ φόρου)')).toEqual([
+      'Καθαρό (προ φόρου)',
       '−1.000,00 €',
       '40,00 €',
       '−960,00 €'

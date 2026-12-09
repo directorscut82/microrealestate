@@ -477,7 +477,7 @@ function BuildingProjectionTable({ finance, ownerYear, t }) {
               <tr><td colSpan={4} className="border-t border-stone-line" /></tr>
 
               <tr className="font-semibold">
-                <td className="py-2 text-ink">{t('Net')}</td>
+                <td className="py-2 text-ink">{t('Net')} ({t('before tax')})</td>
                 <td className={cn('py-2 text-right font-mono tabular-nums', toneOf(netFirst))}>
                   <NumberFormat value={netFirst} showZero />
                 </td>

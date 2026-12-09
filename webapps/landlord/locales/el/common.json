@@ -1357,6 +1357,8 @@
   "Turn on when an owner lives in this unit (no rent charged; owner pays the building-expense share).": "Ενεργοποιήστε το όταν στη μονάδα κατοικεί ιδιοκτήτης (δεν χρεώνεται ενοίκιο· ο ιδιοκτήτης πληρώνει το μερίδιο των κοινοχρήστων).",
   "Occupied by the owner": "Κατοικείται από τον ιδιοκτήτη",
   "Net profit": "Καθαρό κέρδος",
+  "before tax": "προ φόρου",
+  "after tax": "μετά φόρου",
   "Per owner": "Ανά ιδιοκτήτη",
   "Per building": "Ανά κτίριο",
   "Monthly cash flow": "Ταμειακές ροές ανά μήνα",

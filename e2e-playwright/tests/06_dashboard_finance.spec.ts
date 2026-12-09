@@ -31,7 +31,9 @@ test.beforeAll(() => {
   }
 });
 
-test('building dashboard finance card shows income, expenses, and net', async ({ page }) => {
+test('building dashboard finance card shows income, expenses, and net', async ({
+  page
+}) => {
   // ----- arrange: leased tenant + building with unit linked to the property -----
   const apiCtx = await request.newContext();
   const leased = await ensureSeedLeasedTenant(apiCtx);
@@ -63,9 +65,13 @@ test('building dashboard finance card shows income, expenses, and net', async ({
   await page.locator('input[name=email]').fill(TEST_EMAIL);
   await page.locator('input[name=password]').fill(TEST_PASSWORD);
   await page.locator('[data-cy=submit]').first().click();
-  await expect.poll(() => new URL(page.url()).pathname).toMatch(/\/(firstaccess|dashboard)/);
+  await expect
+    .poll(() => new URL(page.url()).pathname)
+    .toMatch(/\/(firstaccess|dashboard)/);
 
-  await page.goto(`${encodeURIComponent(leased.realmName)}/buildings/${leased.buildingId}`);
+  await page.goto(
+    `${encodeURIComponent(leased.realmName)}/buildings/${leased.buildingId}`
+  );
 
   // The Building page has tabs; the Overview/Dashboard tab is the default
   // landing tab and renders the finance card. We don't need to click a tab.
@@ -138,9 +144,13 @@ test('building dashboard finance card shows income, expenses, and net', async ({
   // Renamed from a bare "Expenses": the row is the OWNER-borne total
   // («Έξοδα ιδιοκτήτη»), which is what Net subtracts.
   const expenses = await readAmountFor(/^(Owner expenses|Έξοδα ιδιοκτήτη)$/);
-  const net = await readAmountFor(/^(Net|Καθαρό)$/);
+  const net = await readAmountFor(
+    /^(Net \(before tax\)|Καθαρό \(προ φόρου\))$/
+  );
 
-  expect(income, `annual income must be > 0 (got ${income})`).toBeGreaterThan(0);
+  expect(income, `annual income must be > 0 (got ${income})`).toBeGreaterThan(
+    0
+  );
   // The Owner-expenses row renders with a leading «−» because it IS a deduction
   // (HeadRow's `neg` prop, added so a cost reads as one). The spec predated
   // that and demanded a positive figure. Assert the magnitude, and assert the

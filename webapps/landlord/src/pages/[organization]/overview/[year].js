@@ -287,7 +287,7 @@ function Overview() {
                   {t('Income tax')} ({t('projection')})
                 </th>
                 <th className="text-right font-medium pb-2">
-                  {t('Net earnings')} ({t('projection')})
+                  {t('Net earnings')} ({t('after tax')}, {t('projection')})
                 </th>
               </tr>
             </thead>
@@ -358,7 +358,7 @@ function Overview() {
                   {t('Owner expenses')} ({t('projection')})
                 </th>
                 <th className="text-right font-medium pb-2">
-                  {t('Net profit')} ({t('projection')})
+                  {t('Net profit')} ({t('before tax')}, {t('projection')})
                 </th>
                 <th className="w-6" />
               </tr>
@@ -720,7 +720,7 @@ function ProjectionTable({ totals, proj, year, t }) {
           </tr>
         ))}
         <tr className="border-t border-stone-line font-semibold">
-          <td className="py-2 text-ink">{t('Net profit')}</td>
+          <td className="py-2 text-ink">{t('Net profit')} ({t('before tax')})</td>
           <td className="py-2 text-right font-mono tabular-nums text-olive">
             <NumberFormat value={totals.net} showZero />
           </td>

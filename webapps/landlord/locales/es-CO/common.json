@@ -1198,6 +1198,8 @@
   "vacant-unit share: unit {{part}} m² ÷ total {{whole}} m² × {{pool}} € = {{share}} €": "vacant-unit share: unit {{part}} m² ÷ total {{whole}} m² × {{pool}} € = {{share}} €",
   "vacant-unit share: unit {{part}} ÷ {{whole}} total × {{pool}} € = {{share}} €": "vacant-unit share: unit {{part}} ÷ {{whole}} total × {{pool}} € = {{share}} €",
   "Net profit": "Net profit",
+  "before tax": "antes de impuestos",
+  "after tax": "después de impuestos",
   "Per owner": "Per owner",
   "Per building": "Per building",
   "Monthly cash flow": "Monthly cash flow",

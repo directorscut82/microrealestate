@@ -217,11 +217,17 @@ test('89.1 — this year: «έως» holds the months that have come, «Σύνο
     '«Έξοδα ιδιοκτήτη», «Σύνολο»: the twelve months of the fixture'
   ).toBe(OWNER_AMOUNT * 12);
   // «Καθαρό κέρδος» adds up the same way: its first figure is what has come only
-  const [netFirst, netEstimate, netTotal] = await rowOf(page, 'Καθαρό κέρδος');
-  expect(netFirst, '«Καθαρό κέρδος», «(έως …)»').toBe(after.totals.net);
-  expect(cents(netFirst + netEstimate), '«Καθαρό κέρδος» adds up').toBe(
-    netTotal
+  const [netFirst, netEstimate, netTotal] = await rowOf(
+    page,
+    'Καθαρό κέρδος (προ φόρου)'
   );
+  expect(netFirst, '«Καθαρό κέρδος (προ φόρου)», «(έως …)»').toBe(
+    after.totals.net
+  );
+  expect(
+    cents(netFirst + netEstimate),
+    '«Καθαρό κέρδος (προ φόρου)» adds up'
+  ).toBe(netTotal);
 });
 
 test('89.2 — next year: nothing has come, the estimate holds the whole year (in every month)', async ({
