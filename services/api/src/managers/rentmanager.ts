@@ -1578,7 +1578,7 @@ async function _rentOfOccupant(
 export async function all(req: ReqWithYearMonth, res: Res) {
   const realm = req.realm;
 
-  let currentDate = moment.utc().startOf('month');
+  let currentDate = orgNow().startOf('month');
   if (req.params.year && req.params.month) {
     currentDate = moment.utc(`${req.params.month}/${req.params.year}`, 'MM/YYYY');
   }

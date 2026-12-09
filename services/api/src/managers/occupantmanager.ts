@@ -754,7 +754,7 @@ async function _fetchTenants(
     }
   ]);
 
-  const now = moment.utc();
+  const now = orgNow();
   tenants.forEach((tenant) =>
     tenant.filesToUpload?.forEach((fileToUpload: AnyRecord) => {
       const { required, requiredOnceContractTerminated, documents } =
@@ -2230,8 +2230,8 @@ export async function all(req: Req, res: Res) {
     if (!t.endDate) return false;
     if (t.archived) return false;
     if (t.terminationDate) return false;
-    const today = moment.utc().startOf('day');
-    const horizon = moment.utc().add(days, 'days').endOf('day');
+    const today = orgToday();
+    const horizon = orgNow().add(days, 'days').endOf('day');
     const end = moment.utc(t.endDate);
     return (
       end.isSameOrAfter(today, 'day') && end.isSameOrBefore(horizon, 'day')
@@ -2333,7 +2333,7 @@ export async function one(req: Req, res: Res) {
 
 export async function overview(req: Req, res: Res) {
   const realm = req.realm;
-  const currentDate = moment.utc();
+  const currentDate = orgNow();
 
   const occupants: any[] = await Collections.Tenant.find({
     realmId: realm!._id

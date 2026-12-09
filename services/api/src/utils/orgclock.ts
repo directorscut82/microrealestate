@@ -14,6 +14,10 @@ import {
  *
  * For CALENDAR decisions only: instants (createdDate, updatedDate, TTLs, durations) keep
  * `new Date()`. Do not clone it with `moment(now)` expecting local time: it stays UTC.
+ *
+ * Read by: the write paths that decide a month or a day, the dashboard, the overview, the building
+ * card, the Rents list, the tenants and the properties. Still the server's clock: documents' dates
+ * and four refusals: propertymanager (certificate date x2, type change), rentmanager (payment date).
  */
 export function orgNow(
   at: Date = new Date(),

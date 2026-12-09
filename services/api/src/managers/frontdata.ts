@@ -1,8 +1,17 @@
 import type { CollectionTypes } from '@microrealestate/types';
 import moment from 'moment';
+import { orgNow } from '../utils/orgclock.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
+
+// A stored date that is absent reads as the organisation's today: `moment.utc(undefined)` is
+// «now», and «now» is Greece's. `null` stays an invalid date, as it always was.
+function _dateOrToday(value: unknown): moment.Moment {
+  return moment.utc(
+    (value === undefined ? orgNow() : value) as moment.MomentInput
+  );
+}
 
 // Wave-17 B3: compute, for a given target term, whether the running
 // cumulative balance through that term has been settled by a later
@@ -361,7 +370,7 @@ export function toRentData(
       .filter((currentRent: AnyRecord) => {
         if (
           moment.utc(String(currentRent.term), 'YYYYMMDDHH').isSameOrBefore(
-            moment.utc(),
+            orgNow(),
             'month'
           )
         ) {
@@ -413,8 +422,8 @@ export function toOccupantData(inputOccupant: AnyRecord): AnyRecord {
   const occupant: AnyRecord = JSON.parse(JSON.stringify(inputOccupant));
 
   Object.assign(occupant, {
-    beginDate: moment.utc(occupant.beginDate).format('DD/MM/YYYY'),
-    endDate: moment.utc(occupant.endDate).format('DD/MM/YYYY'),
+    beginDate: _dateOrToday(occupant.beginDate).format('DD/MM/YYYY'),
+    endDate: _dateOrToday(occupant.endDate).format('DD/MM/YYYY'),
     frequency: occupant.frequency || 'months',
     street1: occupant.street1 || '',
     street2: occupant.street2 || '',
@@ -469,7 +478,7 @@ export function toOccupantData(inputOccupant: AnyRecord): AnyRecord {
 
   occupant.status = 'inprogress';
   occupant.terminated = false;
-  const currentDate = moment.utc();
+  const currentDate = orgNow();
   const endMoment = moment.utc(
     occupant.terminationDate || occupant.endDate,
     'DD/MM/YYYY'
@@ -623,7 +632,7 @@ export function toProperty(
   inputOccupant?: AnyRecord,
   inputOccupants?: AnyRecord[]
 ): AnyRecord {
-  const currentDate = moment.utc();
+  const currentDate = orgNow();
   let property: AnyRecord = {
     _id: inputProperty._id,
     type: inputProperty.type,
@@ -653,9 +662,9 @@ export function toProperty(
   if (inputOccupant) {
     property = {
       ...property,
-      beginDate: moment.utc(inputOccupant.entryDate).format('DD/MM/YYYY'),
-      endDate: moment.utc(inputOccupant.exitDate).format('DD/MM/YYYY'),
-      lastBusyDay: moment.utc(
+      beginDate: _dateOrToday(inputOccupant.entryDate).format('DD/MM/YYYY'),
+      endDate: _dateOrToday(inputOccupant.exitDate).format('DD/MM/YYYY'),
+      lastBusyDay: _dateOrToday(
         inputOccupant.terminationDate || inputOccupant.endDate
       ).format('DD/MM/YYYY'),
       occupantLabel: inputOccupant.name
@@ -676,8 +685,8 @@ export function toProperty(
       return {
         id: occupant._id,
         name: occupant.name,
-        beginDate: moment.utc(occupant.beginDate).format('DD/MM/YYYY'),
-        endDate: moment.utc(
+        beginDate: _dateOrToday(occupant.beginDate).format('DD/MM/YYYY'),
+        endDate: _dateOrToday(
           occupant.terminationDate || occupant.endDate
         ).format('DD/MM/YYYY')
       };

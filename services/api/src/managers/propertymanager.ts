@@ -22,6 +22,7 @@ import {
 } from '../validators.js';
 import { computeBuildingChargeForProperty } from '../businesslogic/tasks/1_base.js';
 import { refusal } from '../utils/refusal.js';
+import { orgNow } from '../utils/orgclock.js';
 import { _attachTenantGroupsToBuildings } from './occupantmanager.js';
 
 // Surface lower-bound depends on property type. A 0-surface apartment is
@@ -722,7 +723,7 @@ export async function getExpenses(req: Req, res: Res) {
   }
 
   // Default range: past 12 months PLUS the current month (13 entries total).
-  const now = moment.utc().startOf('month');
+  const now = orgNow().startOf('month');
   const defaultTo = Number(now.format('YYYYMMDDHH'));
   const defaultFrom = Number(
     now.clone().subtract(12, 'months').format('YYYYMMDDHH')
