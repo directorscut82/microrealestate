@@ -16,6 +16,14 @@ type Req = ServiceRequest<any, any, any>;
 type Res = ServiceResponse;
 type AnyRecord = Record<string, any>;
 
+// Rows that tie on the figure a list is ordered by keep one order, not the one the database
+// returned them in: the row's name, then its id as text. Plain comparison, not the locale's.
+function _byText(a: unknown, b: unknown): number {
+  const x = a == null ? '' : String(a);
+  const y = b == null ? '' : String(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 // Avoid floating-point drift on aggregated sums (e.g. 6624.399999999999).
 // Round every aggregate result before returning to API consumers.
 function _round(n: number): number {
@@ -470,7 +478,12 @@ export function _computeTopUnpaid(
       }
       return acc;
     }, [])
-    .sort((t1: AnyRecord, t2: AnyRecord) => t2.balance - t1.balance)
+    .sort(
+      (t1: AnyRecord, t2: AnyRecord) =>
+        t2.balance - t1.balance ||
+        _byText(t1.tenant.name, t2.tenant.name) ||
+        _byText(t1.tenant._id, t2.tenant._id)
+    )
     .slice(0, 5);
 }
 
@@ -870,7 +883,12 @@ export async function all(req: Req, res: Res) {
       endDate: t.endDate,
       daysLeft: moment.utc(t.endDate).startOf('day').diff(moment.utc(now).startOf('day'), 'days')
     }))
-    .sort((a: AnyRecord, b: AnyRecord) => a.daysLeft - b.daysLeft);
+    .sort(
+      (a: AnyRecord, b: AnyRecord) =>
+        a.daysLeft - b.daysLeft ||
+        _byText(a.name, b.name) ||
+        _byText(a.tenantId, b.tenantId)
+    );
 
   const CERT_YEARS = 5;
   const CERT_HORIZON_DAYS = 60;
@@ -912,7 +930,12 @@ export async function all(req: Req, res: Res) {
       };
     })
     .filter((c: AnyRecord) => c.daysLeft >= 0 && c.daysLeft <= CERT_HORIZON_DAYS)
-    .sort((a: AnyRecord, b: AnyRecord) => a.daysLeft - b.daysLeft);
+    .sort(
+      (a: AnyRecord, b: AnyRecord) =>
+        a.daysLeft - b.daysLeft ||
+        _byText(a.name, b.name) ||
+        _byText(a.propertyId, b.propertyId)
+    );
 
   res.json({
     overview: overviewWithExpenses,
@@ -1095,7 +1118,14 @@ async function _expensesRollup(
         }))
         .filter((d) => d.owed > 0 || d.paid > 0)
         // largest owed first so the most significant lines lead the tooltip.
-        .sort((a, b2) => b2.owed - a.owed)
+        .sort(
+          (a, b2) =>
+            b2.owed - a.owed ||
+            _byText(a.label, b2.label) ||
+            _byText(a.buildingName, b2.buildingName) ||
+            _byText(a.ownerName, b2.ownerName) ||
+            _byText(a.category, b2.category)
+        )
     }));
   const expensesToDate = expenses.filter((m) => keysToDate.has(m.month));
 
@@ -1559,7 +1589,9 @@ export async function overview(req: Req, res: Res) {
     if (rCost > 0)
       repairCostByBuilding.push({ name: b.name || '', cost: _round(rCost), count: rCount });
   }
-  repairCostByBuilding.sort((a, b2) => b2.cost - a.cost);
+  repairCostByBuilding.sort(
+    (a, b2) => b2.cost - a.cost || _byText(a.name, b2.name)
+  );
 
   // ── Assemble per-building rows (income by _id + owner εκσοδα by _id + net).
   //    Includes a standalone (building-less) row when it carries money so
@@ -1859,12 +1891,12 @@ export async function overview(req: Req, res: Res) {
         netProjected
       };
     })
-    .sort((a, b) => b.income - a.income);
+    .sort((a, b) => b.income - a.income || _byText(a.ownerName, b.ownerName));
 
   const toSortedArr = (m: Map<string, number>) =>
     Array.from(m.entries())
       .map(([label, amount]) => ({ label, amount: _round(amount) }))
-      .sort((a, b) => b.amount - a.amount);
+      .sort((a, b) => b.amount - a.amount || _byText(a.label, b.label));
 
   res.json({
     year,
@@ -1913,10 +1945,12 @@ export async function overview(req: Req, res: Res) {
       byBuilding: perBuilding
         .filter((b) => b.buildingId && b.ownerExpenses > 0)
         .map((b) => ({ label: b.name, amount: b.ownerExpenses }))
-        .sort((a, b) => b.amount - a.amount),
+        .sort((a, b) => b.amount - a.amount || _byText(a.label, b.label)),
       byOwner: toSortedArr(byOwnerRaw)
     },
-    arrears: arrears.sort((a, b) => b.owed - a.owed).slice(0, 10),
+    arrears: arrears
+      .sort((a, b) => b.owed - a.owed || _byText(a.name, b.name))
+      .slice(0, 10),
     repairs: {
       status: repairStatus,
       byBuilding: repairCostByBuilding
