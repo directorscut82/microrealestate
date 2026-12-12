@@ -50,17 +50,18 @@ export async function get(params) {
   // First pass: get ALL the owner's charges (no term filter) so we can expand
   // year-prefixes to concrete terms.
   const all = OwnerStatement.buildOwnerStatement(buildings, ownerKey, []);
+  const allTerms = [...new Set(all.charges.map((c) => c.term))];
   let terms = [];
   if (subTerms.length === 0) {
-    terms = [...new Set(all.charges.map((c) => c.term))];
+    terms = allTerms;
   } else {
-    const allTerms = [...new Set(all.charges.map((c) => c.term))];
     terms = allTerms.filter((t) =>
       subTerms.some((st) => String(t).startsWith(st))
     );
   }
 
-  // Resolve tenant occupancy for the requested terms so the statement drops a
+  // Resolve tenant occupancy for EVERY term of the owner (the previous balance
+  // reads the earlier months too) so the statement drops a
   // stale 'vacant'/'owner-resident' owner row whose unit is actually
   // tenant-occupied — same guard the on-screen breakdown + dashboard apply, so
   // the settlement document never bills the owner for a euro that is also the
@@ -86,7 +87,7 @@ export async function get(params) {
     : [];
   const occupiedKeys = OwnerStatement.occupiedPropertyTermKeys(
     occTenants,
-    terms
+    allTerms
   );
 
   const statement = OwnerStatement.buildOwnerStatement(
@@ -103,6 +104,16 @@ export async function get(params) {
   if (statement.charges.length === 0) {
     throw new Error(`no owner charges for ${ownerKey} in term ${termParam}`);
   }
+
+  // The owner's charges of EVERY month, under the same guard: a page starts
+  // from what the months before it left unpaid, printed or not (so not
+  // `statement`, which holds only the requested ones).
+  const history = OwnerStatement.buildOwnerStatement(
+    buildings,
+    ownerKey,
+    [],
+    occupiedKeys
+  );
 
   // ── Build the landlord block (issuer formatters: locale/currency) exactly
   // like getRentsData does for the receipt. ──
@@ -171,6 +182,12 @@ export async function get(params) {
       const payment = items.reduce((s, c) => s + c.paidAmount, 0);
       const grand = Math.round(subTotal * 100) / 100;
       const paid = Math.round(payment * 100) / 100;
+      // still unpaid for the months before this one, as the «Ιδιοκτήτες» list nets it
+      const previous = OwnerStatement.ownerOutstandingBefore(
+        history.charges,
+        term
+      );
+      const payable = Math.round((grand + previous) * 100) / 100;
       return {
         term,
         period: term,
@@ -189,12 +206,13 @@ export async function get(params) {
         total: {
           subTotal: grand,
           vat: 0,
-          balance: 0,
-          invoiceGrandTotal: grand,
+          balance: previous,
+          invoiceGrandTotal: payable,
           payment: paid,
-          // newBalance > 0 → still payable; < 0 → credit. Owner owes (grand −
-          // paid); a settled month nets to 0.
-          newBalance: Math.round((grand - paid) * 100) / 100
+          // newBalance > 0 → still payable; < 0 → credit. Owner owes (payable −
+          // paid): this month's charges plus the previous balance, less what is
+          // paid; a month paid in full with nothing owed before it nets to 0.
+          newBalance: Math.round((payable - paid) * 100) / 100
         }
       };
     });

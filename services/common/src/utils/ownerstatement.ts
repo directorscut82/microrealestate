@@ -647,7 +647,10 @@ export function buildOwnerStatement(
         ? propertyOwnerArr.get(pid as string)!
         : buildingOwnerArr.get(bid) || [];
       const slices = ownerSlicesOf(sliceOwners, amount);
-      const mySlice = slices.find((sl: any) => sl.ownerKey === ownerKey);
+      // An owner named twice in a unit (the form saves «Προσθήκη συνιδιοκτήτη» under the
+      // same name and ΑΦΜ) holds several slices of one row: his share is their SUM, as
+      // _aggregateOwners adds them up. His payments are credited ONCE, on the one line.
+      const mySlices = slices.filter((sl: any) => sl.ownerKey === ownerKey);
       const identifiedSliceTotal = _round(
         slices.reduce(
           (s: number, sl: any) => s + (sl.ownerKey ? sl.amount : 0),
@@ -747,21 +750,28 @@ export function buildOwnerStatement(
           ? _round(taggedPaidByKey.get(ownerKey) || 0)
           : _round(paidAmount); // full recorded; outstanding floors ≥0
       } else {
-        if (!mySlice) continue; // ownerKey is not an identified owner of this row
-        billed = _round(mySlice.amount);
+        if (mySlices.length === 0) continue; // ownerKey is not an identified owner of this row
+        billed = _round(
+          mySlices.reduce((s: number, sl: any) => s + sl.amount, 0)
+        );
         if (useTaggedPaidForSlices) {
           paidShare = _round(taggedPaidByKey.get(ownerKey) || 0);
         } else if (src === 'credit') {
           // amount 0 → split the preserved payment by ownership %.
           const creditSlices = ownerSlicesOf(sliceOwners, paidAmount);
-          const myCredit = creditSlices.find(
-            (sl: any) => sl.ownerKey === ownerKey
+          paidShare = _round(
+            creditSlices
+              .filter((sl: any) => sl.ownerKey === ownerKey)
+              .reduce((s: number, sl: any) => s + sl.amount, 0)
           );
-          paidShare = _round(myCredit ? myCredit.amount : 0);
         } else {
           paidShare =
             amount > 0
-              ? _round(paidAmount * (mySlice.amount / amount))
+              ? mySlices.reduce(
+                  (s: number, sl: any) =>
+                    _round(s + _round(paidAmount * (sl.amount / amount))),
+                  0
+                )
               : 0;
         }
       }
@@ -835,4 +845,30 @@ export function buildOwnerStatement(
   }
 
   return { owner: ownerIdentity, charges, totals };
+}
+
+// What the owner still owes for the months BEFORE `term` — the «Προηγούμενο υπόλοιπο» of that
+// month's page of the statement. `charges` are the owner's charges of EVERY term, as
+// buildOwnerStatement returns them with no term filter and the occupancy guard: a month that is
+// not printed counts, and so does one to come. The netting is netOwnerChargeOutstanding over the
+// whole list, the call _aggregateOwners makes for the «Ιδιοκτήτες» list's «Οφειλές», so a row
+// paid above its amount counts 0 here as there. A sum of max(0, amount − paid) by rows would read
+// a phantom debt beside a cancelled-and-restored obligation's credit.
+// So where a row was paid more than its amount the statement follows the list: the surplus is NOT
+// carried to later months (only its own month's page nets it, against that page's other rows, so
+// it may print «Πιστωτικό υπόλοιπο»), and a page that itself holds such a row ends below the list's
+// figure by that surplus.
+// An owner named twice in a unit is billed the sum of his slices and credited his payments once;
+// for a PARTIAL tagged payment the list differs there (it credits it to every slice: known, reported).
+export function ownerOutstandingBefore(
+  charges: Parameters<typeof netOwnerChargeOutstanding>[0],
+  term: number
+): number {
+  const netted = netOwnerChargeOutstanding(charges);
+  let sum = 0;
+  charges.forEach((c, i) => {
+    // an unreadable term is no month before any other
+    if (Number(c.term) < term) sum = _round(sum + (netted.get(i) ?? 0));
+  });
+  return sum;
 }
