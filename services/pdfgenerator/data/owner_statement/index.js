@@ -1,6 +1,7 @@
 import { Collections, OwnerStatement, Service, logger } from '@microrealestate/common';
 import fileUrl from 'file-url';
 import moment from 'moment';
+import { orgNow } from '../orgnow.js';
 import path from 'path';
 
 // Owner expense statement (Εκκαθαριστικό εξόδων ιδιοκτήτη) — the OWNER twin of
@@ -160,7 +161,7 @@ export async function get(params) {
     byTerm.set(c.term, arr);
   }
 
-  const today = moment();
+  const today = orgNow();
   const sections = [...byTerm.keys()]
     .sort((a, b) => a - b)
     .map((term) => {

@@ -1,6 +1,7 @@
 import * as utils from '../index.js';
 import fileUrl from 'file-url';
 import moment from 'moment';
+import { orgNow } from '../orgnow.js';
 import path from 'path';
 import { Service } from '@microrealestate/common';
 
@@ -14,7 +15,7 @@ export async function get(params, documentId = 'invoice') {
     );
   }
 
-  let momentToday = moment();
+  let momentToday = orgNow();
   data.tenant.rents.forEach((rent) => {
     const momentTerm = moment(rent.term, 'YYYYMMDDHH');
     const endOfTerm = momentTerm.endOf(data.tenant.contract.lease.timeRange);

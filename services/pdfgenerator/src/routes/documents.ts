@@ -14,6 +14,7 @@ import fs from 'fs-extra';
 import Handlebars from 'handlebars';
 import moment from 'moment';
 import multer from 'multer';
+import { orgNow } from '../../data/orgnow.js';
 import path from 'path';
 import { sanitize } from '../utils/index.js';
 import uploadMiddleware from '../utils/uploadmiddelware.js';
@@ -139,7 +140,7 @@ async function _getTemplateValues(organization: any, tenantId: string, leaseId: 
     : null;
 
   moment.locale(organization.locale);
-  const today = moment();
+  const today = orgNow();
   const templateValues = {
     current: {
       date: today.format('LL'),

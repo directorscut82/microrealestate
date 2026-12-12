@@ -7,8 +7,10 @@
  * ledger's current term for terms that are calendar days — days, weeks, months, years; an
  * hourly term stays on the UTC hour — payment and charge dates, the owner-charge months, the
  * end of an expense) take their «now» from here; the api wraps it as a UTC moment
- * (`services/api/src/utils/orgclock.ts`). The other clock reads — receipt dates, the notice
- * key, the figures, documents and screens — are not converted yet and follow in later parts.
+ * (`services/api/src/utils/orgclock.ts`). So do the api's figures and read paths and the date
+ * a document prints (the PDF service wraps it in `services/pdfgenerator/data/orgnow.js`). Not
+ * converted yet: the notice jobs' windows, the web server's redirect month and four refusals
+ * of the api (certificate date, type change, payment date).
  *
  * `common` has NO moment dependency — three images build it without moment installed — so
  * this gives the fields and nothing else. A zone `Intl` does not know throws (RangeError);
