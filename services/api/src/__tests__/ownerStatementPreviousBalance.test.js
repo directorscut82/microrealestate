@@ -701,7 +701,7 @@ describe('an owner named twice in one unit', () => {
     expect(ledgerOf(KEY, DEC).totalOutstanding).toBe(both.totals.outstanding);
   });
 
-  it('paid in full through the payment window (the request that auto-spreads 60 over his two lines of November): the pages and the list agree', async () => {
+  it('paid in full through the payment window (the request that auto-spreads 60 over his line of November): the pages and the list agree', async () => {
     const live = liveBuilding([row(NOV, 100), row(DEC, 100)], unit());
     const find = Collections.Building.find;
     Collections.Building.find = () => {
@@ -722,10 +722,10 @@ describe('an owner named twice in one unit', () => {
       Collections.Building.find = find;
     }
     buildings = [live.toObject()];
-    // two payments, 50 and 10, both tagged with A: counted once
+    // one payment of 60 on the row, tagged with A
     expect(
       buildings[0].ownerMonthlyExpenses[0].payments.map((x) => x.amount)
-    ).toEqual([50, 10]);
+    ).toEqual([60]);
     const pages = await pagesOf('2026');
     expect(pages.map((p) => lines(p))).toEqual([
       [60, 0, 60, 60, 0],
@@ -777,42 +777,29 @@ describe('an owner named twice in one unit', () => {
     expect(ledgerOf(KEY, DEC).totalOutstanding).toBe(100);
   });
 
-  // PINNED: the list credits a tagged payment IN FULL to every slice of an owner named twice
-  // (ownermanager.ts, the multi-owner branch: slicePaidRaw = taggedPaidByKey.get(sliceKey)).
-  // The statement credits it once, as the cash that was recorded. They agree for no payment and
-  // for a full one; for a PARTIAL one they cannot. When the list is corrected these fail.
+  // A tagged payment is credited to its payer ONCE, however many slices he holds of the row (the
+  // list merges them, ownermanager.ts), as the statement credits it: the list and the pages agree
+  // for a PARTIAL payment too. (They were pinned apart while the list credited it to every slice.)
   describe.each([
-    // tagged total T, what the list owes of November's 60, what the statement owes
-    [50, 0, 10],
-    [30, 20, 30],
-    [5, 50, 55]
-  ])(
-    'a PARTIAL tagged payment of %s on his row',
-    (tagged, listNovember, statementNovember) => {
-      it('the statement owes billed − paid once; the list differs by its double credit', async () => {
-        buildings = [
-          building([row(NOV, 100, [cash(tagged)]), row(DEC, 100)], unit())
-        ];
-        const pages = await pagesOf('2026');
-        expect(pages.map((p) => lines(p))).toEqual([
-          [60, 0, 60, tagged, statementNovember],
-          [
-            60,
-            statementNovember,
-            60 + statementNovember,
-            0,
-            60 + statementNovember
-          ]
-        ]);
-        const list = ledgerOf(KEY, DEC);
-        expect(list.totalOutstanding).toBe(listNovember + 60);
-        // the pinned difference: what the list leaves out of what A owes
-        expect(pages[1].newBalance - list.totalOutstanding).toBe(
-          statementNovember - listNovember
-        );
-      });
-    }
-  );
+    // tagged total T, what the list and the statement owe of November's 60
+    [50, 10],
+    [30, 30],
+    [5, 55]
+  ])('a PARTIAL tagged payment of %s on his row', (tagged, owedNovember) => {
+    it('the list owes what the statement owes: billed − paid, his payment counted once', async () => {
+      buildings = [
+        building([row(NOV, 100, [cash(tagged)]), row(DEC, 100)], unit())
+      ];
+      const pages = await pagesOf('2026');
+      expect(pages.map((p) => lines(p))).toEqual([
+        [60, 0, 60, tagged, owedNovember],
+        [60, owedNovember, 60 + owedNovember, 0, 60 + owedNovember]
+      ]);
+      const list = ledgerOf(KEY, DEC);
+      expect(list.totalOutstanding).toBe(owedNovember + 60);
+      expect(pages[1].newBalance).toBe(list.totalOutstanding);
+    });
+  });
 });
 
 // ── 5. random organisations: the list's figure, page by page ──────────────────────────
@@ -998,6 +985,25 @@ function randomOrg(seed) {
   };
 }
 
+/**
+ * The cash of a row among its parties by share, to the cent, worked out here on its own (a model of
+ * what OwnerStatement.divideByShare does): each part is rounded down in whole cents, the cents left
+ * go to the largest remainders, a tie to the party that comes first.
+ */
+function byShareToTheCent(cash, amounts, rowAmount) {
+  const cents = Math.round(cash * 100);
+  const row = Math.round(rowAmount * 100);
+  const cs = amounts.map((x) => Math.round(x * 100));
+  const parts = cs.map((x) => Math.floor((cents * x) / row));
+  const remainders = cs.map((x) => (cents * x) % row);
+  const left = cents - parts.reduce((sum, x) => sum + x, 0);
+  cs.map((_x, i) => i)
+    .sort((i, j) => remainders[j] - remainders[i] || i - j)
+    .slice(0, left)
+    .forEach((i) => parts[i]++);
+  return parts.map((x) => x / 100);
+}
+
 describe('random organisations', () => {
   it('on every page the previous balance is what the list nets for the months before it; the last page of the months that have come is the list’s figure', async () => {
     const seen = {
@@ -1012,8 +1018,7 @@ describe('random organisations', () => {
       dupNone: 0,
       dupUntagged: 0,
       dupFull: 0,
-      dupPartial: 0,
-      lastDupGap: 0
+      dupPartial: 0
     };
     for (let seed = 1; seed <= 320; seed++) {
       const org = randomOrg(seed);
@@ -1056,27 +1061,34 @@ describe('random organisations', () => {
           unguarded.get(agg.ownerKey).totalOutstanding !== agg.totalOutstanding
         )
           seen.stale++;
-        // An owner named twice in a unit has several charges of ONE stored row on the list. The
-        // statement bills the sum and credits the payments once; they agree except for a PARTIAL
-        // payment tagged with who paid, which the list credits in full to every slice (pinned).
-        const gaps = []; // { term, gap } where gap = what the list owes less what the statement owes
+        // An owner named twice in a unit has ONE line of a stored row on the list: billed the sum
+        // of his slices, his payments credited once, as on the statement. What the list owes of such
+        // a row is what the statement owes of it.
         const byRow = new Map();
         for (const c of agg.charges) {
           if (!byRow.has(c.ownerExpenseId)) byRow.set(c.ownerExpenseId, []);
           byRow.get(c.ownerExpenseId).push(c);
         }
         for (const group of byRow.values()) {
-          if (group.length < 2) continue;
+          expect(group).toHaveLength(1);
           const b = buildings.find(
             (x) => String(x._id) === group[0].buildingId
           );
           const raw = b.ownerMonthlyExpenses.find(
             (r) => String(r._id) === group[0].ownerExpenseId
           );
+          // named twice: the row's unit holds two or more slices of this owner
+          const unit = b.units.find((u) => u.propertyId === raw.propertyId);
+          const mySlices = unit
+            ? OwnerStatement.ownerSlicesOf(unit.owners, raw.amount).filter(
+                (s) => s.ownerKey === agg.ownerKey
+              )
+            : [];
+          if (mySlices.length < 2) continue;
           const cash = raw.payments || [];
           const total = r2(cash.reduce((sum, x) => sum + x.amount, 0));
-          const billed = r2(group.reduce((sum, c) => sum + c.amount, 0));
-          const listOwes = r2(group.reduce((sum, c) => sum + c.outstanding, 0));
+          const billed = r2(mySlices.reduce((sum, s) => sum + s.amount, 0));
+          const listOwes = group[0].outstanding;
           const mine = r2(
             cash
               .filter((x) => x.ownerKey === agg.ownerKey)
@@ -1087,41 +1099,33 @@ describe('random organisations', () => {
             stOwes = raw.paid === true ? 0 : billed;
             seen.dupNone++;
           } else if (cash.every((x) => !x.ownerKey)) {
-            // by the share of each slice, to the cent
-            const paid = group.reduce(
-              (sum, c) => r2(sum + r2(total * (c.amount / raw.amount))),
+            // by the share of each slice, to the cent: the row's cash is divided among ALL its parties
+            // (the rest bucket too) and the parts add up to the cash by largest remainders
+            const parties = OwnerStatement.ownerSlicesOf(
+              unit.owners,
+              raw.amount
+            );
+            const parts = byShareToTheCent(
+              total,
+              parties.map((s) => s.amount),
+              raw.amount
+            );
+            const paid = parties.reduce(
+              (sum, s, i) =>
+                s.ownerKey === agg.ownerKey ? r2(sum + parts[i]) : sum,
               0
             );
             stOwes = Math.max(0, r2(billed - paid));
             seen.dupUntagged++;
           } else {
             expect(cash.every((x) => x.ownerKey)).toBe(true);
+            // his tagged payments, counted once: a partial one included
             stOwes = Math.max(0, r2(billed - mine));
-            // the list: every slice is credited A's whole tagged total
-            expect(listOwes).toBe(
-              r2(
-                group.reduce(
-                  (sum, c) => sum + Math.max(0, r2(c.amount - mine)),
-                  0
-                )
-              )
-            );
             if (mine > 0.005 && mine < billed - 0.005) seen.dupPartial++;
             else seen.dupFull++;
           }
-          const gap = r2(listOwes - stOwes);
-          const partial =
-            mine > 0.005 &&
-            mine < billed - 0.005 &&
-            cash.every((x) => x.ownerKey);
-          if (partial) expect(gap).toBeLessThan(0);
-          else expect(gap).toBe(0);
-          gaps.push({ term: group[0].term, gap });
+          expect(listOwes).toBe(stOwes);
         }
-        const gapBefore = (term) =>
-          r2(
-            gaps.filter((g) => g.term < term).reduce((sum, g) => sum + g.gap, 0)
-          );
         // the ledger's netted outstanding, month by month
         const ledgerBefore = (term) =>
           r2(
@@ -1131,7 +1135,7 @@ describe('random organisations', () => {
           );
         for (const p of pages) {
           seen.pages++;
-          expect(p.balance).toBe(r2(ledgerBefore(p.term) - gapBefore(p.term)));
+          expect(p.balance).toBe(ledgerBefore(p.term));
           expect(p.invoiceGrandTotal).toBe(r2(p.subTotal + p.balance));
           expect(p.newBalance).toBe(r2(p.invoiceGrandTotal - p.payment));
         }
@@ -1150,24 +1154,10 @@ describe('random organisations', () => {
             .filter((c) => c.term === last.term)
             .reduce((s, c) => s + c.outstanding, 0)
         );
-        // …less what the list under-reports for an owner named twice (a partial tagged payment)
-        const pageGap = r2(
-          gaps
-            .filter((g) => g.term === last.term)
-            .reduce((sum, g) => sum + g.gap, 0)
-        );
-        const surplus = r2(
-          pageOutstanding - pageGap - r2(last.subTotal - last.payment)
-        );
-        const totalGap = r2(gapBefore(last.term) + pageGap);
-        if (totalGap < 0) seen.lastDupGap++;
-        if (surplus === 0 && totalGap === 0) {
+        const surplus = r2(pageOutstanding - r2(last.subTotal - last.payment));
+        if (surplus === 0) {
           seen.lastEqual++;
           expect(last.newBalance).toBe(list);
-        } else if (surplus === 0) {
-          // only the list's double credit: the statement owes MORE than the list says
-          expect(last.newBalance).toBe(r2(list - totalGap));
-          expect(last.newBalance).toBeGreaterThan(list);
         } else {
           seen.lastBelow++;
           expect(surplus).toBeGreaterThan(0);
@@ -1177,7 +1167,7 @@ describe('random organisations', () => {
               (c) => c.term === last.term && c.paidAmount > c.amount + 0.004
             )
           ).toBe(true);
-          expect(last.newBalance).toBe(r2(list - surplus - totalGap));
+          expect(last.newBalance).toBe(r2(list - surplus));
         }
       }
     }
@@ -1195,6 +1185,5 @@ describe('random organisations', () => {
     expect(seen.dupUntagged).toBeGreaterThan(20);
     expect(seen.dupFull).toBeGreaterThan(20);
     expect(seen.dupPartial).toBeGreaterThan(20);
-    expect(seen.lastDupGap).toBeGreaterThan(5);
   }, 120000);
 });

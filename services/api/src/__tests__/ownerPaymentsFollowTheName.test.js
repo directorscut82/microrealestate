@@ -36,6 +36,7 @@ import {
   renamePerson,
   renamedNameOf
 } from './fixtures/ownerRandomWorld.js';
+import { duplicateApartments, onFallbackPath, rowsWithout } from './fixtures/ownerRowsHarness.js';
 
 const say = (line) => process.stdout.write(`[ownerPaymentsFollowTheName] ${line}\n`);
 const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -448,7 +449,15 @@ describe("correcting only the NAME of an owner who has an ΑΦΜ changes nobody'
 });
 
 // ── (b) one world: the current readers against the copies of nas ──────────────────────────────
-function nasCase(world, index) {
+// OV1: the rows this order answers differently from nas are left out of the comparison, with the rest of
+// their obligation, for BOTH readers: the rows of an apartment that names an owner twice (ONE line for him on
+// the list since that order; nas has one per entry). `committed` reads the whole world. They are compared
+// with the copy of d0edd109 (fixtures/*.rk.ts) by ownerNamedTwiceOnTheList.test.js.
+function leftOut(world) {
+  const twice = duplicateApartments(world.buildings);
+  return rowsWithout(world.buildings, (_b, r) => twice.has(r.propertyId));
+}
+function nasCase(world, index, K) {
   const ctx = caseContext(world);
   const R = ctx.more;
   const B = world.buildings;
@@ -457,8 +466,8 @@ function nasCase(world, index) {
   const sameMap = (m1, m2) => isDeepStrictEqual(m1, m2) && isDeepStrictEqual([...m1.keys()], [...m2.keys()]);
   // the list is asked all-time with no occupancy, or with occupiedKeys, a year and a month, in turn
   const [occ, year, upTo] = index % 2 ? [ctx.occ, ctx.year, ctx.upToTerm] : [new Set(), undefined, undefined];
-  const mn = CURRENT.aggregate(B, occ, year, undefined, upTo);
-  const first = NAS.aggregate(B, occ, year, undefined, upTo);
+  const mn = CURRENT.aggregate(K, occ, year, undefined, upTo);
+  const first = NAS.aggregate(K, occ, year, undefined, upTo);
   if (!sameMap(mn, first)) note('aggregate', `year ${year} upTo ${upTo}: ${firstDiff(mn, first)}`);
   const aggKeys = [...first.keys()];
   const tags = [
@@ -468,11 +477,11 @@ function nasCase(world, index) {
   const stmtKeys = [...new Set([...aggKeys, `loipoi:b:${B[0]._id}`, ...R.shuffle(tags).slice(0, 1)])];
   // the ways to ask, in turn: terms [] or one term, occupiedKeys omitted or given (and 'none')
   const ways = [
-    (impl, k) => impl.statement(B, k, []),
-    (impl, k) => impl.statement(B, k, [ctx.term], ctx.occ),
-    (impl, k) => impl.statement(B, k, [ctx.term]),
-    (impl, k) => impl.statement(B, k, [], ctx.occ),
-    (impl, k) => impl.statement(B, k, [ctx.term], ctx.occ, 'none')
+    (impl, k) => impl.statement(K, k, []),
+    (impl, k) => impl.statement(K, k, [ctx.term], ctx.occ),
+    (impl, k) => impl.statement(K, k, [ctx.term]),
+    (impl, k) => impl.statement(K, k, [], ctx.occ),
+    (impl, k) => impl.statement(K, k, [ctx.term], ctx.occ, 'none')
   ];
   for (let i = 0; i < stmtKeys.length; i++) {
     const way = (index + i) % ways.length;
@@ -486,8 +495,8 @@ function nasCase(world, index) {
   }
   {
     const i = R.int(0, B.length - 1);
-    const xn = barOf(CURRENT, B[i], ctx.occ, ctx.barYear, ctx.barTerm);
-    const xr = barOf(NAS, B[i], ctx.occ, ctx.barYear, ctx.barTerm);
+    const xn = barOf(CURRENT, K[i], ctx.occ, ctx.barYear, ctx.barTerm);
+    const xr = barOf(NAS, K[i], ctx.occ, ctx.barYear, ctx.barTerm);
     if (!isDeepStrictEqual(xn, xr)) note('bar', `building ${i}: ${firstDiff(xn, xr)}`);
   }
   committedLoop: for (const k of [...aggKeys.filter((x) => !isLoipoi(x)), ...tags.slice(0, 3)]) {
@@ -513,6 +522,7 @@ describe('where no tag resolves, every answer equals the code on nas', () => {
       const failures = [];
       let differing = 0;
       let resolvable = 0;
+      const left = { lostRows: 0, removed: 0, compared: 0, fallbackKept: 0 };
       const byReader = {};
       const started = Date.now();
       for (let i = 0; i < PER_FAMILY; i++) {
@@ -532,7 +542,12 @@ describe('where no tag resolves, every answer equals the code on nas', () => {
         for (const [k, v] of Object.entries(world.meta.shapes)) stats.shapes[k] = (stats.shapes[k] || 0) + v;
         for (const [k, v] of Object.entries(world.meta.flavors)) stats.flavors[k] = (stats.flavors[k] || 0) + v;
         for (const m of world.meta.mutations) stats.mutations[m] = (stats.mutations[m] || 0) + 1;
-        const diffs = nasCase(world, i);
+        const out = leftOut(world);
+        if (out.removed) left.lostRows++;
+        left.removed += out.removed;
+        if (out.buildings.some((b) => b.ownerMonthlyExpenses.length)) left.compared++;
+        for (const b of out.buildings) for (const r of b.ownerMonthlyExpenses) if (onFallbackPath(b, r)) left.fallbackKept++;
+        const diffs = nasCase(world, i, out.buildings);
         if (diffs.length) {
           differing++;
           for (const d of diffs) byReader[d.reader] = (byReader[d.reader] || 0) + 1;
@@ -542,10 +557,15 @@ describe('where no tag resolves, every answer equals the code on nas', () => {
         }
       }
       say(
-        `${family}: ${PER_FAMILY} worlds in ${((Date.now() - started) / 1000).toFixed(1)} s, ${differing} differ from nas ${JSON.stringify(byReader)}`
+        `${family}: ${PER_FAMILY} worlds in ${((Date.now() - started) / 1000).toFixed(1)} s, ${differing} differ from nas ${JSON.stringify(byReader)}; left out: worlds that lost rows ${left.lostRows}, rows removed ${left.removed}, worlds compared with a row left ${left.compared}, kept cash-bearing fallback rows ${left.fallbackKept}`
       );
       expect(resolvable).toBe(0); // the harness: this family holds no tag the fix could resolve
       expect(failures).toEqual([]);
+      // OV1: the rows left out are visible and cannot quietly grow; «no tag resolves» is still exercised
+      expect(left.lostRows).toBeGreaterThan(0);
+      expect(left.removed).toBeGreaterThan(0);
+      expect(left.compared).toBeGreaterThanOrEqual(0.6 * PER_FAMILY);
+      expect(left.fallbackKept).toBeGreaterThan(0);
     }, SLOW);
   }
 

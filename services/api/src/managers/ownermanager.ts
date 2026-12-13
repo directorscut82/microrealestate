@@ -686,9 +686,13 @@ export function _aggregateOwners(
       // ownerKey-independent and always conserves the money. Require that ALL
       // tagged money maps to a current slice; otherwise fall back to the
       // lossless proportional path. Invariant: Σ slicePaid === paidAmount.
-      const matchedTagged = slices.reduce(
-        (s: number, sl: any) =>
-          _round(s + (sl.ownerKey ? taggedPaidByKey.get(sl.ownerKey) || 0 : 0)),
+      // Each DISTINCT owner counts once: one named twice holds several slices, but
+      // what he paid is the same euros.
+      const matchedTagged = Array.from(
+        new Set(slices.map((sl: any) => sl.ownerKey))
+      ).reduce(
+        (s: number, k: string) =>
+          _round(s + (k ? taggedPaidByKey.get(k) || 0 : 0)),
         0
       );
       const useTaggedPaidForSlices =
@@ -854,6 +858,33 @@ export function _aggregateOwners(
             }
           }
         }
+        // An owner named twice in a unit (the form saves «Προσθήκη συνιδιοκτήτη» under the same
+        // name and ΑΦΜ) holds several slices of this ONE row: one line, billed their sum, his
+        // payments credited once — as buildOwnerStatement does on his statement.
+        const linedKeys = new Set<string>();
+        // Where an owner is named twice and the payer cannot be told (no tag matches a slice, or none
+        // is tagged), the row's cash is divided among its parties by share, to the cent: the same as
+        // buildOwnerStatement (null: any other row keeps its per-slice parts). A credit row has no
+        // billed amount to divide by: its cash is divided by the shares OF THE CASH, and the unnamed
+        // remainder has no line there.
+        const creditRow =
+          !(charge.amount > 0) && charge.source === 'credit' && !!creditPaidSlices;
+        const cashParts = OwnerStatement.cashPartsOfRow(
+          paidAmount,
+          creditRow ? creditPaidSlices! : slices,
+          sliceFromUnit && !creditRow
+        );
+        if (creditRow && cashParts) {
+          creditPaidByKey.clear();
+          creditPaidSlices!.forEach((s, i) => {
+            if (s.ownerKey) {
+              creditPaidByKey.set(
+                s.ownerKey,
+                _round((creditPaidByKey.get(s.ownerKey) || 0) + cashParts[i])
+              );
+            }
+          });
+        }
         for (const slice of slices) {
           // Resolve which ownerKey this slice belongs to by the slice's OWN
           // ownerKey (ownerSlicesOf populates it distinctly per owner). Step-7
@@ -888,7 +919,11 @@ export function _aggregateOwners(
                   : null
               );
               // flag-lifted → the un-named remainder is settled too.
-              const restPaid = flagLifted ? restAmt : 0;
+              const restPaid = flagLifted
+                ? restAmt
+                : cashParts && !useTaggedPaidForSlices
+                  ? cashParts[slices.indexOf(slice)]
+                  : 0;
               const restCharge: OwnerCharge = {
                 ...charge,
                 amount: restAmt,
@@ -914,10 +949,15 @@ export function _aggregateOwners(
           const sliceKey = slice.ownerKey || null;
           const agg = sliceKey ? owners.get(sliceKey) : null;
           if (!agg) continue;
+          if (linedKeys.has(sliceKey!)) continue;
+          linedKeys.add(sliceKey!);
+          const mine = slices.filter((sl: any) => sl.ownerKey === sliceKey);
           // Use the slice's EXACT carrier-corrected euro (ownerSlicesOf already
           // makes Σ slice.amount === charge.amount), NOT percentage*amount —
           // Step-7 BROKEN 3 (rounded display % drifts).
-          const sliceAmount = _round(slice.amount);
+          const sliceAmount = _round(
+            mine.reduce((s: number, sl: any) => s + sl.amount, 0)
+          );
           // slicePaid is the round-ONCE header figure; the per-payment shares
           // below are apportioned to sum to EXACTLY this (Step-7 BROKEN 1/4/7:
           // round-of-sum header vs sum-of-rounds grid disagreed). Ratio uses the
@@ -936,7 +976,13 @@ export function _aggregateOwners(
           const slicePaidRaw = useTaggedPaidForSlices
             ? _round(taggedPaidByKey.get(sliceKey || '') || 0)
             : charge.amount > 0
-              ? _round(paidAmount * (sliceAmount / charge.amount))
+              ? cashParts
+                ? mine.reduce(
+                    (s: number, sl: any) =>
+                      _round(s + cashParts[slices.indexOf(sl)]),
+                    0
+                  )
+                : _round(paidAmount * (sliceAmount / charge.amount))
               : charge.source === 'credit'
                 ? creditPaidByKey.get(sliceKey || '') || 0
                 : 0;

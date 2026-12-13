@@ -451,6 +451,61 @@ export function ownerSlicesOf(
   });
 }
 
+// Divide the cash recorded on a row among its parties by their shares of the charge, to the cent:
+// each part is rounded DOWN to the cent and the cents left go one by one to the largest remainders,
+// a tie to the party that comes first, so the parts add up to the cash exactly. All in integer cents
+// (BigInt: no float anywhere in the remainders, so a true tie is a tie).
+export function divideByShare(cash: number, shares: number[]): number[] {
+  const weights = shares.map((s) =>
+    BigInt(Math.max(0, Math.round((Number(s) || 0) * 100)))
+  );
+  const total = weights.reduce((s, w) => s + w, BigInt(0));
+  const cents = Math.round((Number(cash) || 0) * 100);
+  if (cents === 0 || total <= BigInt(0)) return shares.map(() => 0);
+  const whole = BigInt(Math.abs(cents));
+  const parts = weights.map((w) => (whole * w) / total);
+  const remainders = weights.map((w) => (whole * w) % total);
+  let left = Number(whole - parts.reduce((s, p) => s + p, BigInt(0)));
+  const byRemainder = remainders
+    .map((_r, i) => i)
+    .sort((a, b) =>
+      remainders[b] > remainders[a]
+        ? 1
+        : remainders[b] < remainders[a]
+          ? -1
+          : a - b
+    );
+  for (const i of byRemainder) {
+    if (left <= 0) break;
+    parts[i] += BigInt(1);
+    left -= 1;
+  }
+  return parts.map((p) =>
+    p === BigInt(0) ? 0 : (Math.sign(cents) * Number(p)) / 100
+  );
+}
+
+// How the cash of a row is divided where an owner is named in more than one slice of it (the rows the
+// merge of his slices is about): among the parties that have a LINE, by share — the named slices, and
+// the rest bucket only where it has a line of its own (`restHasLine`: an apartment's row, not a credit
+// row, not a building-wide row). `slices` carry the shares: the row's own slices, or for a credit row
+// (charge 0) the slices of the cash itself. Null for every other row: those keep the per-slice
+// arithmetic they always had.
+export function cashPartsOfRow(
+  cash: number,
+  slices: { ownerKey: string; amount: number; isRest?: boolean }[],
+  restHasLine: boolean
+): number[] | null {
+  const named = slices.filter((sl) => sl.ownerKey).map((sl) => sl.ownerKey);
+  if (new Set(named).size === named.length) return null;
+  return divideByShare(
+    cash,
+    slices.map((sl) =>
+      sl.isRest && !(restHasLine && sl.amount > 0.005) ? 0 : sl.amount
+    )
+  );
+}
+
 // ── ΛΟΙΠΟΙ (unnamed co-owner) placeholder identity ─────────────────────────
 // ownerSlicesOf appends a SYNTHETIC `isRest` slice for a co-ownership remainder
 // that has NO name/taxId in the data (a declared co-owner the landlord hasn't
@@ -712,9 +767,45 @@ export function buildOwnerStatement(
           0
         )
       );
+      // C2 TAGGED-PAYMENT attribution — MUST mirror ownermanager._aggregateOwners
+      // (Step-7 r2 #1/#4): a payment recorded by a specific owner carries that
+      // owner's ownerKey, so each co-owner is credited ONLY their own tagged
+      // καταβολές. A purely proportional split would tell a non-paying co-owner
+      // they are PAID (and the paying one over-paid) — the legal PDF would then
+      // contradict the on-screen ledger. Fall back to proportional only for
+      // legacy untagged rows.
+      // A tag whose payer's name was corrected since is read as the current owner with the same
+      // ΑΦΜ (resolveOwnerTag, against this row's owner set).
+      const { byKey: taggedPaidByKey, total: taggedPaid } =
+        taggedPaymentsByOwner(payments, keys);
+      const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
+      // Each DISTINCT owner counts once: one named twice holds several slices, but
+      // what he paid is the same euros.
+      const matchedTagged = Array.from(
+        new Set(slices.map((sl: any) => sl.ownerKey))
+      ).reduce(
+        (s: number, k: string) =>
+          _round(s + (k ? taggedPaidByKey.get(k) || 0 : 0)),
+        0
+      );
+      const useTaggedPaidForSlices =
+        useTaggedPaid && matchedTagged >= taggedPaid - 0.005;
+      // Where an owner is named twice and the payer cannot be told (no tag matches a slice, or none
+      // is tagged), the row's cash is divided among its parties by share, to the cent: the same as
+      // _aggregateOwners (null: any other row keeps its per-slice parts). A credit row has no billed
+      // amount to divide by: its cash is divided by the shares OF THE CASH, and the unnamed remainder
+      // has no line there.
+      const creditSlices =
+        src === 'credit' ? ownerSlicesOf(sliceOwners, paidAmount) : null;
+      const cashParts = cashPartsOfRow(
+        paidAmount,
+        creditSlices || slices,
+        sliceFromUnit && !creditSlices
+      );
       // ΛΟΙΠΟΙ statement: when the requested ownerKey is the per-unit unnamed-
       // remainder placeholder, this row contributes ONLY its rest slice (the
-      // un-named co-owner's share), unpaid — mirroring _aggregateOwners so the
+      // un-named co-owner's share), unpaid unless the row's cash is divided by
+      // share — mirroring _aggregateOwners so the
       // statement PDF reconciles with the ledger to the cent. A recorded
       // καταβολή on the row is a NAMED owner's and is credited on THEIR
       // statement, never here. Short-circuits the named-owner billing below.
@@ -730,7 +821,14 @@ export function buildOwnerStatement(
         const rest = slices.find((sl: any) => sl.isRest && sl.amount > 0.005);
         if (!rest) continue;
         const restAmt = _round(rest.amount);
-        const restPaid = flagLifted ? restAmt : 0;
+        // …and its part of the cash where the row is divided by share (not where the payers are known)
+        const restPaid = flagLifted
+          ? restAmt
+          : cashParts &&
+              !(keys.length === 1 || slices.length <= 1) &&
+              !useTaggedPaidForSlices
+            ? cashParts[slices.indexOf(rest)]
+            : 0;
         charges.push({
           buildingId: bid,
           buildingName: bname,
@@ -754,25 +852,6 @@ export function buildOwnerStatement(
         });
         continue;
       }
-      // C2 TAGGED-PAYMENT attribution — MUST mirror ownermanager._aggregateOwners
-      // (Step-7 r2 #1/#4): a payment recorded by a specific owner carries that
-      // owner's ownerKey, so each co-owner is credited ONLY their own tagged
-      // καταβολές. A purely proportional split would tell a non-paying co-owner
-      // they are PAID (and the paying one over-paid) — the legal PDF would then
-      // contradict the on-screen ledger. Fall back to proportional only for
-      // legacy untagged rows.
-      // A tag whose payer's name was corrected since is read as the current owner with the same
-      // ΑΦΜ (resolveOwnerTag, against this row's owner set).
-      const { byKey: taggedPaidByKey, total: taggedPaid } =
-        taggedPaymentsByOwner(payments, keys);
-      const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
-      const matchedTagged = slices.reduce(
-        (s: number, sl: any) =>
-          _round(s + (sl.ownerKey ? taggedPaidByKey.get(sl.ownerKey) || 0 : 0)),
-        0
-      );
-      const useTaggedPaidForSlices =
-        useTaggedPaid && matchedTagged >= taggedPaid - 0.005;
       // BILLING — MUST mirror ownermanager._aggregateOwners EXACTLY so the legal
       // PDF and the on-screen ledger agree to the cent (Step-7 #9/#11/#16). Two
       // branches, same discriminant the ledger uses:
@@ -806,22 +885,34 @@ export function buildOwnerStatement(
         );
         if (useTaggedPaidForSlices) {
           paidShare = _round(taggedPaidByKey.get(ownerKey) || 0);
-        } else if (src === 'credit') {
+        } else if (creditSlices) {
           // amount 0 → split the preserved payment by ownership %.
-          const creditSlices = ownerSlicesOf(sliceOwners, paidAmount);
-          paidShare = _round(
-            creditSlices
-              .filter((sl: any) => sl.ownerKey === ownerKey)
-              .reduce((s: number, sl: any) => s + sl.amount, 0)
-          );
+          paidShare = cashParts
+            ? _round(
+                mySlices.reduce(
+                  (s: number, sl: any) => s + cashParts[slices.indexOf(sl)],
+                  0
+                )
+              )
+            : _round(
+                creditSlices
+                  .filter((sl: any) => sl.ownerKey === ownerKey)
+                  .reduce((s: number, sl: any) => s + sl.amount, 0)
+              );
         } else {
           paidShare =
             amount > 0
-              ? mySlices.reduce(
-                  (s: number, sl: any) =>
-                    _round(s + _round(paidAmount * (sl.amount / amount))),
-                  0
-                )
+              ? cashParts
+                ? mySlices.reduce(
+                    (s: number, sl: any) =>
+                      _round(s + cashParts[slices.indexOf(sl)]),
+                    0
+                  )
+                : mySlices.reduce(
+                    (s: number, sl: any) =>
+                      _round(s + _round(paidAmount * (sl.amount / amount))),
+                    0
+                  )
               : 0;
         }
       }
