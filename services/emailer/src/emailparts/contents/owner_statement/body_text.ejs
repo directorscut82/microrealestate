@@ -20,6 +20,10 @@
 <% if (totals.paid) { %>
 <%- _.t('Already paid') %>: <%- _.formatNumber(totals.paid, 'currency') %>
 <%- _.t('Outstanding') %>: <%- _.formatNumber(totals.outstanding, 'currency') %>
+<% } %><% if (previousBalance > 0.005) { -%>
+<%- _.t('Previous balance') %>: <%- _.formatNumber(previousBalance, 'currency') %>
+<% } %><% if (showPayable) { -%>
+<%- _.t('Balance remaining payable') %>: <%- _.formatNumber(payable, 'currency') %>
 <% } %>
 <% } %>
 

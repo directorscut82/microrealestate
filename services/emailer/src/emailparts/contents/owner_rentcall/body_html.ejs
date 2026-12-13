@@ -23,6 +23,9 @@
             <% if (totals.paid) { %>
             <tr><td style="padding:4px 8px;"><%- _.t('Already paid') %></td><td style="padding:4px 8px;text-align:right;"><%- _.formatNumber(totals.paid, 'currency') %></td></tr>
             <tr><td style="padding:4px 8px;font-weight:bold;"><strong><%- _.t('Outstanding') %></strong></td><td style="padding:4px 8px;text-align:right;font-weight:bold;"><strong><%- _.formatNumber(totals.outstanding, 'currency') %></strong></td></tr>
+            <% } %><% if (previousBalance > 0.005) { %>
+            <tr><td style="padding:4px 8px;"><%- _.t('Previous balance') %></td><td style="padding:4px 8px;text-align:right;"><%- _.formatNumber(previousBalance, 'currency') %></td></tr><% } %><% if (showPayable) { %>
+            <tr><td style="padding:4px 8px;font-weight:bold;"><strong><%- _.t('Balance remaining payable') %></strong></td><td style="padding:4px 8px;text-align:right;font-weight:bold;"><strong><%- _.formatNumber(payable, 'currency') %></strong></td></tr>
             <% } %>
           </table>
           <% } %>

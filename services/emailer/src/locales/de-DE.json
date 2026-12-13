@@ -74,6 +74,7 @@
   "Discount": "Rabatt",
   "VAT": "MwSt.",
   "Previous balance": "Vorheriger Saldo",
+  "Balance remaining payable": "Restbetrag zahlbar",
   "for {{month}}": "für {{month}}",
   "Additional costs": "Zusätzliche Kosten",
   "The amount is due before the end of the month.": "Der Betrag ist vor Monatsende zu zahlen.",

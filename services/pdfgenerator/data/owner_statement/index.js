@@ -179,16 +179,14 @@ export async function get(params) {
         // breakdown as the on-screen ΧΡΕΩΣΕΙΣ panel.
         basis: c.basis || null
       }));
-      const subTotal = items.reduce((s, c) => s + c.amount, 0);
-      const payment = items.reduce((s, c) => s + c.paidAmount, 0);
-      const grand = Math.round(subTotal * 100) / 100;
-      const paid = Math.round(payment * 100) / 100;
-      // still unpaid for the months before this one, as the «Ιδιοκτήτες» list nets it
-      const previous = OwnerStatement.ownerOutstandingBefore(
+      // the page's five figures: the SAME computation the e-mail and the SMS name the payable of;
+      // the previous balance is what is still unpaid for the months before this one, as the
+      // «Ιδιοκτήτες» list nets it
+      const page = OwnerStatement.ownerStatementPage(
         history.charges,
+        items,
         term
       );
-      const payable = Math.round((grand + previous) * 100) / 100;
       return {
         term,
         period: term,
@@ -205,15 +203,15 @@ export async function get(params) {
         vats: [],
         _omitCharges: true,
         total: {
-          subTotal: grand,
+          subTotal: page.subTotal,
           vat: 0,
-          balance: previous,
-          invoiceGrandTotal: payable,
-          payment: paid,
+          balance: page.previous,
+          invoiceGrandTotal: page.total,
+          payment: page.paid,
           // newBalance > 0 → still payable; < 0 → credit. Owner owes (payable −
           // paid): this month's charges plus the previous balance, less what is
           // paid; a month paid in full with nothing owed before it nets to 0.
-          newBalance: Math.round((payable - paid) * 100) / 100
+          newBalance: page.payable
         }
       };
     });

@@ -388,7 +388,7 @@ export async function sendOwnerSms(req: Req, res: Res) {
         );
         const occupiedKeys = OwnerStatement.occupiedPropertyTermKeys(
           occTenants,
-          terms as number[]
+          allTerms as number[]
         );
         const statement = OwnerStatement.buildOwnerStatement(
           buildings,
@@ -417,7 +417,20 @@ export async function sendOwnerSms(req: Req, res: Res) {
           0
         );
         const koinoSum = (Number(statement.totals.amount) || 0) - repairSum;
-        const outstanding = Number(statement.totals.outstanding) || 0;
+        // What the attached statement's last page asks for: ONE computation (common), from the
+        // owner's charges of EVERY month under the same guard as the statement itself.
+        const history = OwnerStatement.buildOwnerStatement(
+          buildings,
+          ownerKey,
+          [],
+          occupiedKeys
+        );
+        // never below 0: an owner in credit has no approved wording
+        const payable = Math.max(
+          0,
+          OwnerStatement.ownerStatementBalance(history.charges, statement.charges)
+            ?.payable ?? 0
+        );
         const grossAmount = Number(statement.totals.amount) || 0;
         // Κοινόχρηστα + Επισκευές already sum to the gross ΣΥΝΟΛΟ (koinoSum is
         // defined as totals.amount − repairSum), so these two are the summing
@@ -436,10 +449,11 @@ export async function sendOwnerSms(req: Req, res: Res) {
         // owner has already part-paid, append it as a separate, clearly-labelled
         // clause AFTER the gross breakdown so a partially-paid owner isn't
         // dunned for the full amount while their emailed statement shows the
-        // smaller balance.
+        // smaller balance. It is what the PDF's last page asks for («Υπόλοιπο
+        // πληρωτέο»), earlier months included; at 0 when nothing is payable.
         const owedClause =
-          outstanding > 0.005 && outstanding < grossAmount - 0.005
-            ? ` — Οφειλόμενο υπόλοιπο: ${fmt(outstanding)}`
+          Math.abs(payable - grossAmount) > 0.005
+            ? ` — Υπόλοιπο πληρωτέο: ${fmt(payable)}`
             : '';
         const text = `Ειδοποίηση πληρωμής ${termLabel} - ${statement.owner.name}${breakdown}${owedClause}`;
 

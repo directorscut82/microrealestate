@@ -27,17 +27,20 @@ export async function get(ownerKey: string, params: Record<string, any>) {
   const termParam = String(params?.term || '').trim();
   const subTerms = termParam ? termParam.split(',').filter(Boolean) : [];
   const all = OwnerStatement.buildOwnerStatement(buildings, ownerKey, []);
+  const allTerms = [
+    ...new Set(all.charges.map((c: any) => c.term))
+  ] as number[];
   let terms: number[] = [];
   if (subTerms.length === 0) {
-    terms = [...new Set(all.charges.map((c: any) => c.term))] as number[];
+    terms = allTerms;
   } else {
-    const allTerms = [...new Set(all.charges.map((c: any) => c.term))];
     terms = allTerms.filter((t: any) =>
       subTerms.some((st: string) => String(t).startsWith(st))
     ) as number[];
   }
 
-  // Same occupancy staleness-guard as the PDF (one algorithm, common).
+  // Same occupancy staleness-guard as the PDF (one algorithm, common), resolved for EVERY term of
+  // the owner: the balance reads the months before the chosen ones too.
   const unitPropIds: string[] = [];
   for (const b of buildings) {
     for (const u of b.units || []) {
@@ -59,7 +62,7 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     : [];
   const occupiedKeys = OwnerStatement.occupiedPropertyTermKeys(
     occTenants,
-    terms
+    allTerms
   );
 
   // O1: when a specific term was requested but filtered to zero charges,
@@ -84,6 +87,26 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     );
   }
 
+  // What the attached PDF's last page asks for: the SAME computation (common), from the owner's
+  // charges of EVERY month under the same guard.
+  const history = OwnerStatement.buildOwnerStatement(
+    buildings,
+    ownerKey,
+    [],
+    occupiedKeys
+  );
+  const balance = OwnerStatement.ownerStatementBalance(
+    history.charges,
+    statement.charges
+  );
+  // «Υπόλοιπο πληρωτέο» is never below 0 here (an owner in credit has no approved wording), and
+  // its row is added whenever it differs from the figure the e-mail would otherwise end with.
+  const payable = balance ? Math.max(0, balance.payable) : 0;
+  const lastFigure = statement.totals.paid
+    ? statement.totals.outstanding
+    : statement.totals.amount;
+  const showPayable = !!balance && Math.abs(payable - lastFigure) > 0.005;
+
   const landlord: any = { ...realm };
   landlord.name =
     (realm.isCompany ? realm.companyInfo?.name : realm.contacts?.[0]?.name) ||
@@ -100,6 +123,9 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     ownerKey,
     charges: statement.charges,
     totals: statement.totals,
+    previousBalance: balance ? balance.previous : 0,
+    payable,
+    showPayable,
     period: termParam,
     today: moment().format('DD/MM/YYYY')
   };

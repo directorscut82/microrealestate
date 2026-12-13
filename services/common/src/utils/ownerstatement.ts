@@ -872,3 +872,50 @@ export function ownerOutstandingBefore(
   });
   return sum;
 }
+
+// The five figures of the PDF's page for `term`: «Σύνολο» (`items`, the owner's charges of that
+// month), «Προηγούμενο υπόλοιπο», «Σύνολο πληρωμής», «Καταβληθέν ποσό» and «Υπόλοιπο πληρωτέο».
+// The PDF, the e-mail and the SMS all read THIS, so a message can only name what its attachment asks
+// for. `payable` is negative when the owner is in credit (the page then prints «Πιστωτικό υπόλοιπο»).
+export function ownerStatementPage(
+  history: Parameters<typeof ownerOutstandingBefore>[0],
+  items: { amount: number; paidAmount: number }[],
+  term: number
+): {
+  subTotal: number;
+  previous: number;
+  total: number;
+  paid: number;
+  payable: number;
+} {
+  const subTotal = _round(items.reduce((s, c) => s + c.amount, 0));
+  const paid = _round(items.reduce((s, c) => s + c.paidAmount, 0));
+  const previous = ownerOutstandingBefore(history, term);
+  const total = _round(subTotal + previous);
+  return { subTotal, previous, total, paid, payable: _round(total - paid) };
+}
+
+// What a message that goes with the statement of `chosen` (the charges of the chosen months)
+// names: `payable` is the figure the LAST page of that statement ends with, `previous` what of it
+// the chosen months' own «Υπόλοιπο οφειλής» (Σ outstanding) does not explain: what the owner owes for
+// months that are not among the chosen ones, up to the last chosen month. `history` is the owner's
+// charges of EVERY month, as the PDF reads them. Null when nothing was chosen.
+export function ownerStatementBalance(
+  history: Parameters<typeof ownerOutstandingBefore>[0],
+  chosen: {
+    term: number;
+    amount: number;
+    paidAmount: number;
+    outstanding: number;
+  }[]
+): { payable: number; previous: number } | null {
+  if (!chosen.length) return null;
+  const last = chosen.reduce((m, c) => Math.max(m, Number(c.term)), -Infinity);
+  const page = ownerStatementPage(
+    history,
+    chosen.filter((c) => Number(c.term) === last),
+    last
+  );
+  const outstanding = chosen.reduce((s, c) => _round(s + c.outstanding), 0);
+  return { payable: page.payable, previous: _round(page.payable - outstanding) };
+}

@@ -74,6 +74,7 @@
   "Discount": "Desconto",
   "VAT": "IVA",
   "Previous balance": "Saldo anterior",
+  "Balance remaining payable": "Saldo restante a pagar",
   "for {{month}}": "para {{month}}",
   "Additional costs": "Custos adicionais",
   "The amount is due before the end of the month.": "O valor deve ser pago antes do final do mês.",
