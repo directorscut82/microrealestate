@@ -274,7 +274,7 @@ describe('worked cases', () => {
     clockOf(2027, 2);
     const tenant = tenantOf(1, plain([2027, 1], 12, [500]));
     // before: the card read 5.500 (February to December)
-    expect((await cards([tenant]))[1]).toEqual({ collected: 500, owed: 500 });
+    expect((await cards([tenant]))[1]).toEqual({ collected: 500, owed: 500, passThrough: { collected: 0, owed: 0 } });
     const { rows } = await exportOf([tenant], 2027);
     const row = rows[nameOf(1)];
     expect(owedCells(row)).toEqual([null, 500, ...Array(10).fill(null)]);
@@ -286,7 +286,7 @@ describe('worked cases', () => {
   it('a lease from September 2026, nothing paid, today 15/01/2027', async () => {
     clockOf(2027, 1);
     const tenant = tenantOf(1, plain([2026, 9], 12));
-    expect((await cards([tenant]))[1]).toEqual({ collected: 0, owed: 2500 });
+    expect((await cards([tenant]))[1]).toEqual({ collected: 0, owed: 2500, passThrough: { collected: 0, owed: 0 } });
 
     const thisYear = (await exportOf([tenant], 2027)).rows[nameOf(1)];
     expect(thisYear[EARLIER]).toBe(2000);
@@ -465,7 +465,7 @@ describe('hostile ledgers', () => {
   it('a ledger with no row up to now owes nothing on either surface', async () => {
     clockOf(2026, 12);
     const tenant = tenantOf(1, plain([2027, 3], 10));
-    expect((await cards([tenant]))[1]).toEqual({ collected: 0, owed: 0 });
+    expect((await cards([tenant]))[1]).toEqual({ collected: 0, owed: 0, passThrough: { collected: 0, owed: 0 } });
     const row = (await exportOf([tenant], 2027)).rows[nameOf(1)];
     expect(owedCells(row)).toEqual(Array(12).fill(null));
     expect(row[EARLIER] ?? null).toBeNull();

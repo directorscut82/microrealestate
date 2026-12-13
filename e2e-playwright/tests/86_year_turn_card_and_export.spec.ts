@@ -162,7 +162,12 @@ test('86.1 — the card says what is owed to date: the months that have come, of
   expect(
     (await r.json()).tenantRentYTD,
     'the card, as the api serves it'
-  ).toEqual({ collected: 0, owed });
+  ).toEqual({
+    collected: 0,
+    owed,
+    // order CC: the answer carries the κοινόχρηστα apart from the rent; this tenant has none
+    passThrough: { collected: 0, owed: 0 }
+  });
 
   await signIn(page);
   await page.goto(

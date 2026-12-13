@@ -361,23 +361,23 @@ async function tiles(tenants) {
 describe('a building\'s tile tenantRentYTD', () => {
   it('owed is what the months still owe, collected is what was received', async () => {
     const t = await tiles(TENANTS);
-    expect(t.S).toEqual({ collected: 1500, owed: 500 });
-    expect(t.C).toEqual({ collected: 1500, owed: 500 });
-    expect(t.X).toEqual({ collected: 2000, owed: 0 });
-    expect(t.P).toEqual({ collected: 1000, owed: 1000 });
+    expect(t.S).toEqual({ collected: 1500, owed: 500, passThrough: { collected: 0, owed: 0 } });
+    expect(t.C).toEqual({ collected: 1500, owed: 500, passThrough: { collected: 0, owed: 0 } });
+    expect(t.X).toEqual({ collected: 2000, owed: 0, passThrough: { collected: 0, owed: 0 } });
+    expect(t.P).toEqual({ collected: 1000, owed: 1000, passThrough: { collected: 0, owed: 0 } });
   });
 
   it('a debt of the year before is settled by this year\'s money first', async () => {
     setClock('2027-02-10T10:00:00Z');
     const t = await tiles([TENANT_Y]);
-    expect(t.Y).toEqual({ collected: 800, owed: 1000 });
+    expect(t.Y).toEqual({ collected: 800, owed: 1000, passThrough: { collected: 0, owed: 0 } });
   });
 
   it('money recorded on a month that has not come round settles nothing today', async () => {
     setClock('2026-11-20T10:00:00Z');
     const t = await tiles([tenantOf('S', ledgerOf({ pay: [0, 0, 0, 1500] }))]);
     // September, October, November owe 500 each; December (not yet) is paid by its own payment
-    expect(t.S).toEqual({ collected: 1500, owed: 1500 });
+    expect(t.S).toEqual({ collected: 1500, owed: 1500, passThrough: { collected: 0, owed: 0 } });
   });
 });
 

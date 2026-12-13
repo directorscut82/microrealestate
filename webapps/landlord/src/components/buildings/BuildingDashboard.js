@@ -1045,7 +1045,11 @@ export default function BuildingDashboard({ building }) {
       {(() => {
         const ytd = building?.tenantRentYTD || { collected: 0, owed: 0 };
         const rentTotal = (Number(ytd.collected) || 0) + (Number(ytd.owed) || 0);
-        const hasRent = rentTotal > 0;
+        // What tenants pay for the building's shared expenses is not rent: a line under the rent bar.
+        const pt = ytd.passThrough || { collected: 0, owed: 0 };
+        // The card is drawn whenever the year holds money, as it always was: a year whose only
+        // money is the building's shared expenses shows a rent bar of zero and the line.
+        const hasRent = rentTotal + pt.collected + pt.owed > 0;
         // The owner bar is the server's: what the building's owners owe up to today (earlier years
         // included), and what was paid on the months of this year that have come.
         const ownerPaid = building?.ownerYear?.paid ?? 0;
@@ -1062,32 +1066,44 @@ export default function BuildingDashboard({ building }) {
             </SectionLabel>
             <div className="space-y-4">
               {hasRent && (
-                <BarRow
-                  label={t('Rent collected')}
-                  valueNode={
-                    <>
-                      <NumberFormat value={ytd.collected} showZero />
-                      <span className="text-ink-muted">
+                <div>
+                  <BarRow
+                    label={t('Rent collected')}
+                    valueNode={
+                      <>
+                        <NumberFormat value={ytd.collected} showZero />
+                        <span className="text-ink-muted">
+                          {' / '}
+                          <NumberFormat value={rentTotal} showZero />
+                        </span>
+                      </>
+                    }
+                    pct={rentTotal > 0 ? Math.round((ytd.collected / rentTotal) * 100) : 0}
+                    fill="sea"
+                    footLeft={
+                      <>
+                        {t('Collected')}:{' '}
+                        <NumberFormat value={ytd.collected} showZero />
+                      </>
+                    }
+                    footRight={
+                      <>
+                        {t('Rent owed to date')}:{' '}
+                        <NumberFormat value={ytd.owed} showZero />
+                      </>
+                    }
+                  />
+                  {pt.collected + pt.owed > 0 && (
+                    <div className="flex justify-between text-label text-ink-muted mt-1.5">
+                      <span>{t("Tenants' common charges")}</span>
+                      <span>
+                        <NumberFormat value={pt.collected} showZero />
                         {' / '}
-                        <NumberFormat value={rentTotal} showZero />
+                        <NumberFormat value={pt.collected + pt.owed} showZero />
                       </span>
-                    </>
-                  }
-                  pct={Math.round((ytd.collected / rentTotal) * 100)}
-                  fill="sea"
-                  footLeft={
-                    <>
-                      {t('Collected')}:{' '}
-                      <NumberFormat value={ytd.collected} showZero />
-                    </>
-                  }
-                  footRight={
-                    <>
-                      {t('Rent owed to date')}:{' '}
-                      <NumberFormat value={ytd.owed} showZero />
-                    </>
-                  }
-                />
+                    </div>
+                  )}
+                </div>
               )}
               {hasOwner && (
                 <BarRow

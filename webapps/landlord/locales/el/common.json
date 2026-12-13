@@ -1377,6 +1377,8 @@
   "projection": "προβολή",
   "year projection in parens": "σε παρένθεση: προβολή έτους",
   "Tax is computed on rents only (95% × art. 40 brackets), excluding charges on rent.": "Ο φόρος υπολογίζεται μόνο επί των ενοικίων (95% × κλίμακα άρθρου 40), χωρίς τις δαπάνες επί ενοικίου.",
+  "Tenants' common charges": "Κοινόχρηστα ενοικιαστών",
+  "Not counted as income: they cover the buildings' shared expenses.": "Δεν υπολογίζονται στα έσοδα: καλύπτουν τα κοινά έξοδα των κτιρίων.",
   "Income tax": "Φόρος εισοδήματος",
   "Charged": "Χρεωμένα",
   "today": "σήμερα",

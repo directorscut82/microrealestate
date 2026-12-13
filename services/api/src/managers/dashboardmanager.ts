@@ -10,6 +10,8 @@ import {
 import type { VariableEstimate } from './buildingmanager.js';
 import { orgNow, orgTerm } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
+import { incomeParts } from './incomeparts.js';
+import type { RowIncomeParts } from './incomeparts.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Req = ServiceRequest<any, any, any>;
@@ -332,13 +334,16 @@ function _inMonthOrder(rows: AnyRecord[]): AnyRecord[] {
 function _tenantYearIncome(
   rents: unknown,
   beginOfTheYear: moment.Moment,
-  endOfTheYear: moment.Moment
+  endOfTheYear: moment.Moment,
+  nowTerm: number
 ): number {
   const rows = _inMonthOrder(
     (Array.isArray(rents) ? rents : []).filter(
       (rent: unknown) => rent && typeof rent === 'object'
     )
   );
+  // What of each payment paid κοινόχρηστα (building charges): they pass through, they are not income.
+  const passThrough = incomeParts(rows, nowTerm);
   let sumPayments = 0;
   // What the earlier months still owe, oldest first.
   let owed: Remainder[] = [];
@@ -347,9 +352,10 @@ function _tenantYearIncome(
     let paidOnIncome = 0;
     let paidOnPassThrough = 0;
     (Array.isArray(rent.payments) ? rent.payments : []).forEach(
-      (payment: AnyRecord) => {
+      (payment: AnyRecord, paymentIndex: number) => {
         if (!payment) return;
         const amount = Number(payment.amount) || 0;
+        const onBuildingCharges = passThrough[index].payments[paymentIndex] || 0;
         const lines: AnyRecord[] = Array.isArray(payment.allocation)
           ? payment.allocation
           : [];
@@ -388,9 +394,10 @@ function _tenantYearIncome(
               0,
               amount -
                 allocated((category) => NON_REVENUE.has(category)) -
-                onPassThrough
+                onPassThrough -
+                onBuildingCharges
             )
-          : sumPayments + amount;
+          : sumPayments + amount - onBuildingCharges;
       }
     );
     // What is left of this month's own bill joins the list; the list is then brought down to
@@ -411,8 +418,9 @@ function _tenantYearIncome(
 }
 
 // Headline revenue KPI: the money received in the year (payments dated within it) that is
-// rent/charge income. VAT, extra charges and deposits are pass-through, not revenue, and an
-// un-allocated legacy payment counts in full (it is rent cash).
+// rent/charge income. VAT, extra charges and deposits are pass-through, not revenue, and so is
+// what pays κοινόχρηστα (incomeparts.ts, which says what of a payment that is); an
+// un-allocated legacy payment counts in full except for that (it is rent cash).
 // The part of a payment that pays earlier months (`previousBalance`) is rent received too,
 // except what it pays of an earlier month's extra charge or VAT. For that each tenant's
 // ledger is walked in month order; `rents` must be the WHOLE ledger, of every year, since a
@@ -428,13 +436,14 @@ function _tenantYearIncome(
 export function _computeTotalYearRevenues(
   allTenants: AnyRecord[],
   beginOfTheYear: moment.Moment,
-  endOfTheYear: moment.Moment
+  endOfTheYear: moment.Moment,
+  nowTerm: number = Number.POSITIVE_INFINITY
 ): number {
   if (!(allTenants.length > 0)) return 0;
   const total = allTenants.reduce(
     (runningTotal: number, tenant: AnyRecord) =>
       runningTotal +
-      _tenantYearIncome(tenant?.rents, beginOfTheYear, endOfTheYear),
+      _tenantYearIncome(tenant?.rents, beginOfTheYear, endOfTheYear, nowTerm),
     0
   );
   return _round(total);
@@ -497,6 +506,7 @@ export function _computeRevenues(
   endOfTheYear: moment.Moment,
   now: moment.Moment
 ): AnyRecord[] {
+  const nowTerm = Number(moment.utc(now).startOf('month').format('YYYYMMDDHH'));
   const emptyRevenues = moment
     .months()
     .reduce((acc: AnyRecord, _month: string, index: number) => {
@@ -507,6 +517,8 @@ export function _computeRevenues(
         month: key,
         paid: 0,
         notPaid: 0,
+        incomePaid: 0,
+        incomeNotPaid: 0,
         baseRent: 0,
         charges: 0,
         buildingCharges: 0,
@@ -519,6 +531,12 @@ export function _computeRevenues(
   return Object.entries(
     allTenants.reduce((acc: AnyRecord, tenant: AnyRecord) => {
       const tenantName = _tenantName(tenant);
+      // what of a month's bill and of its money is κοινόχρηστα (incomeparts.ts): the bars of the
+      // year are income; the rest of this answer stays what the tenant is billed and pays
+      const passThroughOf = new Map<number, RowIncomeParts>();
+      for (const p of incomeParts(tenant.ledger ?? tenant.rents, nowTerm)) {
+        if (p.term !== null && !passThroughOf.has(p.term)) passThroughOf.set(p.term, p);
+      }
       (tenant.rents || []).forEach((rent: AnyRecord) => {
         const termMoment = moment.utc(rent.term, 'YYYYMMDDHH');
         if (
@@ -557,6 +575,8 @@ export function _computeRevenues(
             month: key,
             paid: 0,
             notPaid: 0,
+            incomePaid: 0,
+            incomeNotPaid: 0,
             baseRent: 0,
             charges: 0,
             buildingCharges: 0,
@@ -566,6 +586,8 @@ export function _computeRevenues(
         }
 
         acc[key].paid += tenantPaid;
+        const rowParts = passThroughOf.get(Number(rent.term));
+        const incomePaid = tenantPaid - (rowParts?.cashPassThrough ?? 0);
         // Wave-14 F5: notPaid is the unsigned shortfall on THIS MONTH'S bill
         // only — exclude balance carry-forward so summing the column doesn't
         // double-count prior months. The internal cumulative ledger
@@ -585,6 +607,12 @@ export function _computeRevenues(
         const tenantMonthDue = tenantDue - Math.max(0, tenantBalance);
         acc[key].notPaid +=
           tenantPaid < tenantMonthDue ? tenantMonthDue - tenantPaid : 0;
+        // the month's bill after the credit carried into it, split by line order: what its
+        // building lines still ask is pass-through, the rest of the same figure is rent
+        const incomeMonthDue = tenantMonthDue - (rowParts?.duePassThrough ?? 0);
+        acc[key].incomePaid += incomePaid;
+        acc[key].incomeNotPaid +=
+          incomePaid < incomeMonthDue ? incomeMonthDue - incomePaid : 0;
         acc[key].baseRent += tenantBaseRent;
         acc[key].charges += tenantCharges;
         acc[key].buildingCharges += tenantBuildingCharges;
@@ -617,6 +645,11 @@ export function _computeRevenues(
           name: tenantName,
           paid: tenantPaid,
           due: tenantDue,
+          // the rent part of the same two figures, for the bars of the year (income): what he paid
+          // for rent and what the month's own rent bill is, so that the bar's header is the sum of
+          // its rows
+          incomePaid,
+          incomeDue: incomeMonthDue,
           baseRent: tenantBaseRent,
           charges: tenantCharges,
           buildingCharges: tenantBuildingCharges,
@@ -647,6 +680,8 @@ export function _computeRevenues(
         // computed as the unsigned shortfall, but FP drift on the running
         // sum could in theory leave a -0.0 here.
         notPaid: Math.abs(_round(v.notPaid)),
+        incomePaid: _round(v.incomePaid),
+        incomeNotPaid: Math.abs(_round(v.incomeNotPaid)),
         baseRent: _round(v.baseRent),
         charges: _round(v.charges),
         buildingCharges: _round(v.buildingCharges),
@@ -680,6 +715,8 @@ export function _computeRevenues(
             ...t,
             paid: _round(t.paid),
             due: _round(t.due),
+            incomePaid: _round(t.incomePaid),
+            incomeDue: _round(t.incomeDue),
             baseRent: _round(t.baseRent),
             charges: _round(t.charges),
             buildingCharges: _round(t.buildingCharges),
@@ -747,8 +784,12 @@ export async function all(req: Req, res: Res) {
               total: {
                 grandTotal: '$$r.total.grandTotal',
                 balance: '$$r.total.balance',
-                vat: '$$r.total.vat'
+                vat: '$$r.total.vat',
+                payment: '$$r.total.payment'
               },
+              // the lines of the bill: what is rent and what is κοινόχρηστα (incomeparts.ts)
+              charges: '$$r.charges',
+              buildingCharges: '$$r.buildingCharges',
               debts: '$$r.debts',
               vats: '$$r.vats',
               payments: '$$r.payments'
@@ -804,7 +845,8 @@ export async function all(req: Req, res: Res) {
       rents: tenant.ledger ?? tenant.rents
     })),
     beginOfTheYear,
-    endOfTheYear
+    endOfTheYear,
+    orgTerm()
   );
 
   const overview =
@@ -1261,6 +1303,37 @@ async function _fetchPendingBills(realmId: string): Promise<AnyRecord[]> {
 // recurring + fixed; 3-month-average × remaining for variable). It is DISPLAY
 // ONLY and clearly separated ('estimate' fields), never summed into an actual.
 // ─────────────────────────────────────────────────────────────────────────
+// What one tenant's ledger says about κοινόχρηστα in the view of `year` (incomeparts.ts): the money
+// recorded on the year's rows that paid them, what the months that have come still owe on them, and
+// what the stored months to come of the year will bill on them. Per month as well, for the figures
+// that are split month by month.
+export function _passThroughOfYear(ledger: unknown, nowTerm: number, year: number) {
+  const yearEndTerm = (year + 1) * 1000000 - 1;
+  const cashByTerm = new Map<number, number>();
+  const owedByTerm = new Map<number, number>();
+  let received = 0;
+  let owed = 0;
+  let estimate = 0;
+  for (const p of incomeParts(Array.isArray(ledger) ? ledger : [], nowTerm)) {
+    if (p.term === null) continue;
+    cashByTerm.set(p.term, _round((cashByTerm.get(p.term) || 0) + p.cashPassThrough));
+    owedByTerm.set(p.term, _round((owedByTerm.get(p.term) || 0) + p.owedPassThrough));
+    const ofTheYear = Math.floor(p.term / 1000000) === year;
+    if (ofTheYear) received += p.cashPassThrough;
+    if (p.term <= yearEndTerm) owed += p.owedPassThrough;
+    if (ofTheYear && p.term > nowTerm) {
+      estimate += p.leftPassThrough;
+    }
+  }
+  return {
+    cashByTerm,
+    owedByTerm,
+    received: _round(received),
+    owed: _round(owed),
+    estimate: _round(estimate)
+  };
+}
+
 export async function overview(req: Req, res: Res) {
   const realmId = req.realm!._id;
   // Year comes from the path; default to current. Validated by the route regex.
@@ -1315,8 +1388,15 @@ export async function overview(req: Req, res: Res) {
               total: {
                 grandTotal: '$$r.total.grandTotal',
                 balance: '$$r.total.balance',
-                payment: '$$r.total.payment'
+                payment: '$$r.total.payment',
+                vat: '$$r.total.vat'
               },
+              // What a payment paid and what a month still owes, in rent and in κοινόχρηστα
+              // (incomeparts.ts), is read off the lines of each bill and the payments' allocations.
+              buildingCharges: '$$r.buildingCharges',
+              debts: '$$r.debts',
+              vats: '$$r.vats',
+              payments: '$$r.payments',
               // The bill split of each month says whose the debt of a year before is.
               preTaxAmounts: {
                 $map: {
@@ -1375,6 +1455,10 @@ export async function overview(req: Req, res: Res) {
   // Jan/Feb/Mar slots and left a fake gap Apr→Sep).
   const incomeByMonthNum = new Map<number, number>();
   const owedNowByTenant = new Map<AnyRecord, Map<number, number>>();
+  // κοινόχρηστα are not income: what of the money and of the debt below is theirs is taken out of
+  // every income figure and shown apart (totals.passThrough)
+  const passThroughByTenant = new Map<AnyRecord, ReturnType<typeof _passThroughOfYear>>();
+  const passThroughTotal = { received: 0, owed: 0, estimate: 0 };
   for (const t of allTenants) {
     let bid: string | null = null;
     for (const tp of t.properties || []) {
@@ -1391,33 +1475,48 @@ export async function overview(req: Req, res: Res) {
     // the months of the years before this one included. A month that has not come is not in it.
     const owedNow = owedByMonth(t.ledger, nowTerm);
     owedNowByTenant.set(t, owedNow);
+    const passThrough = _passThroughOfYear(t.ledger, nowTerm, year);
+    passThroughByTenant.set(t, passThrough);
+    passThroughTotal.received += passThrough.received;
+    passThroughTotal.owed += passThrough.owed;
+    passThroughTotal.estimate += passThrough.estimate;
     for (const [term, left] of owedNow) if (term <= yearEndTerm) owed += left;
+    const cashCounted = new Set<number>();
     for (const rent of t.rents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
       const payment = Number(rent?.total?.payment) || 0;
       collected += payment;
+      const term = Number(rent.term);
+      const onBuildingCharges = cashCounted.has(term)
+        ? 0
+        : passThrough.cashByTerm.get(term) || 0;
+      cashCounted.add(term);
       const termCharges = (rent.charges || []).reduce(
         (s: number, c: AnyRecord) => s + (Number(c?.amount) || 0),
         0
       );
       chargesOnRentCollected += termCharges;
       const termMonth = Math.floor(Number(rent.term || 0) / 10000) % 100;
-      if (payment > 0)
+      if (payment - onBuildingCharges > 0)
         incomeByMonthNum.set(
           termMonth,
-          (incomeByMonthNum.get(termMonth) || 0) + payment
+          (incomeByMonthNum.get(termMonth) || 0) + payment - onBuildingCharges
         );
     }
-    incomeCollected += collected;
-    incomeOwed += owed;
+    // the tenant's income of the view: the money and the debt without what is κοινόχρηστα. `owed`
+    // stays the whole unpaid bill: it is the tenant's debt (arrears below).
+    const collectedIncome = collected - passThrough.received;
+    const owedIncome = owed - passThrough.owed;
+    incomeCollected += collectedIncome;
+    incomeOwed += owedIncome;
     if (bid) {
       const slot = incomeByBuilding.get(bid) || { collected: 0, owed: 0 };
-      slot.collected = _round(slot.collected + collected);
-      slot.owed = _round(slot.owed + owed);
+      slot.collected = _round(slot.collected + collectedIncome);
+      slot.owed = _round(slot.owed + owedIncome);
       incomeByBuilding.set(bid, slot);
     } else {
-      standalone.collected = _round(standalone.collected + collected);
-      standalone.owed = _round(standalone.owed + owed);
+      standalone.collected = _round(standalone.collected + collectedIncome);
+      standalone.owed = _round(standalone.owed + owedIncome);
     }
     if (collected > 0 || owed > 0) {
       perTenant.push({
@@ -1657,8 +1756,11 @@ export async function overview(req: Req, res: Res) {
   for (const t of allTenants) {
     const tenantProps = t.properties || [];
     const owedNow = owedNowByTenant.get(t) as Map<number, number>;
-    // Two rows of one month share one figure of owedNow: it is attributed once.
+    const passThrough = passThroughByTenant.get(t) as ReturnType<typeof _passThroughOfYear>;
+    // Two rows of one month share one figure of owedNow: it is attributed once (so is what of
+    // the month's money and debt is κοινόχρηστα, which is not income).
     const attributed = new Set<number>();
+    const cashAttributed = new Set<number>();
     // The rows of the year (its payments, and what its months still owe) and the rows of the
     // years before it, which only still owe: their payments are not this year's income.
     const rows: AnyRecord[] = [
@@ -1667,16 +1769,25 @@ export async function overview(req: Req, res: Res) {
     ];
     for (const rent of rows) {
       const term = Number(rent.term);
-      const payment =
+      // the INCOME part of the month's money and of its debt
+      let payment =
         _yearOf(rent) === year ? Number(rent?.total?.payment) || 0 : 0;
+      if (_yearOf(rent) === year && !cashAttributed.has(term)) {
+        payment -= passThrough.cashByTerm.get(term) || 0;
+        cashAttributed.add(term);
+      }
       let monthOwed = 0;
       if (term <= yearEndTerm && !attributed.has(term)) {
-        monthOwed = owedNow.get(term) ?? 0;
+        monthOwed = _round(
+          (owedNow.get(term) ?? 0) - (passThrough.owedByTerm.get(term) ?? 0)
+        );
         attributed.add(term);
       }
 
       // Skip terms with zero billed (no money flows either direction)
-      if (payment <= 0 && monthOwed <= 0) continue;
+      // (a month's income debt is below zero only where a stored allocation paid a line of a
+      // later month while an earlier bill is unpaid: it still counts, as the total does)
+      if (payment <= 0 && monthOwed === 0) continue;
 
       // Per-property share of this term's billed total (for proportional split).
       // 1_base.ts pushes charges[] per-property in the same order as the
@@ -1907,6 +2018,13 @@ export async function overview(req: Req, res: Res) {
     totals: {
       income: incomeCollected,
       incomeOwed,
+      // what the tenants pay for the buildings' shared expenses: not income, shown apart. «estimate»
+      // is what the stored months to come of the year will bill on it.
+      passThrough: {
+        received: _round(passThroughTotal.received),
+        owed: _round(passThroughTotal.owed),
+        estimate: _round(passThroughTotal.estimate)
+      },
       chargesOnRent: _round(chargesOnRentCollected),
       ownerExpenses: _round(expensesRollup.totalToDate),
       ownerExpensesPaid: _round(expensesRollup.totalYearPaid),

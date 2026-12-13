@@ -262,8 +262,8 @@ function Overview() {
           </div>
           <div className="border-t border-stone-line mt-4 pt-3 flex items-baseline justify-between">
             <span className="text-title text-ink font-medium">{t('Difference')}</span>
-            <span className="font-mono tabular-nums font-semibold text-olive">
-              <NumberFormat value={(totals.income || 0) - (totals.ownerExpenses || 0)} showZero />
+            <span className="font-mono tabular-nums font-semibold">
+              <NumberFormat value={cents((totals.income || 0) - (totals.ownerExpenses || 0))} showZero withColor />
             </span>
           </div>
         </div>
@@ -629,6 +629,10 @@ function Overview() {
   );
 }
 
+// A figure is positive, negative or nothing at the cent: the colour of a net is chosen after this
+// (`+ 0` turns −0 into 0: «−0,00 €» is not drawn).
+const cents = (n) => Math.round((Number(n) || 0) * 100) / 100 + 0;
+
 // Today formatted as DD/MM/YYYY for the analysis section header.
 function _todayFormatted() {
   const d = new Date();
@@ -668,6 +672,13 @@ function ProjectionTable({ totals, proj, year, t }) {
   const incTotal = totals.income + incEst;
   const expTotal = totals.ownerExpenses + expEst;
   const netTotal = totals.net + netEst;
+  // What tenants pay for the building's shared expenses is not income: its own row under the net.
+  // The middle column is what is still owed plus the estimate of the months to come, like the income's.
+  const pt = totals.passThrough || {};
+  const ptReceived = pt.received || 0;
+  const ptToCome = (pt.owed || 0) + (pt.estimate || 0);
+  const ptTotal = ptReceived + ptToCome;
+  const hasPassThrough = ptReceived !== 0 || ptToCome !== 0 || ptTotal !== 0;
 
   const rows = [
     {
@@ -688,51 +699,72 @@ function ProjectionTable({ totals, proj, year, t }) {
   ];
 
   return (
-    <table className="w-full text-body">
-      <thead>
-        <tr className="text-label text-ink-muted">
-          <th className="text-left font-medium pb-2" />
-          <th className="text-right font-medium pb-2 whitespace-nowrap">
-            (έως {monthLabel})
-          </th>
-          <th className="text-right font-medium pb-2 whitespace-nowrap">
-            (εκτίμηση υπόλοιπων μηνών)
-          </th>
-          <th className="text-right font-medium pb-2">{t('Total')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.label}>
-            <td className="py-1.5 text-ink-soft">{r.label}</td>
-            <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-              {r.neg ? deductionSign(r.actual) : ''}
-              <NumberFormat value={r.actual} showZero abs={r.neg} />
+    <>
+      <table className="w-full text-body">
+        <thead>
+          <tr className="text-label text-ink-muted">
+            <th className="text-left font-medium pb-2" />
+            <th className="text-right font-medium pb-2 whitespace-nowrap">
+              (έως {monthLabel})
+            </th>
+            <th className="text-right font-medium pb-2 whitespace-nowrap">
+              (εκτίμηση υπόλοιπων μηνών)
+            </th>
+            <th className="text-right font-medium pb-2">{t('Total')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td className="py-1.5 text-ink-soft">{r.label}</td>
+              <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
+                {r.neg ? deductionSign(r.actual) : ''}
+                <NumberFormat value={r.actual} showZero abs={r.neg} />
+              </td>
+              <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
+                {r.neg ? deductionSign(r.est) : ''}
+                <NumberFormat value={r.est} showZero abs={r.neg} />
+              </td>
+              <td className={`py-1.5 text-right font-mono tabular-nums font-semibold ${r.cls}`}>
+                {r.neg ? deductionSign(r.total) : ''}
+                <NumberFormat value={r.total} showZero abs={r.neg} />
+              </td>
+            </tr>
+          ))}
+          <tr className="border-t border-stone-line font-semibold">
+            <td className="py-2 text-ink">{t('Net profit')} ({t('before tax')})</td>
+            <td className="py-2 text-right font-mono tabular-nums">
+              <NumberFormat value={cents(totals.net)} showZero withColor />
             </td>
-            <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-              {r.neg ? deductionSign(r.est) : ''}
-              <NumberFormat value={r.est} showZero abs={r.neg} />
+            <td className="py-2 text-right font-mono tabular-nums">
+              <NumberFormat value={cents(netEst)} showZero withColor />
             </td>
-            <td className={`py-1.5 text-right font-mono tabular-nums font-semibold ${r.cls}`}>
-              {r.neg ? deductionSign(r.total) : ''}
-              <NumberFormat value={r.total} showZero abs={r.neg} />
+            <td className="py-2 text-right font-mono tabular-nums font-semibold">
+              <NumberFormat value={cents(netTotal)} showZero withColor />
             </td>
           </tr>
-        ))}
-        <tr className="border-t border-stone-line font-semibold">
-          <td className="py-2 text-ink">{t('Net profit')} ({t('before tax')})</td>
-          <td className="py-2 text-right font-mono tabular-nums text-olive">
-            <NumberFormat value={totals.net} showZero />
-          </td>
-          <td className="py-2 text-right font-mono tabular-nums text-olive">
-            <NumberFormat value={netEst} showZero />
-          </td>
-          <td className="py-2 text-right font-mono tabular-nums font-semibold text-olive">
-            <NumberFormat value={netTotal} showZero />
-          </td>
-        </tr>
-      </tbody>
-    </table>
+          {hasPassThrough && (
+            <tr className="border-t border-stone-line">
+              <td className="py-2 text-ink-muted">{t("Tenants' common charges")}</td>
+              <td className="py-2 text-right font-mono tabular-nums text-ink-muted">
+                <NumberFormat value={ptReceived} showZero />
+              </td>
+              <td className="py-2 text-right font-mono tabular-nums text-ink-muted">
+                <NumberFormat value={ptToCome} showZero />
+              </td>
+              <td className="py-2 text-right font-mono tabular-nums text-ink-muted">
+                <NumberFormat value={ptTotal} showZero />
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      {hasPassThrough && (
+        <p className="text-label text-ink-muted mt-3">
+          {t("Not counted as income: they cover the buildings' shared expenses.")}
+        </p>
+      )}
+    </>
   );
 }
 

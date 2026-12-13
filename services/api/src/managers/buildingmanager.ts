@@ -65,6 +65,7 @@ import {
 import moment from 'moment';
 import { orgNow, orgTerm, orgToday } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
+import { incomeParts } from './incomeparts.js';
 import { refusal } from '../utils/refusal.js';
 import { num } from '../utils/greektext.js';
 
@@ -123,7 +124,14 @@ async function _toBuildingData(
           'rents.term': 1,
           'rents.total.grandTotal': 1,
           'rents.total.payment': 1,
-          'rents.total.balance': 1
+          'rents.total.balance': 1,
+          // what of the money and of the debt is κοινόχρηστα, which is not income (incomeparts.ts)
+          'rents.total.vat': 1,
+          'rents.charges': 1,
+          'rents.buildingCharges': 1,
+          'rents.vats': 1,
+          'rents.debts': 1,
+          'rents.payments': 1
         }
       ).lean()
     : [];
@@ -165,7 +173,11 @@ async function _toBuildingData(
   }
   const rentYTDByBuilding = new Map<
     string,
-    { collected: number; owed: number }
+    {
+      collected: number;
+      owed: number;
+      passThrough: { collected: number; owed: number };
+    }
   >();
   const _r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
   // Reuse the single tenant fetch above (L3) — it now carries the rents.total
@@ -195,9 +207,25 @@ async function _toBuildingData(
         continue;
       collected += Number(rent?.total?.payment) || 0;
     }
-    const slot = rentYTDByBuilding.get(bid) || { collected: 0, owed: 0 };
-    slot.collected = _r2(slot.collected + collected);
-    slot.owed = _r2(slot.owed + owed);
+    // The rent bar is INCOME: what tenants pay for the building's shared expenses (κοινόχρηστα)
+    // passes through and is shown apart (incomeparts.ts).
+    let ptCollected = 0;
+    let ptOwed = 0;
+    for (const p of incomeParts(t.rents, nowTerm)) {
+      if (p.term !== null && Math.floor(p.term / 1000000) === currentYear) {
+        ptCollected += p.cashPassThrough;
+      }
+      ptOwed += p.owedPassThrough;
+    }
+    const slot = rentYTDByBuilding.get(bid) || {
+      collected: 0,
+      owed: 0,
+      passThrough: { collected: 0, owed: 0 }
+    };
+    slot.collected = _r2(slot.collected + collected - ptCollected);
+    slot.owed = _r2(slot.owed + owed - ptOwed);
+    slot.passThrough.collected = _r2(slot.passThrough.collected + ptCollected);
+    slot.passThrough.owed = _r2(slot.passThrough.owed + ptOwed);
     rentYTDByBuilding.set(bid, slot);
   }
 
@@ -239,7 +267,8 @@ async function _toBuildingData(
       unitCount: units.length,
       tenantRentYTD: rentYTDByBuilding.get(String(building._id)) || {
         collected: 0,
-        owed: 0
+        owed: 0,
+        passThrough: { collected: 0, owed: 0 }
       },
       uncollected: uncollectedByBuilding.get(String(building._id)) || null
     };

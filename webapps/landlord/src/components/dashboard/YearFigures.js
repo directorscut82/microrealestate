@@ -71,12 +71,17 @@ export default function YearFigures({ className, dashboardData }) {
         const graphData = {
           ...revenues,
           name: revenuesMoment.format('MMM'),
-          yearMonth: moment(revenues.month, 'MMYYYY').format('YYYY.MM')
+          yearMonth: moment(revenues.month, 'MMYYYY').format('YYYY.MM'),
+          // the card is drawn whenever the month holds money, whatever part of it is rent
+          hasMoney: revenues.notPaid !== 0 || revenues.paid !== 0,
+          // the bars are the owner's income: rent only (an older answer has the whole figures only)
+          paid: revenues.incomePaid ?? revenues.paid,
+          notPaid: revenues.incomeNotPaid ?? revenues.notPaid
         };
         if (revenuesMoment.isSameOrBefore(now)) {
           acc.push(graphData);
         } else {
-          acc.push({ ...graphData, notPaid: 0, paid: 0 });
+          acc.push({ ...graphData, notPaid: 0, paid: 0, hasMoney: false });
         }
         return acc;
       }, []) || []
@@ -84,7 +89,7 @@ export default function YearFigures({ className, dashboardData }) {
   }, [dashboardData?.revenues]);
 
   const hasRevenues = useMemo(() => {
-    return data.some((r) => r.notPaid !== 0 || r.paid !== 0);
+    return data.some((r) => r.hasMoney);
   }, [data]);
 
   const handleClick = (dataKey) => (data) => {
@@ -123,7 +128,10 @@ export default function YearFigures({ className, dashboardData }) {
         {tenants.length > 0 && (
           <div className="mt-1.5 border-t border-stone-line pt-1.5 space-y-0.5">
             {tenants.map((tenant, i) => {
-              const balance = tenant.paid - tenant.due;
+              // the rent part, as the bar and the header are: each tenant's rent paid / rent billed
+              const paid = tenant.incomePaid ?? tenant.paid;
+              const due = tenant.incomeDue ?? tenant.due;
+              const balance = paid - due;
               return (
                 <div
                   key={i}
@@ -139,7 +147,7 @@ export default function YearFigures({ className, dashboardData }) {
                         balance < 0 ? CHART_UNPAID_LIGHT : CHART_PAID_LIGHT
                     }}
                   >
-                    {formatNumber(tenant.paid)} / {formatNumber(tenant.due)}
+                    {formatNumber(paid)} / {formatNumber(due)}
                   </span>
                 </div>
               );
