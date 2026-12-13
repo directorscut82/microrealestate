@@ -23,6 +23,7 @@ import type { ShareOutcome } from './chargecarry.js';
 // Deep path: the barrel of common is replaced wholesale by `unstable_mockModule` in dozens of
 // suites that load this file, and a new export there would break every one (as orgclock does).
 import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
+import { resolveOwnerTag } from '@microrealestate/common/dist/utils/ownerstatement.js';
 import type { VariableEstimatePlan } from '@microrealestate/common/dist/utils/buildingprojection.js';
 import {
   carryOwnerPayments,
@@ -3947,7 +3948,9 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
           const orphan = carryOwnerPayments(orphanRow);
           if (!orphan.payments.length) continue;
           const flowable = orphan.payments.every(
-            (p: any) => !p.ownerKey || targetOwnerKeys.has(String(p.ownerKey))
+            (p: any) =>
+              !p.ownerKey ||
+              resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
           );
           if (flowable) {
             migrationPayments.push(...orphan.payments);
@@ -5929,23 +5932,34 @@ function _applyRepairPaymentPool(
   const _placedByBucket = new Map<string, number>(); // extra € consumed by Pass-0, per source bucket
   let _passZeroDropped = 0; // € Pass-0 DROPPED as a re-billed occupied-overpay (double-count avoidance)
   {
-    // rows a given ownerKey tag owns a slice of (exact ownerKeyOf match on the
-    // unit's owners), pre-indexed. Building-wide rows (propertyId null) are never
-    // Pass-0 targets — they resolve to no single unit owner.
-    const rowsForTag = new Map<string, any[]>();
+    // rows a given ownerKey tag owns a slice of: those whose unit's owners include it — exactly
+    // (ownerKeyOf match) or, when the owner's name was corrected since (resolveOwnerTag: the same
+    // ΑΦΜ), as the current owner it resolves to in THAT unit. Building-wide rows (propertyId null)
+    // are never Pass-0 targets — they resolve to no single unit owner.
+    const unitKeysOf = new Map<string, string[]>();
     for (const row of liveRows) {
-      if (!row.propertyId) continue;
+      if (!row.propertyId || unitKeysOf.has(String(row.propertyId))) continue;
       const unit = (building.units || []).find(
         (u: any) => String(u.propertyId) === String(row.propertyId)
       );
-      for (const o of (unit?.owners || []) as any[]) {
-        const key = ownerKeyOf(o);
-        if (!key) continue;
-        const l = rowsForTag.get(key) || [];
-        l.push(row);
-        rowsForTag.set(key, l);
-      }
+      unitKeysOf.set(
+        String(row.propertyId),
+        ((unit?.owners || []) as any[]).map((o) => ownerKeyOf(o)).filter(Boolean)
+      );
     }
+    const rowsForTag = new Map<string, any[]>();
+    const rowsOfTag = (tag: string): any[] => {
+      const known = rowsForTag.get(tag);
+      if (known) return known;
+      const rows: any[] = liveRows.filter(
+        (row: any) =>
+          row.propertyId &&
+          resolveOwnerTag(tag, unitKeysOf.get(String(row.propertyId)) || []) !==
+            null
+      );
+      rowsForTag.set(tag, rows);
+      return rows;
+    };
     // Aggregate the TAGGED payments PER OWNER (across every source bucket), so
     // an owner who paid into two buckets is placed/overpay-resolved as ONE
     // person. Keying only per-bucket was wrong: an owner's u1 payment lands on
@@ -5960,7 +5974,7 @@ function _applyRepairPaymentPool(
       for (const p of pays) {
         const tag = p.ownerKey ? String(p.ownerKey) : null;
         if (!tag) continue; // untagged → bucket-keyed passes handle it
-        if (!rowsForTag.has(tag)) continue; // tag maps to no current owner row → fallback
+        if (rowsOfTag(tag).length === 0) continue; // tag maps to no current owner row → fallback
         paidByTag.set(tag, _round((paidByTag.get(tag) || 0) + p.amount));
         const bm = bucketsByTag.get(tag) || new Map<string, number>();
         bm.set(bucket, _round((bm.get(bucket) || 0) + p.amount));
@@ -5968,7 +5982,7 @@ function _applyRepairPaymentPool(
       }
     }
     for (const [tag, totalPaid] of paidByTag) {
-      const targets = rowsForTag.get(tag)!;
+      const targets = rowsOfTag(tag);
       let toPlace = _round(totalPaid);
       for (const row of targets) {
         if (toPlace <= 0.005) break;
@@ -7306,7 +7320,9 @@ export async function _recomputeVacantOwnerCharges(
       // as a source:'credit' row on the orphan's OWN propertyId, preserving the
       // payer's ownerKey — mirrors saveMonthlyStatement's reattach-orphans.
       const flowable = orphan.payments.every(
-        (p: any) => !p.ownerKey || targetOwnerKeys.has(String(p.ownerKey))
+        (p: any) =>
+          !p.ownerKey ||
+          resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
       );
       if (flowable) {
         migrationPayments.push(...orphan.payments);

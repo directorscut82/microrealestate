@@ -9,6 +9,7 @@ import { validateFiniteNumber, validateStringField } from '../validators.js';
 import moment from 'moment';
 import { orgTerm, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
+import { stableOwnerTxnId } from '../utils/ownerpaymenttxn.js';
 
 // Per-owner € split for DISPLAY — re-exported from the SINGLE canonical
 // implementation in common so the owner ledger, the building-expense
@@ -566,18 +567,6 @@ export function _aggregateOwners(
       // recorded ownerKey. `taggedPaid` is the total of ATTRIBUTED payments;
       // when it covers the whole paidAmount we attribute per owner exactly,
       // otherwise (legacy untagged rows) we fall back to the proportional split.
-      const taggedPaidByKey = new Map<string, number>();
-      let taggedPaid = 0;
-      for (const p of payments) {
-        const k = p && p.ownerKey ? String(p.ownerKey) : '';
-        if (!k) continue;
-        const amt = Number(p.amount) || 0;
-        taggedPaidByKey.set(k, _round((taggedPaidByKey.get(k) || 0) + amt));
-        taggedPaid = _round(taggedPaid + amt);
-      }
-      // Use attribution only when the tagged payments account for (essentially)
-      // all recorded money — a partially-tagged row would otherwise under-credit.
-      const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
       const src = row.source || 'expense';
       // A repair row's expenseId is the repair _id (not a building expense), so
       // type='repair'; otherwise look up the source expense's schema type.
@@ -657,6 +646,13 @@ export function _aggregateOwners(
       }
       keys = Array.from(new Set(keys)).filter((k) => owners.has(k));
       if (keys.length === 0) continue;
+      // Each payment's tag is read against THIS row's owner set: a tag whose payer's name was
+      // corrected since resolves to the current owner with the same ΑΦΜ (resolveOwnerTag).
+      const { byKey: taggedPaidByKey, total: taggedPaid } =
+        OwnerStatement.taggedPaymentsByOwner(payments, keys);
+      // Use attribution only when the tagged payments account for (essentially)
+      // all recorded money — a partially-tagged row would otherwise under-credit.
+      const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
       // Split the charge PROPORTIONALLY across co-owners so each owner's
       // ledger shows their OWN share (not the full amount on one canonical
       // owner). A €50 charge on a building with 2 co-owners at 50% each
@@ -1382,6 +1378,55 @@ export function autoSpreadOwnerPayment(
   return allocation;
 }
 
+// The owner set a row's payment tags are read against: its apartment's owners, else (a building-wide
+// row, or an apartment without owners) the building's distinct owners — as _aggregateOwners does.
+function rowOwnerSetOf(b: any): (row: any) => string[] {
+  let byUnit: Map<string, string[]> | null = null;
+  let ofBuilding: string[] = [];
+  return (row: any) => {
+    if (!byUnit) {
+      byUnit = new Map<string, string[]>();
+      const all = new Set<string>();
+      for (const u of b?.units || []) {
+        const ks = (u.owners || []).map((o: any) => ownerKeyOf(o)).filter(Boolean);
+        ks.forEach((k: string) => all.add(k));
+        if (u.propertyId && ks.length) byUnit.set(String(u.propertyId), ks);
+      }
+      ofBuilding = Array.from(all);
+    }
+    return (row?.propertyId && byUnit.get(String(row.propertyId))) || ofBuilding;
+  };
+}
+
+// The requester's OTHER KEYS for the question «is this the payment I already recorded?»: every key K ≠
+// his that (a) is in the realm, as a payment tag or as a current owner key, (b) carries the same
+// non-empty ΑΦΜ, and (c) is nowhere a current owner of the same apartment as his key — two current
+// owners of one apartment who share an ΑΦΜ are two people as far as the app knows. The crediting of
+// payments (resolveOwnerTag, per row) is not this: a person split across apartments by a name
+// corrected in some of them has two keys, and a payment he typed on the page of one is recorded in
+// rows of both.
+function otherKeysOf(buildings: any[], ownerKey: string): Set<string> {
+  const taxId = OwnerStatement.taxIdOfOwnerKey(ownerKey);
+  const others = new Set<string>();
+  if (!taxId) return others;
+  const seen = new Set<string>();
+  const sharesAnApartment = new Set<string>();
+  for (const b of buildings || []) {
+    for (const u of b?.units || []) {
+      const keys: string[] = (u.owners || []).map((o: any) => ownerKeyOf(o)).filter(Boolean);
+      keys.forEach((k) => seen.add(k));
+      if (keys.includes(ownerKey)) keys.forEach((k) => sharesAnApartment.add(k));
+    }
+    for (const row of b?.ownerMonthlyExpenses || []) {
+      for (const p of row?.payments || []) if (p?.txnId && p.ownerKey) seen.add(String(p.ownerKey));
+    }
+  }
+  for (const k of seen) {
+    if (k !== ownerKey && OwnerStatement.taxIdOfOwnerKey(k) === taxId && !sharesAnApartment.has(k)) others.add(k);
+  }
+  return others;
+}
+
 // Sum the payment slices already recorded under `txnId` across the realm's
 // buildings — the committed portion of a prior, partially-failed submit of the
 // SAME payment. An owner payment can fan slices across several buildings and
@@ -1389,25 +1434,44 @@ export function autoSpreadOwnerPayment(
 // leaves some slices committed (409 to the caller). The retry carries the same
 // txnId; pay() subtracts what already landed and records only the remainder —
 // a naive retry would re-record real money. Pure + exported for unit testing.
+// A slice counts as the requester's when its stored tag EQUALS his key (as it always did), and also
+// when the tag resolves to his key in the row's owner set (his name was corrected since). The
+// resolver only adds: a key that is no longer a current key of the row still recognises its own tags.
+// `idUnderKey` (given only when `txnId` is the id the landlord app derives for this key and this
+// payload) adds the same payment as it was recorded under another key of the same person (see
+// otherKeysOf): a slice tagged with such a key and stored under the id the app derived for THAT key,
+// wherever it sits.
 export function committedSlicesForTxn(
   buildings: any[],
   txnId: string,
-  ownerKey: string
+  ownerKey: string,
+  idUnderKey?: (tag: string) => string
 ): { byCharge: Map<string, number>; total: number } {
   const byCharge = new Map<string, number>();
+  const others = idUnderKey ? otherKeysOf(buildings, ownerKey) : null;
+  const idOfTag = new Map<string, string>();
   let total = 0;
   for (const b of buildings || []) {
+    const ownerSetOf = rowOwnerSetOf(b);
     for (const row of b?.ownerMonthlyExpenses || []) {
       for (const p of row?.payments || []) {
         // Match BOTH txnId AND ownerKey — a client-generated txnId is unique in
         // practice, but scoping to the paying owner too means a hostile/colliding
         // key can never cross-credit another owner's committed slices into this
         // owner's remainder computation.
-        if (
-          p?.txnId &&
-          String(p.txnId) === txnId &&
-          String(p.ownerKey || '') === ownerKey
-        ) {
+        const tag = String(p?.ownerKey || '');
+        const stored = p?.txnId ? String(p.txnId) : '';
+        let counts = false;
+        if (stored && stored === txnId) {
+          counts =
+            tag === ownerKey ||
+            OwnerStatement.resolveOwnerTag(p.ownerKey, ownerSetOf(row)) === ownerKey;
+        } else if (stored && idUnderKey && others && others.has(tag)) {
+          let id = idOfTag.get(tag);
+          if (id === undefined) idOfTag.set(tag, (id = idUnderKey(tag)));
+          counts = stored === id;
+        }
+        if (counts) {
           const amt = _round(Number(p.amount) || 0);
           if (amt <= 0.005) continue;
           const id = String(row._id);
@@ -1514,13 +1578,28 @@ export async function pay(req: Req, res: Res) {
     throw refusal('Ο ιδιοκτήτης δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.', 404);
   }
 
+  // The landlord app derives the txnId from the payer's KEY and from what was typed. When this id is
+  // the one it derives for (this key, this payload), the same typed payment also counts as already
+  // recorded under the id it would have derived for an EARLIER key of the same person: a stored tag
+  // that resolves to this key (his name was corrected since). Any other id (another client, an API
+  // caller): no alternates, as before.
+  let idUnderKey: ((tag: string) => string) | undefined;
+  if (txnId) {
+    try {
+      if (stableOwnerTxnId(ownerKey, payment) === txnId) {
+        idUnderKey = (tag: string) => stableOwnerTxnId(tag, payment);
+      }
+    } catch {
+      // not a payload the app builds
+    }
+  }
   // Idempotent-retry reconciliation: slices this txnId already landed in a
   // prior, partially-committed submit. They have ALREADY reduced the charges'
   // outstanding in the aggregation above, so the caller's replayed payload must
   // be shrunk by them BEFORE validation/spread — otherwise the retry either
   // 422s on the cap check or double-records the committed money.
   const committed = txnId
-    ? committedSlicesForTxn(lean as any[], txnId, ownerKey)
+    ? committedSlicesForTxn(lean as any[], txnId, ownerKey, idUnderKey)
     : { byCharge: new Map<string, number>(), total: 0 };
 
   // Resolve the allocation: caller-supplied (specific/custom) or auto-spread.

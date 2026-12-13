@@ -24,6 +24,61 @@ export function ownerKeyOf(owner: any): string {
 
 const _round = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
+// The ΑΦΜ a key carries: '' for an `m:` key and for a key without one.
+const _taxIdOfKey = (key: string): string => {
+  if (!key.startsWith('n:')) return '';
+  const i = key.lastIndexOf('|');
+  return i < 0 ? '' : key.slice(i + 1);
+};
+// the same, for a caller outside this file (the replay check of pay() reads the ΑΦΜ of the requester's key)
+export const taxIdOfOwnerKey = _taxIdOfKey;
+
+// A payment is tagged with the key its payer had the day it was recorded. When his NAME was
+// corrected since (the ΑΦΜ is the person), the tag equals no current key: it is the key of the one
+// owner of the row's owner set (`currentKeys`) who carries the same ΑΦΜ. null = the tag is nobody's
+// (no ΑΦΜ in it, an `m:` tag, the ΑΦΜ carried by none or by two different current keys): the caller
+// treats it as it always did. A tag that IS a current key resolves to itself. Nothing is stored.
+export function resolveOwnerTag(
+  tag: string | null | undefined,
+  currentKeys: Iterable<string>
+): string | null {
+  const t = String(tag ?? '');
+  if (!t) return null;
+  const keys = new Set<string>();
+  for (const k of currentKeys) if (k) keys.add(String(k));
+  if (keys.has(t)) return t;
+  const taxId = _taxIdOfKey(t);
+  if (!taxId) return null;
+  let found: string | null = null;
+  for (const k of keys) {
+    if (_taxIdOfKey(k) !== taxId) continue;
+    if (found !== null) return null;
+    found = k;
+  }
+  return found;
+}
+
+// What each owner of a row has paid by the tags of its payments, a tag read through resolveOwnerTag
+// (one that resolves to nobody keeps its own key and so matches no slice). `total` is every tagged
+// euro: the callers compare it with what the row holds.
+export function taggedPaymentsByOwner(
+  payments: any[],
+  currentKeys: Iterable<string>
+): { byKey: Map<string, number>; total: number } {
+  const keys = Array.from(currentKeys);
+  const byKey = new Map<string, number>();
+  let total = 0;
+  for (const p of payments) {
+    const tag = p && p.ownerKey ? String(p.ownerKey) : '';
+    if (!tag) continue;
+    const amt = Number(p.amount) || 0;
+    const k = resolveOwnerTag(tag, keys) ?? tag;
+    byKey.set(k, _round((byKey.get(k) || 0) + amt));
+    total = _round(total + amt);
+  }
+  return { byKey, total };
+}
+
 // Is an expense ACTIVE for a term, compared at YYYYMM granularity? Mirrors
 // api/businesslogic/tasks/1_base.isExpenseActiveForTerm — duplicated here (not
 // imported) because `common` must not depend on `api`. Both must agree.
@@ -706,15 +761,10 @@ export function buildOwnerStatement(
       // they are PAID (and the paying one over-paid) — the legal PDF would then
       // contradict the on-screen ledger. Fall back to proportional only for
       // legacy untagged rows.
-      const taggedPaidByKey = new Map<string, number>();
-      let taggedPaid = 0;
-      for (const p of payments) {
-        const k = p && p.ownerKey ? String(p.ownerKey) : '';
-        if (!k) continue;
-        const amt = Number(p.amount) || 0;
-        taggedPaidByKey.set(k, _round((taggedPaidByKey.get(k) || 0) + amt));
-        taggedPaid = _round(taggedPaid + amt);
-      }
+      // A tag whose payer's name was corrected since is read as the current owner with the same
+      // ΑΦΜ (resolveOwnerTag, against this row's owner set).
+      const { byKey: taggedPaidByKey, total: taggedPaid } =
+        taggedPaymentsByOwner(payments, keys);
       const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
       const matchedTagged = slices.reduce(
         (s: number, sl: any) =>
