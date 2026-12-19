@@ -825,7 +825,9 @@ export async function all(req: Req, res: Res) {
                 vat: '$$r.total.vat',
                 payment: '$$r.total.payment'
               },
-              // the lines of the bill: what is rent and what is κοινόχρηστα (incomeparts.ts)
+              // the lines of the bill: what is rent and what is κοινόχρηστα (incomeparts.ts); the rent
+              // lines too, or a payment that names a rent line (`preTax:0`) matches nothing
+              preTaxAmounts: '$$r.preTaxAmounts',
               charges: '$$r.charges',
               buildingCharges: '$$r.buildingCharges',
               debts: '$$r.debts',

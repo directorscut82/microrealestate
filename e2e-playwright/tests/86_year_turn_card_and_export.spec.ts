@@ -13,8 +13,9 @@
  * Whatever month the spec runs in, two billed months are in the year before, the months up
  * to this one have come, and the last month of the lease has not:
  *
- *   · the card's right foot reads «Ανεξόφλητο έως σήμερα» and holds every month that has
- *     come, of both years;
+ *   · the card's right foot reads «Ανεξόφλητο έως σήμερα» and holds this year's months that
+ *     have come; the months of the year before are on the line «Οφειλή προηγούμενων ετών»
+ *     under the bar (order IYB);
  *   · the export of this year has «Οφειλή προηγούμενων ετών» right before January's
  *     columns (2 × 500 €), a «Οφειλή» cell for each month that has come, none for the
  *     month that has not, and «Σύνολο οφειλών» = the whole debt;
@@ -151,7 +152,7 @@ test.beforeEach(() => {
   );
 });
 
-test('86.1 — the card says what is owed to date: the months that have come, of both years', async ({
+test('86.1 — the card says what is owed to date: this year’s months that have come, and the year before on its own line', async ({
   page
 }) => {
   const owed = RENT * BILLED.length;
@@ -177,7 +178,14 @@ test('86.1 — the card says what is owed to date: the months that have come, of
   await expect(foot, 'the right foot of the rent bar').toBeVisible({
     timeout: 60_000
   });
-  expect(parseEuro((await foot.innerText()).split(':')[1])).toBe(owed);
+  expect(parseEuro((await foot.innerText()).split(':')[1])).toBe(
+    RENT * THIS_YEAR_BILLED.length
+  );
+  const earlier = page.getByText('Οφειλή προηγούμενων ετών');
+  await expect(earlier, 'the line of the year before').toHaveCount(1);
+  expect(parseEuro((await earlier.innerText()).split(':')[1])).toBe(
+    RENT * LAST_YEAR_BILLED.length
+  );
 });
 
 test('86.2 — the export of this year: the column of earlier years, then the months that have come', async () => {

@@ -128,6 +128,9 @@ async function _toBuildingData(
           'rents.total.balance': 1,
           // what of the money and of the debt is κοινόχρηστα, which is not income (incomeparts.ts)
           'rents.total.vat': 1,
+          // every field of a row that incomeParts reads: the rent lines too, or a payment that names a
+          // rent line (`preTax:0`) matches nothing and is counted against the oldest bill
+          'rents.preTaxAmounts': 1,
           'rents.charges': 1,
           'rents.buildingCharges': 1,
           'rents.vats': 1,
@@ -172,6 +175,24 @@ async function _toBuildingData(
         propIdToBuildingId.set(String(u.propertyId), String(b._id));
     }
   }
+  // The card's bar counts THIS year's months that have come: of their rent, what is paid by now
+  // and what is unpaid today, however late the money was recorded (incomeparts.ts, as the dashboard's
+  // year chart reads it). What tenants still owe from the years before is `earlierYears`, apart.
+  type YearBar = {
+    year: number;
+    settled: number;
+    left: number;
+    passThrough: { settled: number; left: number };
+    earlierYears: number;
+  };
+  const emptyYearBar = (): YearBar => ({
+    year: currentYear,
+    settled: 0,
+    left: 0,
+    passThrough: { settled: 0, left: 0 },
+    earlierYears: 0
+  });
+  const BUILDING_LINES = new Set(['buildingCharge', 'repair']);
   const rentYTDByBuilding = new Map<
     string,
     {
@@ -180,7 +201,10 @@ async function _toBuildingData(
       passThrough: { collected: number; owed: number };
     }
   >();
+  const rentThisYearByBuilding = new Map<string, YearBar>();
   const _r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+  // the year bar's rows are summed in cents, as incomeparts.ts works them: no sum drifts
+  const cents = (n: number) => Math.round((Number(n) || 0) * 100);
   // Reuse the single tenant fetch above (L3) — it now carries the rents.total
   // projection this YTD rollup needs.
   for (const t of tenants as any[]) {
@@ -212,11 +236,31 @@ async function _toBuildingData(
     // passes through and is shown apart (incomeparts.ts).
     let ptCollected = 0;
     let ptOwed = 0;
+    let yearSettled = 0;
+    let yearLeft = 0;
+    let ptYearSettled = 0;
+    let ptYearLeft = 0;
+    let earlierYears = 0;
     for (const p of incomeParts(t.rents, nowTerm)) {
       if (p.term !== null && Math.floor(p.term / 1000000) === currentYear) {
         ptCollected += p.cashPassThrough;
       }
       ptOwed += p.owedPassThrough;
+      if (p.term === null || p.term > nowTerm) continue;
+      let incomeLeft = 0;
+      let anyLeft = 0;
+      for (const [kind, amount] of Object.entries(p.left)) {
+        anyLeft += cents(amount);
+        if (!BUILDING_LINES.has(kind)) incomeLeft += cents(amount);
+      }
+      if (Math.floor(p.term / 1000000) === currentYear) {
+        yearSettled += cents(p.bill) - cents(p.billedPassThrough) - incomeLeft;
+        yearLeft += incomeLeft;
+        ptYearSettled += cents(p.billedPassThrough) - cents(p.leftPassThrough);
+        ptYearLeft += cents(p.leftPassThrough);
+      } else {
+        earlierYears += anyLeft;
+      }
     }
     const slot = rentYTDByBuilding.get(bid) || {
       collected: 0,
@@ -227,6 +271,13 @@ async function _toBuildingData(
     slot.owed = _r2(slot.owed + owed - ptOwed);
     slot.passThrough.collected = _r2(slot.passThrough.collected + ptCollected);
     slot.passThrough.owed = _r2(slot.passThrough.owed + ptOwed);
+    const bar = rentThisYearByBuilding.get(bid) || emptyYearBar();
+    bar.settled = _r2(bar.settled + yearSettled / 100);
+    bar.left = _r2(bar.left + yearLeft / 100);
+    bar.passThrough.settled = _r2(bar.passThrough.settled + ptYearSettled / 100);
+    bar.passThrough.left = _r2(bar.passThrough.left + ptYearLeft / 100);
+    bar.earlierYears = _r2(bar.earlierYears + earlierYears / 100);
+    rentThisYearByBuilding.set(bid, bar);
     rentYTDByBuilding.set(bid, slot);
   }
 
@@ -271,6 +322,8 @@ async function _toBuildingData(
         owed: 0,
         passThrough: { collected: 0, owed: 0 }
       },
+      tenantRentThisYear:
+        rentThisYearByBuilding.get(String(building._id)) || emptyYearBar(),
       uncollected: uncollectedByBuilding.get(String(building._id)) || null
     };
   });

@@ -1043,13 +1043,27 @@ export default function BuildingDashboard({ building }) {
           thin two-tone tracks (not the fat near-black blob). Only the bars that
           have data render. */}
       {(() => {
-        const ytd = building?.tenantRentYTD || { collected: 0, owed: 0 };
+        // The bar counts THIS year's months that have come (the server's `tenantRentThisYear`): what of
+        // their rent is paid by now and what is unpaid today. What is still owed from earlier years is a
+        // line apart. An answer without it reads as it always did, from the tile's figures.
+        const thisYear = building?.tenantRentThisYear;
+        const ytd = thisYear
+          ? {
+              collected: Number(thisYear.settled) || 0,
+              owed: Number(thisYear.left) || 0,
+              passThrough: {
+                collected: Number(thisYear.passThrough?.settled) || 0,
+                owed: Number(thisYear.passThrough?.left) || 0
+              }
+            }
+          : building?.tenantRentYTD || { collected: 0, owed: 0 };
+        const earlierYears = Number(thisYear?.earlierYears) || 0;
         const rentTotal = (Number(ytd.collected) || 0) + (Number(ytd.owed) || 0);
         // What tenants pay for the building's shared expenses is not rent: a line under the rent bar.
         const pt = ytd.passThrough || { collected: 0, owed: 0 };
         // The card is drawn whenever the year holds money, as it always was: a year whose only
         // money is the building's shared expenses shows a rent bar of zero and the line.
-        const hasRent = rentTotal + pt.collected + pt.owed > 0;
+        const hasRent = rentTotal + pt.collected + pt.owed + earlierYears > 0;
         // The owner bar is the server's: what the building's owners owe up to today (earlier years
         // included), and what was paid on the months of this year that have come.
         const ownerPaid = building?.ownerYear?.paid ?? 0;
@@ -1061,7 +1075,7 @@ export default function BuildingDashboard({ building }) {
           <Card className="p-5">
             <SectionLabel className="mb-3">
               {t('From {{date}}', {
-                date: `01/01/${new Date().getFullYear()}`
+                date: `01/01/${thisYear?.year ?? new Date().getFullYear()}`
               })}
             </SectionLabel>
             <div className="space-y-4">
@@ -1101,6 +1115,15 @@ export default function BuildingDashboard({ building }) {
                         {' / '}
                         <NumberFormat value={pt.collected + pt.owed} showZero />
                       </span>
+                    </div>
+                  )}
+                  {earlierYears > 0 && (
+                    <div className="text-label text-ink-soft mt-1.5">
+                      <span className="text-oxide" aria-hidden="true">
+                        ●
+                      </span>{' '}
+                      {t('Owed from earlier years')}:{' '}
+                      <NumberFormat value={earlierYears} showZero />
                     </div>
                   )}
                 </div>
