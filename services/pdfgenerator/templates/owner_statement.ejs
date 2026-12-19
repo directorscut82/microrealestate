@@ -15,16 +15,34 @@
 								<%=_.t('Owner expense statement')%>
 							</div>
 
-							<%- include('partials/customerreference.ejs', { rent: rent, labelKey: 'Statement number', periodLabelKey: 'Period' }) %>
-
 								<div class="items">
 									<table>
-										<%- include('partials/invoicebody.ejs', { rent: rent }) %>
-
+										<thead>
+											<tr>
+												<td colspan="4" class="statement-reference">
+													<%- include('partials/customerreference.ejs', { rent: rent, labelKey: 'Statement number', periodLabelKey: 'Period' }) %>
+												</td>
+											</tr>
+											<tr>
+												<th><%= _.t('Description') %></th>
+												<th><%= _.t('Quantity') %></th>
+												<th><%= _.t('Unit price without VAT') %></th>
+												<th><%= _.t('Total without VAT') %></th>
+											</tr>
+										</thead>
+										<tbody class="statement-lines">
+											<%- include('partials/invoicebody.ejs', { rent: rent, omitHeadingRow: true }) %>
+										</tbody>
+										<tbody class="statement-closing">
 											<%- include('partials/invoicetotal.ejs', { rent: rent }) %>
+											<tr>
+												<td colspan="4" class="statement-signature">
+													<%- include('partials/footer.ejs') %>
+												</td>
+											</tr>
+										</tbody>
 									</table>
 								</div>
-								<%- include('partials/footer.ejs') %>
 			</div>
 			<% }); %>
 	</body>

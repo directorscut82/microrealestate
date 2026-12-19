@@ -302,10 +302,22 @@ span.error {
  * flow below that zone (margin-top reserves it) and let .footer flow AFTER the
  * table instead of pinning to the page bottom. Puppeteer then paginates the tall
  * body across A4 pages; break-inside rules keep rows/footer from splitting. */
+/* The named page gives EVERY sheet of the statement a 10mm top and bottom margin: the
+ * continuation sheets used to start at the paper's edge. Sheet 1's content starts where it
+ * did because the box has no top padding of its own (the margin is the 10mm it had); the
+ * bottom padding and the 297mm minimum height went with it, or a short statement would
+ * spill onto a second, empty sheet. Every other document keeps the unnamed page below. */
+@page owner-statement {
+  margin: 10mm 0;
+}
 .page.owner-statement {
+  page: owner-statement;
   height: auto;
-  min-height: 297mm;
-  padding: 10mm 10mm 15mm 10mm;
+  min-height: 0;
+  padding: 0 10mm;
+}
+.page.owner-statement + .page.owner-statement {
+  break-before: page;
 }
 /* Convert the whole owner-statement to NORMAL FLOW so nothing overlaps and the
  * item list paginates. The base template positions the header blocks
@@ -352,6 +364,8 @@ span.error {
 }
 .page.owner-statement .items table {
   page-break-inside: auto;
+  border-top: none;
+  border-bottom: none;
 }
 .page.owner-statement .items tr {
   page-break-inside: avoid;
@@ -359,6 +373,39 @@ span.error {
 .page.owner-statement .footer {
   margin-top: 12mm;
   page-break-inside: avoid;
+}
+/* The reference block and the column heading are the table's head, which Chromium
+ * repeats on every sheet the table continues on. The head cell for the reference block
+ * has none of the item cells' borders or padding; the table's top rule (border-top: none
+ * above) moved to the heading row, under it; and the head is 9pt like the body, which the
+ * heading row used to inherit from the implicit <tbody> it sat in. */
+.page.owner-statement .items thead {
+  font-size: 9pt;
+}
+.page.owner-statement .items thead td.statement-reference {
+  border: none;
+  padding: 0;
+}
+.page.owner-statement .items thead th {
+  border-top: 1pt solid #555;
+}
+/* The five closing lines and the signature are ONE unit: it never splits, and moves to
+ * the next sheet whole. The signature is the unit's last row because Chromium does not
+ * keep a block that follows a table with the table's last rows (break-before: avoid on
+ * it is ignored on a sheet the table continues on), and it had been left alone on a
+ * sheet. The table's bottom rule is the last closing line's, as it was; the signature's
+ * cell has no borders or padding, and is 10pt as the footer always was (the table body's
+ * 9pt would shrink it). */
+.page.owner-statement .items tbody.statement-closing {
+  break-inside: avoid;
+}
+.page.owner-statement .items tbody.statement-closing tr:nth-last-child(2) td {
+  border-bottom: 1pt solid #555;
+}
+.page.owner-statement .items td.statement-signature {
+  border: none;
+  padding: 0;
+  font-size: 10pt;
 }
 /* ─── Rentcall: flow layout (same technique as owner-statement) ───
  * The generic .page keeps all blocks absolute-positioned at fixed mm. That

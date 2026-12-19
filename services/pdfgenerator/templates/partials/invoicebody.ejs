@@ -1,9 +1,12 @@
+<%# omitHeadingRow (optional): the owner statement prints this row itself, in its table head. -%>
+<% if (typeof omitHeadingRow === 'undefined' || !omitHeadingRow) { -%>
 <tr>
   <th><%= _.t('Description') %></th>
   <th><%= _.t('Quantity') %></th>
   <th><%= _.t('Unit price without VAT') %></th>
   <th><%= _.t('Total without VAT') %></th>
 </tr>
+<% } -%>
 
 <%
 // Building expense type → localized label key. MUST match the landlord app's
