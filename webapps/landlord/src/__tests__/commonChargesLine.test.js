@@ -591,8 +591,8 @@ describe('the dashboard «Ενοίκια»: the bars read the income figures of 
   it('the hover box: the header is the sum of its rows, the rows are each tenant’s rent paid / rent billed', async () => {
     const { text, rows } = await hoverOf([JULY], '072020');
     expect(text).toContain('Εισπραχθέντα1.910,00 €');
-    // nothing of the rent is owed: no «Οφειλές» line, as on the live bar
-    expect(text).not.toContain('Οφειλές');
+    // nothing of the rent is owed: no «Ανεξόφλητο έως σήμερα» line, as on the live bar
+    expect(text).not.toContain('Ανεξόφλητο έως σήμερα');
     expect(rows).toContain('ΔΟΚΙΜΗ ΒΗΤΑ300,00 € / 300,00 €');
     expect(rows).toContain('ΔΟΚΙΜΗ ΑΛΦΑ1.610,00 € / 1.610,00 €');
     const collected = rows
@@ -616,7 +616,7 @@ describe('the dashboard «Ενοίκια»: the bars read the income figures of 
     };
     const { text, rows } = await hoverOf([DEC], '122020');
     expect(text).toContain('Εισπραχθέντα0,00 €');
-    expect(text).toContain('Οφειλές600,00 €');
+    expect(text).toContain('Ανεξόφλητο έως σήμερα600,00 €');
     const owed = rows
       .filter((r) => r.includes(' / '))
       .map((r) => {

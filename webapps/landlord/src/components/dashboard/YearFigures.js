@@ -74,9 +74,11 @@ export default function YearFigures({ className, dashboardData }) {
           yearMonth: moment(revenues.month, 'MMYYYY').format('YYYY.MM'),
           // the card is drawn whenever the month holds money, whatever part of it is rent
           hasMoney: revenues.notPaid !== 0 || revenues.paid !== 0,
-          // the bars are the owner's income: rent only (an older answer has the whole figures only)
-          paid: revenues.incomePaid ?? revenues.paid,
-          notPaid: revenues.incomeNotPaid ?? revenues.notPaid
+          // a bar says how much of THAT month's own rent is paid by now (dark) and how much is not
+          // (light), whenever the money came; an older answer has the money recorded on the month
+          paid: revenues.incomeSettled ?? revenues.incomePaid ?? revenues.paid,
+          notPaid:
+            revenues.incomeLeft ?? revenues.incomeNotPaid ?? revenues.notPaid
         };
         if (revenuesMoment.isSameOrBefore(now)) {
           acc.push(graphData);
@@ -94,9 +96,11 @@ export default function YearFigures({ className, dashboardData }) {
 
   const handleClick = (dataKey) => (data) => {
     const { yearMonth } = data;
-    router.push(
-      `/${router.query.organization}/rents/${yearMonth}?statuses=${statusesOfBar(dataKey)}`
-    );
+    // The dark part opens the whole month: the month's row keeps its «Ανεξόφλητο» dot until the
+    // tenant's whole account is settled, so a filter on paid rents would hide a month paid late.
+    const statuses =
+      dataKey === 'paid' ? '' : `?statuses=${statusesOfBar(dataKey)}`;
+    router.push(`/${router.query.organization}/rents/${yearMonth}${statuses}`);
   };
 
   const CustomBarTooltip = ({ active, payload }) => {
@@ -111,26 +115,35 @@ export default function YearFigures({ className, dashboardData }) {
     // and claimed it was "pinned", which it never was — dead UI. Let the tooltip
     // size to its content like a normal hover tooltip instead.
     return (
-      <div className="bg-bone border border-stone-line rounded-lg shadow-floating px-2.5 py-1.5 text-label max-w-60">
+      <div className="bg-bone border border-stone-line rounded-lg shadow-floating px-2.5 py-1.5 text-label max-w-60 md:max-w-80">
         <div className="font-medium text-body text-ink mb-1 leading-tight">
           {moment(data.month, 'MMYYYY').format('MMMM YYYY')}
         </div>
         <div className="flex justify-between gap-3 mb-0.5 font-mono tabular-nums text-label">
-          <span style={{ color: CHART_PAID_LIGHT }}>{t('Collected')}</span>
+          <span
+            className="md:whitespace-nowrap"
+            style={{ color: CHART_PAID_LIGHT }}
+          >
+            {t('Collected')}
+          </span>
           <span className="text-ink">{formatNumber(data.paid)}</span>
         </div>
         {data.notPaid > 0 && (
           <div className="flex justify-between gap-3 mb-0.5 font-mono tabular-nums text-label">
-            <span className="text-ink-muted">{t('Owed')}</span>
+            <span className="text-ink-muted md:whitespace-nowrap">
+              {t('Rent owed to date')}
+            </span>
             <span className="text-ink">{formatNumber(data.notPaid)}</span>
           </div>
         )}
         {tenants.length > 0 && (
           <div className="mt-1.5 border-t border-stone-line pt-1.5 space-y-0.5">
             {tenants.map((tenant, i) => {
-              // the rent part, as the bar and the header are: each tenant's rent paid / rent billed
-              const paid = tenant.incomePaid ?? tenant.paid;
-              const due = tenant.incomeDue ?? tenant.due;
+              // as the bar and the header are: how much of the month's own rent is paid by now / the
+              // month's own rent
+              const paid =
+                tenant.incomeSettled ?? tenant.incomePaid ?? tenant.paid;
+              const due = tenant.incomeBilled ?? tenant.incomeDue ?? tenant.due;
               const balance = paid - due;
               return (
                 <div
@@ -214,12 +227,7 @@ export default function YearFigures({ className, dashboardData }) {
                       style={{ background: CHART_UNPAID }}
                       aria-hidden="true"
                     />
-                    <span>
-                      {t('Outstanding')}{' '}
-                      <span className="text-ink-muted">
-                        ({t('this month')})
-                      </span>
-                    </span>
+                    <span>{t('Rent owed to date')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span
@@ -227,7 +235,7 @@ export default function YearFigures({ className, dashboardData }) {
                       style={{ background: CHART_PAID }}
                       aria-hidden="true"
                     />
-                    <span>{t('Receipts')}</span>
+                    <span>{t('Collected')}</span>
                   </div>
                 </div>
               )}

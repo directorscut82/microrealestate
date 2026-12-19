@@ -67,6 +67,8 @@ export type LeftByKind = {
 
 export type RowIncomeParts = {
   term: number | null;
+  // The row's own bill (its total without what it carried in; never negative), in euros.
+  bill: number;
   // The money recorded on this row that paid pass-through lines (all payments, euros).
   cashPassThrough: number;
   // The same per payment, in the order of the row's `payments`.
@@ -395,6 +397,7 @@ export function incomeParts(
   const list = rents || [];
   const out: RowIncomeParts[] = list.map((rent) => ({
     term: figure(rent?.term),
+    bill: 0,
     cashPassThrough: 0,
     payments: (Array.isArray(rent?.payments)
       ? (rent!.payments as unknown[])
@@ -427,6 +430,7 @@ export function incomeParts(
 
   for (const row of prepared) {
     const o = out[row.index];
+    o.bill = row.bill / 100;
     o.billedPassThrough =
       row.lanes.filter(isBuilding).reduce((s, l) => s + l.amount, 0) / 100;
     o.duePassThrough = row.dueBuilding / 100;

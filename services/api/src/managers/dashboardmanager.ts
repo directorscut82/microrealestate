@@ -496,10 +496,25 @@ export function _computeTopUnpaid(
     .slice(0, 5);
 }
 
+// What is left today of the lines of a bill that are the owner's income: every kind of line but
+// the building's (incomeparts.ts `left`), euros.
+const BUILDING_LINES = new Set(['buildingCharge', 'repair']);
+function _incomeLeftOf(left: RowIncomeParts['left']): number {
+  return Object.entries(left).reduce(
+    (sum, [kind, amount]) => (BUILDING_LINES.has(kind) ? sum : sum + amount),
+    0
+  );
+}
+
 // Per-month revenue series (the YearFigures chart + pie). paid/notPaid per
 // month, notPaid being the unsigned shortfall on THIS month's bill only (carry
 // stripped + clamped ≥0 so a credit can't inflate it). Plus per-tenant lines
 // and per-bucket paid for the tooltips.
+// The year chart's bars read incomeBilled / incomeSettled / incomeLeft instead: how much of THAT
+// month's own rent is paid by now, whenever the money came, the oldest unpaid month first
+// (incomeParts, as «Ενοίκια», the building's bar and the overview count what is owed). paid / notPaid
+// stay the money RECORDED on the month against the month's bill: the month card and its pie read
+// them. incomePaid / incomeNotPaid stay for a client that does not know the new fields.
 export function _computeRevenues(
   allTenants: AnyRecord[],
   beginOfTheYear: moment.Moment,
@@ -519,6 +534,9 @@ export function _computeRevenues(
         notPaid: 0,
         incomePaid: 0,
         incomeNotPaid: 0,
+        incomeBilled: 0,
+        incomeSettled: 0,
+        incomeLeft: 0,
         baseRent: 0,
         charges: 0,
         buildingCharges: 0,
@@ -577,6 +595,9 @@ export function _computeRevenues(
             notPaid: 0,
             incomePaid: 0,
             incomeNotPaid: 0,
+            incomeBilled: 0,
+            incomeSettled: 0,
+            incomeLeft: 0,
             baseRent: 0,
             charges: 0,
             buildingCharges: 0,
@@ -613,6 +634,16 @@ export function _computeRevenues(
         acc[key].incomePaid += incomePaid;
         acc[key].incomeNotPaid +=
           incomePaid < incomeMonthDue ? incomeMonthDue - incomePaid : 0;
+        // how much of this month's own rent is paid by now: its bill without the building lines,
+        // and what is left of the other lines once every payment of the ledger is attributed
+        const incomeBilled = _round(
+          (rowParts?.bill ?? 0) - (rowParts?.billedPassThrough ?? 0)
+        );
+        const incomeLeft = _round(rowParts ? _incomeLeftOf(rowParts.left) : 0);
+        const incomeSettled = _round(incomeBilled - incomeLeft);
+        acc[key].incomeBilled += incomeBilled;
+        acc[key].incomeSettled += incomeSettled;
+        acc[key].incomeLeft += incomeLeft;
         acc[key].baseRent += tenantBaseRent;
         acc[key].charges += tenantCharges;
         acc[key].buildingCharges += tenantBuildingCharges;
@@ -650,6 +681,8 @@ export function _computeRevenues(
           // its rows
           incomePaid,
           incomeDue: incomeMonthDue,
+          incomeBilled,
+          incomeSettled,
           baseRent: tenantBaseRent,
           charges: tenantCharges,
           buildingCharges: tenantBuildingCharges,
@@ -682,6 +715,9 @@ export function _computeRevenues(
         notPaid: Math.abs(_round(v.notPaid)),
         incomePaid: _round(v.incomePaid),
         incomeNotPaid: Math.abs(_round(v.incomeNotPaid)),
+        incomeBilled: _round(v.incomeBilled),
+        incomeSettled: _round(v.incomeSettled),
+        incomeLeft: _round(v.incomeLeft),
         baseRent: _round(v.baseRent),
         charges: _round(v.charges),
         buildingCharges: _round(v.buildingCharges),
@@ -717,6 +753,8 @@ export function _computeRevenues(
             due: _round(t.due),
             incomePaid: _round(t.incomePaid),
             incomeDue: _round(t.incomeDue),
+            incomeBilled: _round(t.incomeBilled),
+            incomeSettled: _round(t.incomeSettled),
             baseRent: _round(t.baseRent),
             charges: _round(t.charges),
             buildingCharges: _round(t.buildingCharges),

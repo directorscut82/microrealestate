@@ -150,9 +150,7 @@ describe('a click on a bar of the year chart opens the rents the bar adds up', (
     );
   });
 
-  it('the paid bar: the paid and the paid in part', () => {
-    expect(click('paid')).toBe(
-      '/org/rents/2026.01?statuses=paid,partiallypaid'
-    );
+  it('the paid bar: the whole month, with no filter on its statuses', () => {
+    expect(click('paid')).toBe('/org/rents/2026.01');
   });
 });
