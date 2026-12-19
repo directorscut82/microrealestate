@@ -3484,37 +3484,62 @@ function _allocateOwnerAmountPerUnit(
 // `take(room)` draws up to `room` euros off the front of the queue, splitting a
 // payment when it straddles the room boundary, and returns the taken sub-payment
 // objects (each carrying its source payment's metadata). `remaining()` is the
-// undrained euro left (→ the building-level standing credit).
-function _makePaymentQueue(payments: any[]) {
+// undrained euro left (→ the standing credits).
+function _makePaymentQueue(payments: any[], sourceOf?: Map<any, string>) {
   const q = (Array.isArray(payments) ? payments : [])
     .map((p) => ({
-      date: p.date,
-      amount: Math.round((Number(p.amount) || 0) * 100) / 100,
-      type: p.type || 'transfer',
-      reference: p.reference || '',
-      description: p.description || '',
-      ownerKey: p.ownerKey || null
+      p: {
+        date: p.date,
+        amount: Math.round((Number(p.amount) || 0) * 100) / 100,
+        type: p.type || 'transfer',
+        reference: p.reference || '',
+        description: p.description || '',
+        ownerKey: p.ownerKey || null,
+        // every part keeps the payment's identity: pay() recognises a replay by it
+        txnId: p.txnId || null
+      },
+      // the apartment of the orphan row the payment came from (none: the building-wide lump);
+      // the queue's own, never stored
+      from: (sourceOf && sourceOf.get(p)) || null
     }))
-    .filter((p) => p.amount > 0.005);
+    .filter((e) => e.p.amount > 0.005);
   return {
-    take(room: number): any[] {
+    // `mayHold(payment)`: whether the row being filled may hold that payment. One it may not
+    // keeps its place in the queue for the next row.
+    take(room: number, mayHold: (p: any) => boolean = () => true): any[] {
       let left = Math.round(Number(room) * 100) / 100;
       const out: any[] = [];
-      while (left > 0.005 && q.length) {
-        const head = q[0];
+      for (let i = 0; left > 0.005 && i < q.length; ) {
+        const head = q[i].p;
+        if (!mayHold(head)) {
+          i++;
+          continue;
+        }
         const give = Math.min(head.amount, left);
         out.push({ ...head, amount: Math.round(give * 100) / 100 });
         head.amount = Math.round((head.amount - give) * 100) / 100;
         left = Math.round((left - give) * 100) / 100;
-        if (head.amount <= 0.005) q.shift();
+        if (head.amount <= 0.005) q.splice(i, 1);
+        else i++;
       }
       return out;
     },
-    remaining(): any[] {
-      return q.map((p) => ({ ...p }));
+    // The undrained euro: a TAGGED payment that came from an orphan row goes back to that
+    // apartment (`bySource`), so it is read as its payer's alone; the rest (the lump's, an
+    // untagged payment's) is the building-level standing credit, as before.
+    remaining(): { building: any[]; bySource: Map<string, any[]> } {
+      const building: any[] = [];
+      const bySource = new Map<string, any[]>();
+      for (const e of q) {
+        if (e.from && e.p.ownerKey) {
+          if (!bySource.has(e.from)) bySource.set(e.from, []);
+          bySource.get(e.from)!.push({ ...e.p });
+        } else building.push({ ...e.p });
+      }
+      return { building, bySource };
     },
     remainingTotal(): number {
-      return Math.round(q.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+      return Math.round(q.reduce((s, e) => s + e.p.amount, 0) * 100) / 100;
     }
   };
 }
@@ -3971,6 +3996,9 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       const migrationPayments = legacyCarried
         ? [...legacyCarried.payments]
         : [];
+      // where each orphan payment came from: what the fill does not draw goes back there
+      const sourceOf = new Map<any, string>();
+      const orphanRowOf = new Map<string, any>();
       // ORPHAN-FLOW (Step-7 r6 #4 — parity with the owner-fixed loop): a prior
       // per-unit 'expense' row whose unit LEFT the new allocation (single_unit/
       // custom retarget, equal share → 0) must FLOW its payment onto the new
@@ -4006,6 +4034,8 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
               resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
           );
           if (flowable) {
+            for (const p of orphan.payments) sourceOf.set(p, pid);
+            orphanRowOf.set(pid, orphanRow);
             migrationPayments.push(...orphan.payments);
             priorExpenseSettle.delete(k); // consumed → not double-reattached
           }
@@ -4014,7 +4044,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       }
       // FIFO queue over the ORIGINAL payments (preserve each payment's
       // ownerKey/date/type/reference — Step-7 r3 #4, r2 #11).
-      const legacyQueue = _makePaymentQueue(migrationPayments);
+      const legacyQueue = _makePaymentQueue(migrationPayments, sourceOf);
       const legacyHadPayments = legacyQueue.remainingTotal() > 0.005;
       // Bare manual-paid lump (paid=true, no payments) → carry the settled state
       // onto the per-unit rows so a settled liability doesn't re-open (Step-7 r2
@@ -4052,7 +4082,19 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
           0
         );
         const room = Math.round((pu.share - carriedSum) * 100) / 100;
-        if (room > 0.005) payments.push(...legacyQueue.take(room));
+        // A tagged payment only onto an apartment its payer owns (read through
+        // resolveOwnerTag: his name may have been corrected since he paid).
+        const puOwnerKeys = (
+          ((units || []).find(
+            (u: any) => String(u.propertyId) === String(pu.propertyId)
+          )?.owners || []) as any[]
+        )
+          .map((o: any) => ownerKeyOf(o))
+          .filter(Boolean);
+        const mayHold = (p: any) =>
+          !p.ownerKey ||
+          resolveOwnerTag(String(p.ownerKey), puOwnerKeys) !== null;
+        if (room > 0.005) payments.push(...legacyQueue.take(room, mayHold));
         arr.push({
           expenseId: entry.expenseId,
           term: Number(term),
@@ -4078,7 +4120,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       // standing overpayment (propertyId null) so it is counted as PAID yet never
       // cross-nets a distinct liability / mis-credits a unit (Step-7 r3 #1/#5/#6).
       // Keeps the ORIGINAL payments verbatim (each with its own ownerKey/date).
-      const leftover = legacyQueue.remaining();
+      const { building: leftover, bySource } = legacyQueue.remaining();
       if (leftover.length > 0) {
         arr.push({
           expenseId: entry.expenseId,
@@ -4088,6 +4130,34 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
           description,
           source: 'credit',
           payments: leftover
+        });
+        recomputeOwnerExpensePaid(arr[arr.length - 1]);
+      }
+      // A tagged orphan payment's undrawn part: the credit the reattach pass below writes, on
+      // the apartment it came from, so it is read as its payer's alone.
+      for (const [pid, parts] of bySource) {
+        const orphanRow = orphanRowOf.get(pid);
+        // A credit of this expense, month and apartment kept from an earlier division takes the
+        // parts: one credit row per apartment, however often the division changes.
+        const kept = arr.find(
+          (e: any) =>
+            e.source === 'credit' &&
+            String(e.expenseId) === String(orphanRow.expenseId) &&
+            Number(e.term) === Number(term) &&
+            String(e.propertyId || '') === String(orphanRow.propertyId || '')
+        );
+        if (kept) {
+          kept.payments.push(...parts);
+          continue;
+        }
+        arr.push({
+          expenseId: orphanRow.expenseId,
+          term: Number(term),
+          amount: 0,
+          propertyId: orphanRow.propertyId || null,
+          description: orphanRow.description || '',
+          source: 'credit',
+          payments: parts
         });
         recomputeOwnerExpensePaid(arr[arr.length - 1]);
       }
@@ -7340,6 +7410,8 @@ export async function _recomputeVacantOwnerCharges(
       consume(`fx|${String(expense._id)}||${term}`)
     );
     const migrationPayments = [...legacyCarried.payments];
+    // where each orphan payment came from: what the fill does not draw goes back there
+    const sourceOfFx = new Map<any, string>();
     const newPidSet = new Set(perUnit.map((p) => p.propertyId));
     // Owner-key set across ALL surviving target units — an orphaned payment may
     // ONLY flow onto the new units if its payer OWNS one of them (Step-7 r6 #1).
@@ -7378,6 +7450,7 @@ export async function _recomputeVacantOwnerCharges(
           resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
       );
       if (flowable) {
+        for (const p of orphan.payments) sourceOfFx.set(p, pid);
         migrationPayments.push(...orphan.payments);
       } else {
         arrFx.push({
@@ -7395,7 +7468,7 @@ export async function _recomputeVacantOwnerCharges(
     // FIFO queue over the ORIGINAL payments — preserves each payment's own
     // ownerKey/date/type/reference as it drains onto per-unit rows (Step-7 r3 #4:
     // don't collapse two co-owners' tagged payments onto one key).
-    const legacyQueue = _makePaymentQueue(migrationPayments);
+    const legacyQueue = _makePaymentQueue(migrationPayments, sourceOfFx);
     const legacyHadPayments = legacyQueue.remainingTotal() > 0.005;
     // A BARE manual-paid lump (setOwnerExpensePaid: paid=true, EMPTY payments)
     // must carry its settled state onto the per-unit rows, else a settled
@@ -7415,7 +7488,17 @@ export async function _recomputeVacantOwnerCharges(
         0
       );
       const room = Math.round((pu.share - carriedSum) * 100) / 100;
-      if (room > 0.005) payments.push(...legacyQueue.take(room));
+      // A tagged payment only onto an apartment its payer owns (read through
+      // resolveOwnerTag: his name may have been corrected since he paid).
+      const puOwnerKeys = (
+        (unitByPidFx.get(String(pu.propertyId))?.owners || []) as any[]
+      )
+        .map((o: any) => ownerKeyOf(o))
+        .filter(Boolean);
+      const mayHoldFx = (p: any) =>
+        !p.ownerKey ||
+        resolveOwnerTag(String(p.ownerKey), puOwnerKeys) !== null;
+      if (room > 0.005) payments.push(...legacyQueue.take(room, mayHoldFx));
       arr.push({
         expenseId: String(expense._id),
         term,
@@ -7445,7 +7528,7 @@ export async function _recomputeVacantOwnerCharges(
     // liability, never mis-credits a unit's owner, and matches the dashboard's
     // term-level pool. The undrained ORIGINAL payments are kept verbatim (each
     // with its own ownerKey/date), so multi-co-owner attribution survives.
-    const leftover = legacyQueue.remaining();
+    const { building: leftover, bySource } = legacyQueue.remaining();
     if (leftover.length > 0) {
       arr.push({
         expenseId: String(expense._id),
@@ -7457,6 +7540,33 @@ export async function _recomputeVacantOwnerCharges(
         payments: leftover
       });
       recomputeOwnerExpensePaid(arr[arr.length - 1]);
+    }
+    // A tagged orphan payment's undrawn part: the credit written above for a payer who owns
+    // none of the new apartments, on the apartment it came from, so it is read as his alone.
+    for (const [pid, parts] of bySource) {
+      // A credit of this expense, month and apartment kept from an earlier division takes the
+      // parts: one credit row per apartment, however often the division changes.
+      const keptFx = arrFx.find(
+        (e: any) =>
+          e.source === 'credit' &&
+          String(e.expenseId) === String(expense._id) &&
+          Number(e.term) === Number(term) &&
+          String(e.propertyId || '') === String(pid)
+      );
+      if (keptFx) {
+        keptFx.payments.push(...parts);
+        continue;
+      }
+      arrFx.push({
+        expenseId: String(expense._id),
+        term,
+        amount: 0,
+        propertyId: pid,
+        source: 'credit',
+        description: expense.name || '',
+        payments: parts
+      });
+      recomputeOwnerExpensePaid(arrFx[arrFx.length - 1]);
     }
   }
 
