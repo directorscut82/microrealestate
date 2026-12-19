@@ -18,7 +18,7 @@ import NumberFormat from '../../../components/NumberFormat';
 import Page from '../../../components/Page';
 import { LuArrowLeft, LuArrowRight } from 'react-icons/lu';
 import { Button } from '../../../components/ui/button';
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/router';
 import useTranslation from 'next-translate/useTranslation';
@@ -155,6 +155,24 @@ function Overview() {
   const d = data || {};
   const totals = d.totals || { income: 0, ownerExpenses: 0, net: 0, projection: {} };
   const proj = totals.projection || {};
+  // The answer holds the figures of the year's OWN months (`ofYear`): what the card of the income, the
+  // two tables and the rent of the second card read. An older answer has none: they read the old fields.
+  const ofYear = totals.ofYear || null;
+  const rentOfYear = ofYear ? ofYear.settled : totals.income;
+  const buildings = (d.perBuilding || []).map((b) =>
+    ofYear && b.ofYear
+      ? {
+          ...b,
+          collected: b.ofYear.settled,
+          collectedProjected: b.ofYear.projected,
+          net: b.ofYear.net,
+          netProjected: b.ofYear.netProjected
+        }
+      : b
+  );
+  const owners = (d.perOwner || []).map((o) =>
+    ofYear && o.ofYear ? { ...o, ...o.ofYear } : o
+  );
   const katanomes = d.katanomes || {};
 
   const monthNames = useMemo(
@@ -242,11 +260,11 @@ function Overview() {
             <MiniTable
               title={t('Income')}
               rows={[
-                { k: t('Rents'), v: totals.income || 0 },
+                { k: t('Rents'), v: rentOfYear || 0 },
                 { k: t('Charges on rent short'), v: 0 }
               ]}
               totalLabel={t('Income')}
-              totalValue={totals.income}
+              totalValue={rentOfYear}
               t={t}
             />
             <MiniTable
@@ -263,7 +281,7 @@ function Overview() {
           <div className="border-t border-stone-line mt-4 pt-3 flex items-baseline justify-between">
             <span className="text-title text-ink font-medium">{t('Difference')}</span>
             <span className="font-mono tabular-nums font-semibold">
-              <NumberFormat value={cents((totals.income || 0) - (totals.ownerExpenses || 0))} showZero withColor />
+              <NumberFormat value={cents((rentOfYear || 0) - (totals.ownerExpenses || 0))} showZero withColor />
             </span>
           </div>
         </div>
@@ -292,7 +310,7 @@ function Overview() {
               </tr>
             </thead>
             <tbody>
-              {(d.perOwner || []).map((o) => (
+              {owners.map((o) => (
                 <tr key={o.ownerName} className="border-t border-stone-line">
                   <td className="py-2.5">{o.ownerName}</td>
                   <td className="py-2.5 text-right font-mono tabular-nums">
@@ -325,7 +343,7 @@ function Overview() {
                   </td>
                 </tr>
               ))}
-              {!(d.perOwner || []).length ? (
+              {!owners.length ? (
                 <tr>
                   <td
                     colSpan={5}
@@ -364,7 +382,7 @@ function Overview() {
               </tr>
             </thead>
             <tbody>
-              {(d.perBuilding || []).map((b) => (
+              {buildings.map((b) => (
                 <tr
                   key={b.buildingId}
                   className="border-t border-stone-line cursor-pointer hover:bg-cream"
@@ -663,30 +681,57 @@ function ProjectionTable({ totals, proj, year, t }) {
   const monthLabel = isCurrentYear
     ? MONTH_ACC[now.getMonth()]
     : MONTH_ACC[11];
-  // incomeEstimate = remaining future months; incomeOwed = past-due arrears.
-  // Full-year projection = collected + owed + remaining (all three disjoint).
-  const incOwed = totals.incomeOwed || 0;
-  const incEst = (proj.incomeEstimate || 0) + incOwed;
+  // A year holds its OWN months: the first column is what the months that have come billed (paid by now
+  // plus unpaid today), the second the estimate of the months to come alone, and what tenants owe from
+  // earlier years is a line of its own, outside the total. An older answer, without `ofYear`, reads as before.
+  const ofYear = totals.ofYear || null;
   const expEst = proj.ownerExpensesEstimate || 0;
-  const netEst = incEst - expEst;
-  const incTotal = totals.income + incEst;
-  const expTotal = totals.ownerExpenses + expEst;
-  const netTotal = totals.net + netEst;
-  // What tenants pay for the building's shared expenses is not income: its own row under the net.
-  // The middle column is what is still owed plus the estimate of the months to come, like the income's.
   const pt = totals.passThrough || {};
-  const ptReceived = pt.received || 0;
-  const ptToCome = (pt.owed || 0) + (pt.estimate || 0);
+  let incActual;
+  let incEst;
+  let netActual;
+  let ptReceived;
+  let ptToCome;
+  if (ofYear) {
+    incActual = cents(ofYear.settled + ofYear.left);
+    incEst = proj.incomeEstimate || 0;
+    netActual = incActual - (totals.ownerExpenses || 0);
+    ptReceived = cents(ofYear.passThrough.settled + ofYear.passThrough.left);
+    ptToCome = pt.estimate || 0;
+  } else {
+    // incomeEstimate = remaining future months; incomeOwed = past-due arrears.
+    // Full-year projection = collected + owed + remaining (all three disjoint).
+    const incOwed = totals.incomeOwed || 0;
+    incActual = totals.income;
+    incEst = (proj.incomeEstimate || 0) + incOwed;
+    netActual = totals.net;
+    // What tenants pay for the building's shared expenses is not income: its own row under the net.
+    // The middle column is what is still owed plus the estimate of the months to come, like the income's.
+    ptReceived = pt.received || 0;
+    ptToCome = (pt.owed || 0) + (pt.estimate || 0);
+  }
+  const netEst = incEst - expEst;
+  const incTotal = incActual + incEst;
+  const expTotal = totals.ownerExpenses + expEst;
+  const netTotal = netActual + netEst;
   const ptTotal = ptReceived + ptToCome;
   const hasPassThrough = ptReceived !== 0 || ptToCome !== 0 || ptTotal !== 0;
+  const earlierYears = ofYear ? cents(ofYear.earlierYears) : 0;
 
   const rows = [
     {
       label: t('Income'),
-      actual: totals.income,
+      actual: incActual,
       est: incEst,
       total: incTotal,
-      cls: 'text-ink'
+      cls: 'text-ink',
+      // under it, in column 1: how much of the months that have come is paid by now, and how much is not
+      sub: ofYear
+        ? [
+            { label: t('Collected'), value: ofYear.settled, dot: 'bg-olive' },
+            { label: t('Rent owed to date'), value: ofYear.left, dot: 'bg-oxide' }
+          ]
+        : []
     },
     {
       label: t('Owner expenses'),
@@ -694,7 +739,8 @@ function ProjectionTable({ totals, proj, year, t }) {
       est: expEst,
       total: expTotal,
       cls: 'text-oxide',
-      neg: true
+      neg: true,
+      sub: []
     }
   ];
 
@@ -715,26 +761,47 @@ function ProjectionTable({ totals, proj, year, t }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.label}>
-              <td className="py-1.5 text-ink-soft">{r.label}</td>
-              <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-                {r.neg ? deductionSign(r.actual) : ''}
-                <NumberFormat value={r.actual} showZero abs={r.neg} />
-              </td>
-              <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
-                {r.neg ? deductionSign(r.est) : ''}
-                <NumberFormat value={r.est} showZero abs={r.neg} />
-              </td>
-              <td className={`py-1.5 text-right font-mono tabular-nums font-semibold ${r.cls}`}>
-                {r.neg ? deductionSign(r.total) : ''}
-                <NumberFormat value={r.total} showZero abs={r.neg} />
-              </td>
-            </tr>
+            <Fragment key={r.label}>
+              <tr>
+                <td className="py-1.5 text-ink-soft">{r.label}</td>
+                <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
+                  {r.neg ? deductionSign(r.actual) : ''}
+                  <NumberFormat value={r.actual} showZero abs={r.neg} />
+                </td>
+                <td className={`py-1.5 text-right font-mono tabular-nums ${r.cls}`}>
+                  {r.neg ? deductionSign(r.est) : ''}
+                  <NumberFormat value={r.est} showZero abs={r.neg} />
+                </td>
+                <td className={`py-1.5 text-right font-mono tabular-nums font-semibold ${r.cls}`}>
+                  {r.neg ? deductionSign(r.total) : ''}
+                  <NumberFormat value={r.total} showZero abs={r.neg} />
+                </td>
+              </tr>
+              {r.sub.map((s) => (
+                <tr key={s.label}>
+                  <td className="py-1 pl-4 text-ink-soft">
+                    {/* the dot stays beside the first line of its label when the label wraps */}
+                    <div className="flex items-start gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={`mt-1.5 size-2 shrink-0 rounded-full ${s.dot}`}
+                      />
+                      <span>{s.label}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 text-right text-ink-soft">
+                    <NumberFormat value={s.value} showZero />
+                  </td>
+                  <td />
+                  <td />
+                </tr>
+              ))}
+            </Fragment>
           ))}
           <tr className="border-t border-stone-line font-semibold">
             <td className="py-2 text-ink">{t('Net profit')} ({t('before tax')})</td>
             <td className="py-2 text-right font-mono tabular-nums">
-              <NumberFormat value={cents(totals.net)} showZero withColor />
+              <NumberFormat value={cents(netActual)} showZero withColor />
             </td>
             <td className="py-2 text-right font-mono tabular-nums">
               <NumberFormat value={cents(netEst)} showZero withColor />
@@ -759,9 +826,37 @@ function ProjectionTable({ totals, proj, year, t }) {
           )}
         </tbody>
       </table>
+      {ofYear && hasPassThrough && (
+        <p
+          data-cy="overviewCommonChargesLine"
+          className="text-label text-ink-muted mt-3"
+        >
+          <span className="whitespace-nowrap">
+            {t('Collected')} <NumberFormat value={ofYear.passThrough.settled} showZero />
+          </span>
+          {' · '}
+          <span className="whitespace-nowrap">
+            {t('Rent owed to date')} <NumberFormat value={ofYear.passThrough.left} showZero />
+          </span>
+        </p>
+      )}
       {hasPassThrough && (
         <p className="text-label text-ink-muted mt-3">
           {t("Not counted as income: they cover the buildings' shared expenses.")}
+        </p>
+      )}
+      {earlierYears > 0 && (
+        <p
+          data-cy="overviewEarlierYears"
+          className="text-label text-ink-soft mt-3 flex items-start gap-2"
+        >
+          <span
+            aria-hidden="true"
+            className="mt-1 size-2 shrink-0 rounded-full bg-oxide"
+          />
+          <span>
+            {t('Owed from earlier years')}: <NumberFormat value={earlierYears} showZero />
+          </span>
         </p>
       )}
     </>

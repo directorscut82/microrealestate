@@ -61,6 +61,7 @@ type Overview = {
   totals: {
     ownerExpenses: number;
     net: number;
+    ofYear: { settled: number; left: number };
     projection: { ownerExpensesEstimate: number };
   };
 };
@@ -221,8 +222,13 @@ test('89.1 — this year: «έως» holds the months that have come, «Σύνο
     page,
     'Καθαρό κέρδος (προ φόρου)'
   );
+  // what the year's months that have come billed (paid by now + unpaid), less the owner expenses
   expect(netFirst, '«Καθαρό κέρδος (προ φόρου)», «(έως …)»').toBe(
-    after.totals.net
+    cents(
+      after.totals.ofYear.settled +
+        after.totals.ofYear.left -
+        after.totals.ownerExpenses
+    )
   );
   expect(
     cents(netFirst + netEstimate),

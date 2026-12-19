@@ -118,6 +118,8 @@ interface OverviewFigures {
   received: number;
   owed: number;
   estimate: number;
+  /** What the year's months that have come billed on κοινόχρηστα: paid by now + unpaid (`ofYear`). */
+  billedToDate: number;
   /** The tenant's entry in `arrears[]` (the list is the ten biggest debts); null = not listed. */
   arrears: number | null;
 }
@@ -134,6 +136,10 @@ async function overviewOf(): Promise<OverviewFigures> {
     received: cents(num(totals.passThrough?.received)),
     owed: cents(num(totals.passThrough?.owed)),
     estimate: cents(num(totals.passThrough?.estimate)),
+    billedToDate: cents(
+      num(totals.ofYear?.passThrough?.settled) +
+        num(totals.ofYear?.passThrough?.left)
+    ),
     arrears: listed.length ? listed[0] : null
   };
 }
@@ -514,20 +520,19 @@ test('91.6 — «Επισκόπηση» (el): the muted row «Κοινόχρησ
     1
   );
 
-  // received | owed + estimate | total: the three figures of the other rows of the table
+  // billed to date (paid + unpaid) | the estimate alone | total: the three figures of the other rows
   const cells = label.locator('xpath=ancestor::tr[1]').locator('td');
   await expect(cells, 'the label and the three figures').toHaveCount(4);
-  const restOfTheYear = cents(overview.owed + overview.estimate);
-  const total = cents(overview.received + restOfTheYear);
-  await expect(cells.nth(1), 'first figure: received').toHaveText(
-    euroText(overview.received)
+  const total = cents(overview.billedToDate + overview.estimate);
+  await expect(cells.nth(1), 'first figure: billed to date').toHaveText(
+    euroText(overview.billedToDate)
   );
-  await expect(cells.nth(2), 'second figure: owed + estimate').toHaveText(
-    euroText(restOfTheYear)
+  await expect(cells.nth(2), 'second figure: the estimate alone').toHaveText(
+    euroText(overview.estimate)
   );
   await expect(cells.nth(3), 'third figure: total').toHaveText(euroText(total));
   // the same figure, read as a number: the api's, whatever else the organisation holds
-  expect(parseEuro(await cells.nth(1).innerText())).toBe(overview.received);
+  expect(parseEuro(await cells.nth(1).innerText())).toBe(overview.billedToDate);
 });
 
 /** The text of the line that holds the label: the first ancestor of the label with an amount in it. */

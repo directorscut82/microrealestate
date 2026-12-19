@@ -1351,6 +1351,19 @@ export function _passThroughOfYear(ledger: unknown, nowTerm: number, year: numbe
   const yearEndTerm = (year + 1) * 1000000 - 1;
   const cashByTerm = new Map<number, number>();
   const owedByTerm = new Map<number, number>();
+  // The year's OWN months that have come (the same attribution, read the other way): what their rent
+  // bills have been paid by now, whenever the money was recorded, and what is still unpaid, per month;
+  // and the whole debt of the years before, which belongs to none of them. `billed` is what those
+  // months billed: no payment enters it, so a bracket built from it stands still when one is recorded.
+  const settledByTerm = new Map<number, number>();
+  const billedByTerm = new Map<number, number>();
+  const ofYear = {
+    billed: 0,
+    settled: 0,
+    left: 0,
+    passThrough: { settled: 0, left: 0 },
+    earlierYears: 0
+  };
   let received = 0;
   let owed = 0;
   let estimate = 0;
@@ -1364,13 +1377,40 @@ export function _passThroughOfYear(ledger: unknown, nowTerm: number, year: numbe
     if (ofTheYear && p.term > nowTerm) {
       estimate += p.leftPassThrough;
     }
+    if (p.term > nowTerm) continue;
+    if (ofTheYear) {
+      const billed = _round(p.bill - p.billedPassThrough);
+      const left = _round(_incomeLeftOf(p.left));
+      const settled = _round(billed - left);
+      settledByTerm.set(p.term, _round((settledByTerm.get(p.term) || 0) + settled));
+      billedByTerm.set(p.term, _round((billedByTerm.get(p.term) || 0) + billed));
+      ofYear.billed += billed;
+      ofYear.settled += settled;
+      ofYear.left += left;
+      ofYear.passThrough.settled += p.billedPassThrough - p.leftPassThrough;
+      ofYear.passThrough.left += p.leftPassThrough;
+    } else if (Math.floor(p.term / 1000000) < year) {
+      ofYear.earlierYears += Object.values(p.left).reduce((s, x) => s + x, 0);
+    }
   }
   return {
     cashByTerm,
     owedByTerm,
+    settledByTerm,
+    billedByTerm,
     received: _round(received),
     owed: _round(owed),
-    estimate: _round(estimate)
+    estimate: _round(estimate),
+    ofYear: {
+      billed: _round(ofYear.billed),
+      settled: _round(ofYear.settled),
+      left: _round(ofYear.left),
+      passThrough: {
+        settled: _round(ofYear.passThrough.settled),
+        left: _round(ofYear.passThrough.left)
+      },
+      earlierYears: _round(ofYear.earlierYears)
+    }
   };
 }
 
@@ -1499,6 +1539,16 @@ export async function overview(req: Req, res: Res) {
   // every income figure and shown apart (totals.passThrough)
   const passThroughByTenant = new Map<AnyRecord, ReturnType<typeof _passThroughOfYear>>();
   const passThroughTotal = { received: 0, owed: 0, estimate: 0 };
+  // What the year's OWN months hold (_passThroughOfYear): the page reads these beside the figures above,
+  // which stay what they were. Per building too, and for the tenants who have none.
+  const ofYearTotal = {
+    settled: 0,
+    left: 0,
+    passThrough: { settled: 0, left: 0 },
+    earlierYears: 0
+  };
+  const ofYearByBuilding = new Map<string, { settled: number; billed: number }>();
+  const ofYearStandalone = { settled: 0, billed: 0 };
   for (const t of allTenants) {
     let bid: string | null = null;
     for (const tp of t.properties || []) {
@@ -1520,6 +1570,17 @@ export async function overview(req: Req, res: Res) {
     passThroughTotal.received += passThrough.received;
     passThroughTotal.owed += passThrough.owed;
     passThroughTotal.estimate += passThrough.estimate;
+    ofYearTotal.settled = _round(ofYearTotal.settled + passThrough.ofYear.settled);
+    ofYearTotal.left = _round(ofYearTotal.left + passThrough.ofYear.left);
+    ofYearTotal.passThrough.settled = _round(
+      ofYearTotal.passThrough.settled + passThrough.ofYear.passThrough.settled
+    );
+    ofYearTotal.passThrough.left = _round(
+      ofYearTotal.passThrough.left + passThrough.ofYear.passThrough.left
+    );
+    ofYearTotal.earlierYears = _round(
+      ofYearTotal.earlierYears + passThrough.ofYear.earlierYears
+    );
     for (const [term, left] of owedNow) if (term <= yearEndTerm) owed += left;
     const cashCounted = new Set<number>();
     for (const rent of t.rents || []) {
@@ -1558,6 +1619,12 @@ export async function overview(req: Req, res: Res) {
       standalone.collected = _round(standalone.collected + collectedIncome);
       standalone.owed = _round(standalone.owed + owedIncome);
     }
+    const ofYearSlot = bid
+      ? ofYearByBuilding.get(bid) || { settled: 0, billed: 0 }
+      : ofYearStandalone;
+    ofYearSlot.settled = _round(ofYearSlot.settled + passThrough.ofYear.settled);
+    ofYearSlot.billed = _round(ofYearSlot.billed + passThrough.ofYear.billed);
+    if (bid) ofYearByBuilding.set(bid, ofYearSlot);
     if (collected > 0 || owed > 0) {
       perTenant.push({
         name: _tenantName(t),
@@ -1746,6 +1813,10 @@ export async function overview(req: Req, res: Res) {
     // so this never double-counts. Dropping owed would leak arrears from the
     // projection (agent-3 review: CHECK 4 FAIL).
     const collectedProjected = _round(inc.collected + inc.owed + proj.incomeRemaining);
+    // The same four figures of the year's OWN months. The bracket is what they billed plus the estimate, from
+    // ONE accumulation that no payment changes (`settled` is what is paid by now, and follows the money).
+    const own = ofYearByBuilding.get(String(b._id)) || { settled: 0, billed: 0 };
+    const billedProjected = _round(own.billed + proj.incomeRemaining);
     const ownerExpensesProjected = _round(_round(eks) + proj.expRemaining);
     return {
       buildingId: String(b._id),
@@ -1755,10 +1826,20 @@ export async function overview(req: Req, res: Res) {
       ownerExpenses: _round(eks),
       ownerExpensesProjected,
       net: _round(inc.collected - eks),
-      netProjected: _round(collectedProjected - ownerExpensesProjected)
+      netProjected: _round(collectedProjected - ownerExpensesProjected),
+      ofYear: {
+        settled: own.settled,
+        projected: billedProjected,
+        net: _round(own.settled - eks),
+        netProjected: _round(billedProjected - ownerExpensesProjected)
+      }
     };
   });
-  if (standalone.collected > 0 || standalone.owed > 0) {
+  if (
+    standalone.collected > 0 ||
+    standalone.owed > 0 ||
+    ofYearStandalone.billed > 0
+  ) {
     perBuilding.push({
       buildingId: '',
       name: t_standaloneLabel(),
@@ -1767,7 +1848,14 @@ export async function overview(req: Req, res: Res) {
       ownerExpenses: 0,
       ownerExpensesProjected: 0,
       net: standalone.collected,
-      netProjected: standalone.collected
+      netProjected: standalone.collected,
+      ofYear: {
+        settled: ofYearStandalone.settled,
+        // a tenant of no building has no estimate and no owner expense: the bracket is what his months billed
+        projected: ofYearStandalone.billed,
+        net: ofYearStandalone.settled,
+        netProjected: ofYearStandalone.billed
+      }
     });
   }
 
@@ -1792,6 +1880,14 @@ export async function overview(req: Req, res: Res) {
   const owedByOwner = new Map<string, number>();
   const baseRentByOwner = new Map<string, number>();
   const baseRentOwedByOwner = new Map<string, number>();
+  // The year's OWN months that have come: what they billed each owner (the row's income billed, divided
+  // exactly as its money and its debt are) and the rent part of it, each ONE unrounded accumulation that no
+  // payment changes: the brackets are built from these. What is paid by now (`settled`) follows the money
+  // and stays outside the brackets.
+  const billedByOwner = new Map<string, number>();
+  const baseRentBilledByOwner = new Map<string, number>();
+  const settledByOwner = new Map<string, number>();
+  const baseRentSettledByOwner = new Map<string, number>();
 
   for (const t of allTenants) {
     const tenantProps = t.properties || [];
@@ -1801,6 +1897,7 @@ export async function overview(req: Req, res: Res) {
     // the month's money and debt is κοινόχρηστα, which is not income).
     const attributed = new Set<number>();
     const cashAttributed = new Set<number>();
+    const ofYearAttributed = new Set<number>();
     // The rows of the year (its payments, and what its months still owe) and the rows of the
     // years before it, which only still owe: their payments are not this year's income.
     const rows: AnyRecord[] = [
@@ -1827,7 +1924,17 @@ export async function overview(req: Req, res: Res) {
       // Skip terms with zero billed (no money flows either direction)
       // (a month's income debt is below zero only where a stored allocation paid a line of a
       // later month while an earlier bill is unpaid: it still counts, as the total does)
-      if (payment <= 0 && monthOwed === 0) continue;
+      // the year's own month, once: what its rent billed and what of it is paid by now
+      let settled = 0;
+      let billed = 0;
+      if (_yearOf(rent) === year && !ofYearAttributed.has(term)) {
+        settled = passThrough.settledByTerm.get(term) ?? 0;
+        billed = passThrough.billedByTerm.get(term) ?? 0;
+        ofYearAttributed.add(term);
+      }
+      const countsToday = !(payment <= 0 && monthOwed === 0);
+      const countsOfYear = billed > 0;
+      if (!countsToday && !countsOfYear) continue;
 
       // Per-property share of this term's billed total (for proportional split).
       // 1_base.ts pushes charges[] per-property in the same order as the
@@ -1861,23 +1968,43 @@ export async function overview(req: Req, res: Res) {
         const baseRentShare = payment > 0 ? payment * (pp.baseRent / billSum) : 0;
         // what is still owed of this month, reduced to rent the way a payment is: by the month's own bill
         const baseRentOwedShare = monthOwed > 0 ? monthOwed * (pp.baseRent / billSum) : 0;
+        const propSettled = settled * propFrac;
+        const propBilled = billed * propFrac;
+        const baseRentSettledShare = settled > 0 ? settled * (pp.baseRent / billSum) : 0;
+        const baseRentBilledShare = billed > 0 ? billed * (pp.baseRent / billSum) : 0;
         const owners = propIdToOwners.get(pp.propertyId);
         if (!owners || !owners.length) {
           const key = UNASSIGNED_OWNER;
-          incomeByOwner.set(key, (incomeByOwner.get(key) || 0) + propPayment);
-          owedByOwner.set(key, (owedByOwner.get(key) || 0) + propOwed);
-          baseRentByOwner.set(key, (baseRentByOwner.get(key) || 0) + baseRentShare);
-          baseRentOwedByOwner.set(key, (baseRentOwedByOwner.get(key) || 0) + baseRentOwedShare);
+          if (countsToday) {
+            incomeByOwner.set(key, (incomeByOwner.get(key) || 0) + propPayment);
+            owedByOwner.set(key, (owedByOwner.get(key) || 0) + propOwed);
+            baseRentByOwner.set(key, (baseRentByOwner.get(key) || 0) + baseRentShare);
+            baseRentOwedByOwner.set(key, (baseRentOwedByOwner.get(key) || 0) + baseRentOwedShare);
+          }
+          if (countsOfYear) {
+            billedByOwner.set(key, (billedByOwner.get(key) || 0) + propBilled);
+            baseRentBilledByOwner.set(key, (baseRentBilledByOwner.get(key) || 0) + baseRentBilledShare);
+            settledByOwner.set(key, (settledByOwner.get(key) || 0) + propSettled);
+            baseRentSettledByOwner.set(key, (baseRentSettledByOwner.get(key) || 0) + baseRentSettledShare);
+          }
           continue;
         }
         const pctSum = owners.reduce((s, o) => s + o.percentage, 0) || 100;
         for (const o of owners) {
           const frac = o.percentage / pctSum;
           const nm = o.name || UNASSIGNED_OWNER;
-          incomeByOwner.set(nm, (incomeByOwner.get(nm) || 0) + propPayment * frac);
-          owedByOwner.set(nm, (owedByOwner.get(nm) || 0) + propOwed * frac);
-          baseRentByOwner.set(nm, (baseRentByOwner.get(nm) || 0) + baseRentShare * frac);
-          baseRentOwedByOwner.set(nm, (baseRentOwedByOwner.get(nm) || 0) + baseRentOwedShare * frac);
+          if (countsToday) {
+            incomeByOwner.set(nm, (incomeByOwner.get(nm) || 0) + propPayment * frac);
+            owedByOwner.set(nm, (owedByOwner.get(nm) || 0) + propOwed * frac);
+            baseRentByOwner.set(nm, (baseRentByOwner.get(nm) || 0) + baseRentShare * frac);
+            baseRentOwedByOwner.set(nm, (baseRentOwedByOwner.get(nm) || 0) + baseRentOwedShare * frac);
+          }
+          if (countsOfYear) {
+            billedByOwner.set(nm, (billedByOwner.get(nm) || 0) + propBilled * frac);
+            baseRentBilledByOwner.set(nm, (baseRentBilledByOwner.get(nm) || 0) + baseRentBilledShare * frac);
+            settledByOwner.set(nm, (settledByOwner.get(nm) || 0) + propSettled * frac);
+            baseRentSettledByOwner.set(nm, (baseRentSettledByOwner.get(nm) || 0) + baseRentSettledShare * frac);
+          }
         }
       }
     }
@@ -2006,7 +2133,8 @@ export async function overview(req: Req, res: Res) {
     ...incomeByOwner.keys(),
     ...owedByOwner.keys(),
     ...incomeRemainingByOwner.keys(),
-    ...expensesRemainingByOwner.keys()
+    ...expensesRemainingByOwner.keys(),
+    ...billedByOwner.keys()
   ]);
   const perOwner = [...allOwnerNames]
     .map((ownerName) => {
@@ -2030,6 +2158,20 @@ export async function overview(req: Req, res: Res) {
       const netProjected = _round(
         incomeProjectedTotal - _round(ownerExpenses + ownerExpensesProjected) - taxProjected
       );
+      // The same figures for the year's OWN months. A bracket is what those months BILLED him plus his
+      // estimate (one accumulation, no payment in it); the tax bracket is the rule on the rent part of
+      // both; the net bracket is the rent bracket less his owner expenses and the tax bracket. What is paid
+      // by now (`income`, `tax`, `net`) follows the money. Nothing of the debt of earlier years is in them.
+      const settledIncome = _round(settledByOwner.get(ownerName) || 0);
+      const billedProjectedTotal = _round(
+        (billedByOwner.get(ownerName) || 0) + (incomeRemainingByOwner.get(ownerName) || 0)
+      );
+      const settledTax = _rentalIncomeTax(baseRentSettledByOwner.get(ownerName) || 0, year);
+      const billedTaxProjected = _rentalIncomeTax(
+        (baseRentBilledByOwner.get(ownerName) || 0) +
+          (baseRentRemainingByOwner.get(ownerName) || 0),
+        year
+      );
       return {
         ownerName,
         income,
@@ -2039,7 +2181,19 @@ export async function overview(req: Req, res: Res) {
         tax,
         taxProjected,
         net,
-        netProjected
+        netProjected,
+        ofYear: {
+          income: settledIncome,
+          incomeProjected: billedProjectedTotal,
+          tax: settledTax,
+          taxProjected: billedTaxProjected,
+          net: _round(settledIncome - ownerExpenses - settledTax),
+          netProjected: _round(
+            billedProjectedTotal -
+              _round(ownerExpenses + ownerExpensesProjected) -
+              billedTaxProjected
+          )
+        }
       };
     })
     .sort((a, b) => b.income - a.income || _byText(a.ownerName, b.ownerName));
@@ -2064,6 +2218,18 @@ export async function overview(req: Req, res: Res) {
         received: _round(passThroughTotal.received),
         owed: _round(passThroughTotal.owed),
         estimate: _round(passThroughTotal.estimate)
+      },
+      // What the year's OWN months hold: the rent they billed, paid by now (`settled`) and still unpaid
+      // (`left`); the same for the κοινόχρηστα; and, outside the year's total, what tenants still owe
+      // from the years before. `income`, `incomeOwed` and `passThrough` above stay what they were.
+      ofYear: {
+        settled: ofYearTotal.settled,
+        left: ofYearTotal.left,
+        passThrough: {
+          settled: ofYearTotal.passThrough.settled,
+          left: ofYearTotal.passThrough.left
+        },
+        earlierYears: ofYearTotal.earlierYears
       },
       chargesOnRent: _round(chargesOnRentCollected),
       ownerExpenses: _round(expensesRollup.totalToDate),

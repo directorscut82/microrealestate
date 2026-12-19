@@ -164,13 +164,12 @@ test('87.1 — months unpaid in the previous year are owed in the new one: the l
     parseEuro(await arrearsLine(page).innerText()),
     'the amount on his line'
   ).toBe(RENT * MONTHS_OWED);
-  // «Έσοδα · (εκτίμηση υπόλοιπων μηνών)» = the estimate of the months to come + what is owed, once
+  // «Έσοδα · (εκτίμηση υπόλοιπων μηνών)» = the estimate of the months to come, alone: what is owed
+  // is in the first column (this year's months) and on the line of the earlier years
   expect(
     await estimateCell(page),
     '«Έσοδα», «(εκτίμηση υπόλοιπων μηνών)»'
-  ).toBe(
-    cents(after.totals.projection.incomeEstimate + after.totals.incomeOwed)
-  );
+  ).toBe(cents(after.totals.projection.incomeEstimate));
 });
 
 test('87.2 — the view of the year before ends in December: six months, not the latest one', async ({
