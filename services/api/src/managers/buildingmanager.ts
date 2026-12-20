@@ -31,7 +31,7 @@ import {
   recomputeOwnerExpensePaid,
   ownerSlicesOf,
   ownerKeyOf,
-  ownerBarOfBuilding
+  ownerBarOfBuildingByYear
 } from './ownermanager.js';
 import {
   validateObjectId,
@@ -8773,6 +8773,8 @@ export type OwnerYear = OwnerYearLine & {
   shares: { vacant: OwnerYearLine; ownerResident: OwnerYearLine };
   owed: number;
   paid: number;
+  // `owed` by the year of the line's month: the card's owner bar counts this year's, earlier years apart
+  thisYear: { year: number; owed: number; earlierYears: number };
 };
 
 // «Έξοδα ιδιοκτήτη» of a building for the ORGANISATION's current year, the figures «Επισκόπηση»
@@ -8781,7 +8783,8 @@ export type OwnerYear = OwnerYearLine & {
 // total are the first number and the bracket of the building there — and the lines of the card of
 // the building page, which add up to each of them. `owed` / `paid` are the owner bar: what the
 // building's owners owe up to the current month (earlier years included), what was paid on the
-// months of this year that have come.
+// months of this year that have come; `thisYear` is `owed` told apart by year, `owed` for the lines of
+// this year's months, `earlierYears` for those of the years before (they add up to `owed`).
 export async function computeOwnerYear(
   realm: any,
   building: any
@@ -8882,7 +8885,13 @@ export async function computeOwnerYear(
     toCome: toCome[i],
     total: _cents(toDate[i] + toCome[i])
   });
-  const bar = await ownerBarOfBuilding(realmId, realm, building, year, nowTerm);
+  const bar = await ownerBarOfBuildingByYear(
+    realmId,
+    realm,
+    building,
+    year,
+    nowTerm
+  );
   return {
     year,
     month,
@@ -8906,7 +8915,8 @@ export async function computeOwnerYear(
       ownerResident: figures(lines.length + 2)
     },
     owed: bar.owed,
-    paid: bar.paid
+    paid: bar.paid,
+    thisYear: bar.thisYear
   };
 }
 // §5: the per-term GROSS Αχρέωτα (uncollected vacant-unit expense money) for

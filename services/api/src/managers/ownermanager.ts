@@ -1131,6 +1131,33 @@ export async function ownerBarOfBuilding(
   year: number,
   upToTerm: number
 ): Promise<{ owed: number; paid: number }> {
+  const { owed, paid } = await ownerBarOfBuildingByYear(
+    realmId,
+    realm,
+    building,
+    year,
+    upToTerm
+  );
+  return { owed, paid };
+}
+
+// The same bar, and `thisYear`: what of `owed` is still owed for the lines of the months of `year`
+// (`owed`) and for those of the years before it (`earlierYears`), line by line from the same ledger,
+// so the two add up to `owed` to the cent. A line is of an earlier year only when its term is a
+// readable month (YYYYMMDDHH: a four-digit year, a month 01-12) of a year before `year`; a line whose
+// month cannot be read (no term, 0, a month 13, text) is in `owed` as it always was, and stays in
+// `thisYear.owed`, the figure beside the bar.
+export async function ownerBarOfBuildingByYear(
+  realmId: string,
+  realm: any,
+  building: any,
+  year: number,
+  upToTerm: number
+): Promise<{
+  owed: number;
+  paid: number;
+  thisYear: { year: number; owed: number; earlierYears: number };
+}> {
   const occupiedKeys = await _occupiedKeysForBuildings(realmId, [building]);
   const owners = _aggregateOwners(
     [building],
@@ -1141,14 +1168,39 @@ export async function ownerBarOfBuilding(
   );
   let owed = 0;
   let paid = 0;
+  // in cents: every line's outstanding is a whole number of cents
+  let thisYearOwed = 0;
+  let earlierYears = 0;
   for (const agg of owners.values()) {
     owed = _round(owed + agg.totalOutstanding);
     for (const c of agg.charges) {
+      // the lines totalOutstanding counts (_aggregateOwners)
+      if (!(c.term > upToTerm)) {
+        const lineYear = Math.floor(c.term / 1000000);
+        const lineMonth = Math.floor((c.term % 1000000) / 10000);
+        const readable =
+          Number.isInteger(c.term) &&
+          lineYear >= 1000 &&
+          lineYear <= 9999 &&
+          lineMonth >= 1 &&
+          lineMonth <= 12;
+        if (readable && lineYear < year)
+          earlierYears += Math.round(c.outstanding * 100);
+        else thisYearOwed += Math.round(c.outstanding * 100);
+      }
       if (c.term > upToTerm || Math.floor(c.term / 1000000) !== year) continue;
       paid = _round(paid + c.paidAmount);
     }
   }
-  return { owed, paid };
+  return {
+    owed,
+    paid,
+    thisYear: {
+      year,
+      owed: thisYearOwed / 100,
+      earlierYears: earlierYears / 100
+    }
+  };
 }
 
 // Mark owners who ALSO rent a unit (occupancy pill). A tenant whose taxId or

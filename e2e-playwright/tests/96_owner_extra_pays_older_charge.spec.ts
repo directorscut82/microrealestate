@@ -304,9 +304,20 @@ test('96.3 — the building card: «Οφειλές ιδιοκτητών: 50,00 �
   await page.goto(
     `el/${encodeURIComponent(REALM_NAME)}/buildings/${buildingId}`
   );
-  await expect(page.getByText(/Οφειλές ιδιοκτητών:\s*50,00\s*€/)).toBeVisible({
-    timeout: 60_000
-  });
+  // The bar counts this year's months (order OB): in January last month is of last year, and its
+  // 50 is the line «Οφειλή προηγούμενων ετών» under the bar instead.
+  if (PREV.year === THIS.year) {
+    await expect(page.getByText(/Οφειλές ιδιοκτητών:\s*50,00\s*€/)).toBeVisible(
+      { timeout: 60_000 }
+    );
+  } else {
+    await expect(page.getByText(/Οφειλές ιδιοκτητών:\s*0,00\s*€/)).toBeVisible({
+      timeout: 60_000
+    });
+    await expect(
+      page.getByText(/Οφειλή προηγούμενων ετών:\s*50,00\s*€/)
+    ).toBeVisible();
+  }
   await expect(page.getByText(/Εξοφλημένα:\s*100,00\s*€/)).toBeVisible();
 });
 

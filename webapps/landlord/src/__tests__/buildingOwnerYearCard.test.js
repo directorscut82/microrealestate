@@ -414,6 +414,8 @@ describe('the row «Έξοδα ιδιοκτήτη»: the answer, in three column
   });
 });
 
+// An answer WITHOUT `ownerYear.thisYear` (an older api during a deploy): the bar reads `paid` / `owed`
+// as it always did. With it (order OB), the describe below and buildingOwnerBarThisYear.test.jsx.
 describe('the owner bar: «Εξοφλημένα» and «Οφειλές ιδιοκτητών» of the answer', () => {
   it('prints paid / (paid + owed), «Εξοφλημένα» and «Οφειλές ιδιοκτητών»', async () => {
     await render(building({ ownerYear: ownerYear({ paid: 200, owed: 300 }) }));
@@ -425,10 +427,10 @@ describe('the owner bar: «Εξοφλημένα» and «Οφειλές ιδιο�
   });
 
   it('is drawn when only earlier years are owed: nothing paid, nothing of this year', async () => {
-    await render(building({ ownerYear: ownerYear({ paid: 0, owed: 9949.6 }) }));
+    await render(building({ ownerYear: ownerYear({ paid: 0, owed: 200 }) }));
     const text = barText();
-    expect(text).toContain('0,00 € / 9.949,60 €');
-    expect(text).toContain('Οφειλές ιδιοκτητών: 9.949,60 €');
+    expect(text).toContain('0,00 € / 200,00 €');
+    expect(text).toContain('Οφειλές ιδιοκτητών: 200,00 €');
   });
 
   it('is drawn when everything is paid and nothing is owed', async () => {
@@ -457,6 +459,52 @@ describe('the owner bar: «Εξοφλημένα» and «Οφειλές ιδιο�
             payments: []
           }
         ]
+      })
+    );
+    expect(barText()).toBeNull();
+  });
+});
+
+describe('the owner bar of an answer WITH `thisYear`: this year’s months, earlier years on a line', () => {
+  it('«Οφειλές ιδιοκτητών» and the figure beside the bar are this year’s; the earlier years are the line', async () => {
+    await render(
+      building({
+        ownerYear: ownerYear({
+          paid: 0,
+          owed: 230,
+          thisYear: { year: 2027, owed: 30, earlierYears: 200 }
+        })
+      })
+    );
+    const text = barText();
+    expect(text).toContain('0,00 € / 30,00 €');
+    expect(text).toContain('Οφειλές ιδιοκτητών: 30,00 €');
+    expect(text).toContain('● Οφειλή προηγούμενων ετών: 200,00 €');
+    expect(text).not.toContain('230,00');
+  });
+
+  it('is drawn when only earlier years are owed: a bar of 0,00 € / 0,00 € and the line', async () => {
+    await render(
+      building({
+        ownerYear: ownerYear({
+          paid: 0,
+          owed: 200,
+          thisYear: { year: 2027, owed: 0, earlierYears: 200 }
+        })
+      })
+    );
+    const text = barText();
+    expect(text).toContain('0,00 € / 0,00 €');
+    expect(text).toContain('Οφειλές ιδιοκτητών: 0,00 €');
+    expect(text).toContain('● Οφειλή προηγούμενων ετών: 200,00 €');
+  });
+
+  it('is not drawn when nothing is paid, nothing is of this year and nothing is earlier', async () => {
+    await render(
+      building({
+        ownerYear: ownerYear({
+          thisYear: { year: 2027, owed: 0, earlierYears: 0 }
+        })
       })
     );
     expect(barText()).toBeNull();

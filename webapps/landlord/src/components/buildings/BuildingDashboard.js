@@ -1064,12 +1064,19 @@ export default function BuildingDashboard({ building }) {
         // The card is drawn whenever the year holds money, as it always was: a year whose only
         // money is the building's shared expenses shows a rent bar of zero and the line.
         const hasRent = rentTotal + pt.collected + pt.owed + earlierYears > 0;
-        // The owner bar is the server's: what the building's owners owe up to today (earlier years
-        // included), and what was paid on the months of this year that have come.
+        // The owner bar is the server's: what was paid on the months of this year that have come and,
+        // with `ownerYear.thisYear`, what of those months the owners still owe today; what they owe for
+        // earlier years is a line apart, as under the rent bar. An answer without it reads as it did:
+        // the bar's «Οφειλές» is everything owed up to today, earlier years included.
+        const ownerThisYear = building?.ownerYear?.thisYear;
         const ownerPaid = building?.ownerYear?.paid ?? 0;
-        const ownerOwed = building?.ownerYear?.owed ?? 0;
+        const ownerOwed = ownerThisYear
+          ? Number(ownerThisYear.owed) || 0
+          : (building?.ownerYear?.owed ?? 0);
+        const ownerEarlierYears = Number(ownerThisYear?.earlierYears) || 0;
         const ownerTotal = Math.round((ownerPaid + ownerOwed) * 100) / 100;
-        const hasOwner = ownerPaid > 0 || ownerOwed > 0;
+        const hasOwner =
+          ownerPaid > 0 || ownerOwed > 0 || ownerEarlierYears > 0;
         if (!hasRent && !hasOwner) return null;
         return (
           <Card className="p-5">
@@ -1129,38 +1136,51 @@ export default function BuildingDashboard({ building }) {
                 </div>
               )}
               {hasOwner && (
-                <BarRow
-                  label={t('Owner expenses short')}
-                  valueNode={
-                    <>
-                      <NumberFormat value={ownerPaid} showZero />
-                      <span className="text-ink-muted">
-                        {' / '}
-                        <NumberFormat
-                          value={ownerTotal}
-                          showZero
-                        />
-                      </span>
-                    </>
-                  }
-                  pct={Math.round(
-                    (ownerPaid / ownerTotal) * 100
+                <div>
+                  <BarRow
+                    label={t('Owner expenses short')}
+                    valueNode={
+                      <>
+                        <NumberFormat value={ownerPaid} showZero />
+                        <span className="text-ink-muted">
+                          {' / '}
+                          <NumberFormat
+                            value={ownerTotal}
+                            showZero
+                          />
+                        </span>
+                      </>
+                    }
+                    pct={
+                      ownerTotal > 0
+                        ? Math.round((ownerPaid / ownerTotal) * 100)
+                        : 0
+                    }
+                    fill="olive"
+                    subdued={ownerTotal < 1}
+                    footLeft={
+                      <>
+                        {t('Settled')}:{' '}
+                        <NumberFormat value={ownerPaid} showZero />
+                      </>
+                    }
+                    footRight={
+                      <>
+                        {t('Owner owed')}:{' '}
+                        <NumberFormat value={ownerOwed} showZero />
+                      </>
+                    }
+                  />
+                  {ownerEarlierYears > 0 && (
+                    <div className="text-label text-ink-soft mt-1.5">
+                      <span className="text-oxide" aria-hidden="true">
+                        ●
+                      </span>{' '}
+                      {t('Owed from earlier years')}:{' '}
+                      <NumberFormat value={ownerEarlierYears} showZero />
+                    </div>
                   )}
-                  fill="olive"
-                  subdued={ownerTotal < 1}
-                  footLeft={
-                    <>
-                      {t('Settled')}:{' '}
-                      <NumberFormat value={ownerPaid} showZero />
-                    </>
-                  }
-                  footRight={
-                    <>
-                      {t('Owner owed')}:{' '}
-                      <NumberFormat value={ownerOwed} showZero />
-                    </>
-                  }
-                />
+                </div>
               )}
             </div>
           </Card>

@@ -2,8 +2,8 @@
  * The building page, «Ετήσια προβολή», row «Έξοδα ιδιοκτήτη», and the owner bar of the card
  * «Από 01/01/<έτος>» (order F2QB): the page PRINTS what the server answers for the building —
  * the months that have come under «(έως <μήνα>)», the estimate of the rest under «(εκτ.)», the
- * two added under «Σύνολο», line by line — and the bar is what the building's owners owe up to
- * today, earlier years included.
+ * two added under «Σύνολο», line by line — and the bar counts this year's months: what the owners
+ * still owe for earlier years is the line «Οφειλή προηγούμενων ετών» under it (order OB).
  *
  * It used to print the whole year under «(έως <μήνα>)», a literal 0 under «(εκτ.)», no line for
  * the owner portion of a one-time expense, and a bar made of this year's stored rows only: a
@@ -18,8 +18,10 @@
  *   · the fixed expense: 100 × N | 100 × (12 − N) | 1.200
  *   · the one-time expense: 75 | 0 | 75   (its own line, under its own name)
  *   · «Έξοδα ιδιοκτήτη»: the two added, with the minus of a cost; «Καθαρό» the same, negative
- *   · the bar: «Οφειλές ιδιοκτητών» is the owner's «Οφειλές» of the owners' list — the 300 of
- *     last year in it — «Εξοφλημένα» 0, and the figure beside the bar is their sum
+ *   · the answer's `owed` is the owner's «Οφειλές» of the owners' list — the 300 of last year in
+ *     it; on the bar «Οφειλές ιδιοκτητών» is this year's (`thisYear.owed`: 0, the fixture stores no
+ *     owner row of this year), «Εξοφλημένα» 0, the figure beside the bar their sum, and the line
+ *     «Οφειλή προηγούμενων ετών» the 300 of last year
  * Each is read on the Greek screen (`el`), beside the building's own answer.
  *
  * Self-cleaning: the building is removed before and after the run.
@@ -125,6 +127,8 @@ type OwnerYear = {
   }>;
   owed: number;
   paid: number;
+  // absent on an api before order OB
+  thisYear: { year: number; owed: number; earlierYears: number };
 };
 async function ownerYearOfApi(): Promise<OwnerYear> {
   const r = await api.get(`${GATEWAY}/api/v2/buildings/${BID}`, {
@@ -281,7 +285,7 @@ test('90.1 — «Έξοδα ιδιοκτήτη»: the months that have come, the
   ).toHaveText(`(έως ${MONTHS[answer.month - 1]})`);
 });
 
-test('90.2 — the owner bar: «Οφειλές ιδιοκτητών» holds the unpaid row of last year, «Εξοφλημένα» what was paid this year', async ({
+test('90.2 — the owner bar: «Οφειλές ιδιοκτητών» is this year’s, the unpaid row of last year is the line «Οφειλή προηγούμενων ετών»', async ({
   page
 }) => {
   const answer = await ownerYearOfApi();
@@ -290,11 +294,19 @@ test('90.2 — the owner bar: «Οφειλές ιδιοκτητών» holds the 
   expect(answer.owed, 'the building’s owed = the owner’s «Οφειλές»').toBe(
     listed
   );
-  // the row of last year is in it, nothing is paid
-  expect(answer.owed, 'the row of last year is owed').toBeGreaterThanOrEqual(
-    LAST_YEAR_AMOUNT
-  );
   expect(answer.paid, 'nothing is paid').toBe(0);
+  // the answer tells this year's months from the earlier years: the fixture stores no owner row of
+  // this year, so nothing of this year is owed and the row of last year is the earlier years
+  expect(answer.thisYear, 'the answer carries `thisYear`').toBeDefined();
+  const thisYear = answer.thisYear;
+  expect(
+    [thisYear.year, thisYear.owed, thisYear.earlierYears],
+    'this year owes nothing; last year’s row is the earlier years'
+  ).toEqual([NOW.year, 0, LAST_YEAR_AMOUNT]);
+  expect(
+    cents(thisYear.owed + thisYear.earlierYears),
+    'the two add up to `owed`'
+  ).toBe(answer.owed);
 
   await signIn(page);
   await openBuilding(page);
@@ -304,22 +316,31 @@ test('90.2 — the owner bar: «Οφειλές ιδιοκτητών» holds the 
   });
   expect(
     parseEuro((await owed.innerText()).split(':')[1]),
-    '«Οφειλές ιδιοκτητών»'
-  ).toBe(answer.owed);
+    '«Οφειλές ιδιοκτητών» is this year’s'
+  ).toBe(thisYear.owed);
   const paid = page.getByText(/Εξοφλημένα:\s*[\d.,]+\s*€/).first();
   expect(
     parseEuro((await paid.innerText()).split(':')[1]),
     '«Εξοφλημένα»'
   ).toBe(0);
-  // «0,00 € / <paid + owed>»: the figure beside the bar is their sum
+  // «0,00 € / <paid + this year's owed>»: the figure beside the bar is their sum
   const beside = page.getByText(/^[\d.,]+\s*€\s*\/\s*[\d.,]+\s*€$/).first();
   const [first, second] = (await beside.innerText())
     .split('/')
     .map((s) => parseEuro(s));
-  expect([first, second], 'paid / (paid + owed)').toEqual([
+  expect([first, second], 'paid / (paid + this year’s owed)').toEqual([
     0,
-    cents(answer.paid + answer.owed)
+    cents(answer.paid + thisYear.owed)
   ]);
+  // the row of last year: the line under the bar
+  const earlier = page
+    .getByText(/Οφειλή προηγούμενων ετών:\s*[\d.,]+\s*€/)
+    .first();
+  await expect(earlier, 'the line of the earlier years').toBeVisible();
+  expect(
+    parseEuro((await earlier.innerText()).split(':')[1]),
+    '«Οφειλή προηγούμενων ετών» is last year’s row'
+  ).toBe(LAST_YEAR_AMOUNT);
 });
 
 test('90.3 — the figures hold after the page is left and opened again', async ({
