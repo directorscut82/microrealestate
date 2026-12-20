@@ -145,35 +145,35 @@ async function renderOverview(answer) {
   await mount(<Overview />);
 }
 
-// ── the answers: the real copy's shapes, as the order measured them (synthetic names) ──────────
+// ── the answers: the shapes of the order's two cases, with invented amounts (synthetic names) ─────
 // 19/12/2026, view 2026
-const REAL_2026 = {
-  income: 10610,
-  incomeOwed: 9550,
-  ownerExpenses: 20430.6,
-  net: -9820.6,
-  projection: { incomeEstimate: 0, ownerExpensesEstimate: 664.08 },
-  passThrough: { received: 3, owed: 4121, estimate: 0 },
+const CASE_2026 = {
+  income: 2300,
+  incomeOwed: 1700,
+  ownerExpenses: 4030.5,
+  net: -1730.5,
+  projection: { incomeEstimate: 0, ownerExpensesEstimate: 210.4 },
+  passThrough: { received: 19, owed: 230, estimate: 0 },
   ofYear: {
-    settled: 10610,
-    left: 9550,
-    passThrough: { settled: 3, left: 4121 },
+    settled: 2300,
+    left: 1700,
+    passThrough: { settled: 19, left: 230 },
     earlierYears: 0
   }
 };
 // 15/01/2027, view 2027
-const REAL_2027 = {
+const CASE_2027 = {
   income: 0,
-  incomeOwed: 11460,
-  ownerExpenses: 1428.1,
-  net: -1428.1,
-  projection: { incomeEstimate: 15790, ownerExpensesEstimate: 18750.23 },
-  passThrough: { received: 0, owed: 4591, estimate: 3856 },
+  incomeOwed: 2110,
+  ownerExpenses: 230.4,
+  net: -230.4,
+  projection: { incomeEstimate: 3100, ownerExpensesEstimate: 3420.37 },
+  passThrough: { received: 0, owed: 370, estimate: 690 },
   ofYear: {
     settled: 0,
-    left: 1910,
-    passThrough: { settled: 0, left: 470 },
-    earlierYears: 13671
+    left: 410,
+    passThrough: { settled: 0, left: 140 },
+    earlierYears: 1930
   }
 };
 
@@ -208,97 +208,97 @@ const colourOf = (el) => {
 
 describe('«Ετήσια προβολή»: the year holds its own months', () => {
   it('19/12/2026, view 2026: what the months billed, split into paid and unpaid; the estimate alone; nothing earlier', async () => {
-    await renderOverview({ totals: REAL_2026 });
+    await renderOverview({ totals: CASE_2026 });
     expect(cellsOf(rowOf(INCOME))).toEqual([
       INCOME,
-      '20.160,00 €',
+      '4.000,00 €',
       '0,00 €',
-      '20.160,00 €'
+      '4.000,00 €'
     ]);
     expect(cellsOf(rowOf(EXPENSES))).toEqual([
       EXPENSES,
-      '−20.430,60 €',
-      '−664,08 €',
-      '−21.094,68 €'
+      '−4.030,50 €',
+      '−210,40 €',
+      '−4.240,90 €'
     ]);
     expect(cellsOf(rowOf(NET))).toEqual([
       NET,
-      '−270,60 €',
-      '−664,08 €',
-      '−934,68 €'
+      '−30,50 €',
+      '−210,40 €',
+      '−240,90 €'
     ]);
     expect(cellsOf(rowOf(COMMON))).toEqual([
       COMMON,
-      '4.124,00 €',
+      '249,00 €',
       '0,00 €',
-      '4.124,00 €'
+      '249,00 €'
     ]);
     expect(container.textContent).not.toContain(EARLIER);
   });
 
   it('15/01/2027, view 2027: January billed, the estimate of the months to come, and the earlier line', async () => {
-    await renderOverview({ year: 2027, totals: REAL_2027 });
+    await renderOverview({ year: 2027, totals: CASE_2027 });
     expect(cellsOf(rowOf(INCOME))).toEqual([
       INCOME,
-      '1.910,00 €',
-      '15.790,00 €',
-      '17.700,00 €'
+      '410,00 €',
+      '3.100,00 €',
+      '3.510,00 €'
     ]);
     expect(cellsOf(rowOf(EXPENSES))).toEqual([
       EXPENSES,
-      '−1.428,10 €',
-      '−18.750,23 €',
-      '−20.178,33 €'
+      '−230,40 €',
+      '−3.420,37 €',
+      '−3.650,77 €'
     ]);
     expect(cellsOf(rowOf(NET))).toEqual([
       NET,
-      '481,90 €',
-      '−2.960,23 €',
-      '−2.478,33 €'
+      '179,60 €',
+      '−320,37 €',
+      '−140,77 €'
     ]);
     expect(cellsOf(rowOf(COMMON))).toEqual([
       COMMON,
-      '470,00 €',
-      '3.856,00 €',
-      '4.326,00 €'
+      '140,00 €',
+      '690,00 €',
+      '830,00 €'
     ]);
     const line = container.querySelector('[data-cy="overviewEarlierYears"]');
-    expect(clean(line.textContent)).toBe(`${EARLIER}: 13.671,00 €`);
+    expect(clean(line.textContent)).toBe(`${EARLIER}: 1.930,00 €`);
   });
 
   it('19/12/2026, view 2027 (a year that has not begun): zeros and the estimate; the earlier line holds the debt', async () => {
     await renderOverview({
       year: 2027,
       totals: {
-        ...REAL_2027,
-        incomeOwed: 9550,
+        ...CASE_2027,
+        incomeOwed: 1700,
         ownerExpenses: 0,
         net: 0,
-        projection: { incomeEstimate: 17700, ownerExpensesEstimate: 20178.33 },
-        passThrough: { received: 0, owed: 4121, estimate: 4326 },
+        projection: { incomeEstimate: 3510, ownerExpensesEstimate: 3650.77 },
+        passThrough: { received: 0, owed: 230, estimate: 830 },
         ofYear: {
           settled: 0,
           left: 0,
           passThrough: { settled: 0, left: 0 },
-          earlierYears: 13671
+          earlierYears: 1930
         }
       }
     });
     expect(cellsOf(rowOf(INCOME))).toEqual([
       INCOME,
       '0,00 €',
-      '17.700,00 €',
-      '17.700,00 €'
+      '3.510,00 €',
+      '3.510,00 €'
     ]);
     expect(cellsOf(rowOf(COLLECTED))).toEqual([COLLECTED, '0,00 €', '', '']);
     expect(cellsOf(rowOf(OWED))).toEqual([OWED, '0,00 €', '', '']);
     expect(
       clean(container.querySelector('[data-cy="overviewEarlierYears"]').textContent)
-    ).toBe(`${EARLIER}: 13.671,00 €`);
+    ).toBe(`${EARLIER}: 1.930,00 €`);
   });
 
   it('two indented rows under «Έσοδα», in column 1 only: an olive dot and «Εισπραχθέντα», an oxide dot and «Ανεξόφλητο έως σήμερα»', async () => {
-    await renderOverview({ totals: REAL_2026 });
+    await renderOverview({ totals: CASE_2026 });
     const trs = projectionTrs();
     const income = trs.indexOf(rowOf(INCOME));
     const collected = rowOf(COLLECTED);
@@ -306,8 +306,8 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(trs[income + 1]).toBe(collected);
     expect(trs[income + 2]).toBe(owed);
     expect(trs[income + 3]).toBe(rowOf(EXPENSES));
-    expect(cellsOf(collected)).toEqual([COLLECTED, '10.610,00 €', '', '']);
-    expect(cellsOf(owed)).toEqual([OWED, '9.550,00 €', '', '']);
+    expect(cellsOf(collected)).toEqual([COLLECTED, '2.300,00 €', '', '']);
+    expect(cellsOf(owed)).toEqual([OWED, '1.700,00 €', '', '']);
     // the dot is the only status colour, and it sits beside its label, in the label's cell
     expect(colourOf(collected.children[0])).toEqual(['bg-olive']);
     expect(colourOf(owed.children[0])).toEqual(['bg-oxide']);
@@ -329,7 +329,7 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
   });
 
   it('the net: a negative one in the colour of what is owed, a positive one olive', async () => {
-    await renderOverview({ year: 2027, totals: REAL_2027 });
+    await renderOverview({ year: 2027, totals: CASE_2027 });
     const cells = [...rowOf(NET).children].slice(1);
     expect(cells.map(colourOf)).toEqual([
       ['text-olive'],
@@ -339,12 +339,12 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
   });
 
   it('the grey row of the κοινόχρηστα: the estimate alone in the second column; under the table, before the note, one grey line with the two keys', async () => {
-    await renderOverview({ totals: REAL_2026 });
+    await renderOverview({ totals: CASE_2026 });
     const table = projectionTable();
     const line = table.nextElementSibling;
     expect(line.getAttribute('data-cy')).toBe('overviewCommonChargesLine');
     expect(clean(line.textContent)).toBe(
-      `${COLLECTED} 3,00 € · ${OWED} 4.121,00 €`
+      `${COLLECTED} 19,00 € · ${OWED} 230,00 €`
     );
     expect(line.className).toContain('text-label');
     expect(line.className).toContain('text-ink-muted');
@@ -353,7 +353,7 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
   });
 
   it('the earlier-years line is the last one of the card: a dot of the owed colour, the money in the mono face, no card inside the card', async () => {
-    await renderOverview({ year: 2027, totals: REAL_2027 });
+    await renderOverview({ year: 2027, totals: CASE_2027 });
     const table = projectionTable();
     const line = container.querySelector('[data-cy="overviewEarlierYears"]');
     const note = paragraphs().find((p) => clean(p.textContent) === NOTE);
@@ -367,19 +367,19 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(line.className).not.toMatch(/text-(oxide|olive)/);
     expect(line.className).not.toMatch(/border-l|border-r|border-s/);
     expect(line.querySelector('.font-mono').textContent.replace(/\s/g, ' ')).toContain(
-      '13.671,00'
+      '1.930,00'
     );
   });
 
   it('no earlier debt: the line is not drawn, not even as zero', async () => {
-    await renderOverview({ totals: REAL_2026 });
+    await renderOverview({ totals: CASE_2026 });
     expect(container.querySelector('[data-cy="overviewEarlierYears"]')).toBeNull();
     await act(async () => root?.unmount());
     container.remove();
     await renderOverview({
       totals: {
-        ...REAL_2026,
-        ofYear: { ...REAL_2026.ofYear, earlierYears: 0.004 }
+        ...CASE_2026,
+        ofYear: { ...CASE_2026.ofYear, earlierYears: 0.004 }
       }
     });
     expect(container.querySelector('[data-cy="overviewEarlierYears"]')).toBeNull();
@@ -388,10 +388,10 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
   it('no κοινόχρηστα at all: neither the row, nor the grey line, nor the note', async () => {
     await renderOverview({
       totals: {
-        ...REAL_2026,
+        ...CASE_2026,
         passThrough: { received: 0, owed: 0, estimate: 0 },
         ofYear: {
-          ...REAL_2026.ofYear,
+          ...CASE_2026.ofYear,
           passThrough: { settled: 0, left: 0 }
         }
       }
@@ -405,7 +405,7 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     await renderOverview({
       year: 2027,
       totals: {
-        ...REAL_2027,
+        ...CASE_2027,
         projection: { incomeEstimate: 0, ownerExpensesEstimate: 0 },
         passThrough: { received: 0, owed: 0, estimate: 0 },
         ofYear: {
@@ -425,25 +425,25 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
 
 describe('«Ετήσια προβολή»: an answer without `ofYear` renders as it did', () => {
   it('the old middle column (the estimate plus what is owed), no sub-rows, no grey line, no earlier line', async () => {
-    const { ofYear: _ofYear, ...old } = REAL_2026;
+    const { ofYear: _ofYear, ...old } = CASE_2026;
     await renderOverview({ totals: old });
     expect(cellsOf(rowOf(INCOME))).toEqual([
       INCOME,
-      '10.610,00 €',
-      '9.550,00 €',
-      '20.160,00 €'
+      '2.300,00 €',
+      '1.700,00 €',
+      '4.000,00 €'
     ]);
     expect(cellsOf(rowOf(NET))).toEqual([
       NET,
-      '−9.820,60 €',
-      '8.885,92 €',
-      '−934,68 €'
+      '−1.730,50 €',
+      '1.489,60 €',
+      '−240,90 €'
     ]);
     expect(cellsOf(rowOf(COMMON))).toEqual([
       COMMON,
-      '3,00 €',
-      '4.121,00 €',
-      '4.124,00 €'
+      '19,00 €',
+      '230,00 €',
+      '249,00 €'
     ]);
     expect(rowOf(COLLECTED)).toBeUndefined();
     expect(rowOf(OWED)).toBeUndefined();
@@ -468,26 +468,26 @@ describe('card 2 «Ανάλυση εσόδων & εξόδων»', () => {
   };
 
   it('«Ενοίκια» and the total «Έσοδα» are what the year’s months have been paid; «Διαφορά» is that less the owner expenses', async () => {
-    await renderOverview({ totals: REAL_2026 });
+    await renderOverview({ totals: CASE_2026 });
     expect(incomeRows()).toEqual([
-      ['Ενοίκια', '10.610,00 €'],
+      ['Ενοίκια', '2.300,00 €'],
       ['Δαπάνες επί ενοικίου', '0,00 €'],
-      [INCOME, '10.610,00 €']
+      [INCOME, '2.300,00 €']
     ]);
-    expect(differenceFigure()).toBe('−9.820,60 €');
+    expect(differenceFigure()).toBe('−1.730,50 €');
   });
 
   it('15/01/2027: 300 recorded in January paid December of last year; 2027’s own months are paid 0, so the difference is the owner expenses only', async () => {
     await renderOverview({
       year: 2027,
-      totals: { ...REAL_2027, income: 300 }
+      totals: { ...CASE_2027, income: 300 }
     });
     expect(incomeRows()).toEqual([
       ['Ενοίκια', '0,00 €'],
       ['Δαπάνες επί ενοικίου', '0,00 €'],
       [INCOME, '0,00 €']
     ]);
-    expect(differenceFigure()).toBe('−1.428,10 €');
+    expect(differenceFigure()).toBe('−230,40 €');
   });
 
   it('a late payment of the earlier year is that year’s rent: 2026 read on 15/01/2027 says 600 where the cash is 300', async () => {
@@ -537,24 +537,24 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
   };
   const answer = (withOfYear) => ({
     year: 2027,
-    totals: { ...REAL_2027, ...(withOfYear ? {} : { ofYear: undefined }) },
+    totals: { ...CASE_2027, ...(withOfYear ? {} : { ofYear: undefined }) },
     perBuilding: [
       {
         buildingId: 'b1',
         name: 'ΚΤΙΡΙΟ ΑΛΦΑ',
         collected: 0,
-        collectedProjected: 3400,
+        collectedProjected: 2600,
         ownerExpenses: 50,
-        ownerExpensesProjected: 600,
+        ownerExpensesProjected: 610,
         net: -50,
-        netProjected: 2800,
+        netProjected: 1990,
         ...(withOfYear
           ? {
               ofYear: {
-                settled: 120,
-                projected: 2400,
-                net: 70,
-                netProjected: 1800
+                settled: 190,
+                projected: 1900,
+                net: 140,
+                netProjected: 1290
               }
             }
           : {})
@@ -564,22 +564,22 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
       {
         ownerName: 'ΙΔΙΟΚΤΗΤΗΣ ΑΛΦΑ',
         income: 0,
-        incomeProjected: 11150,
+        incomeProjected: 4700,
         ownerExpenses: 70,
-        ownerExpensesProjected: 900,
+        ownerExpensesProjected: 910,
         tax: 0,
-        taxProjected: 1588.88,
+        taxProjected: 610.25,
         net: -70,
-        netProjected: 4666.08,
+        netProjected: 3179.75,
         ...(withOfYear
           ? {
               ofYear: {
                 income: 90,
-                incomeProjected: 7950,
+                incomeProjected: 3700,
                 tax: 12.83,
-                taxProjected: 1100.5,
+                taxProjected: 410.5,
                 net: 7.17,
-                netProjected: 2706.87
+                netProjected: 2379.5
               }
             }
           : {})
@@ -590,7 +590,7 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
   it('«Ανά κτίριο»: the income and the net, and each bracket, from `ofYear`; the owner expenses as they were', async () => {
     await renderOverview(answer(true));
     expect(buildingRows()).toEqual([
-      ['ΚΤΙΡΙΟ ΑΛΦΑ', '120,00 € (2.400,00 €)', '50,00 € (600,00 €)', '70,00 € (1.800,00 €)', '›']
+      ['ΚΤΙΡΙΟ ΑΛΦΑ', '190,00 € (1.900,00 €)', '50,00 € (610,00 €)', '140,00 € (1.290,00 €)', '›']
     ]);
   });
 
@@ -599,10 +599,10 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
     expect(ownerRows()).toEqual([
       [
         'ΙΔΙΟΚΤΗΤΗΣ ΑΛΦΑ',
-        '90,00 € (7.950,00 €)',
-        '70,00 € (900,00 €)',
-        '12,83 € (1.100,50 €)',
-        '7,17 € (2.706,87 €)'
+        '90,00 € (3.700,00 €)',
+        '70,00 € (910,00 €)',
+        '12,83 € (410,50 €)',
+        '7,17 € (2.379,50 €)'
       ]
     ]);
   });
@@ -610,16 +610,16 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
   it('without `ofYear` both tables read the old fields', async () => {
     await renderOverview(answer(false));
     expect(buildingRows()).toEqual([
-      ['ΚΤΙΡΙΟ ΑΛΦΑ', '0,00 € (3.400,00 €)', '50,00 € (600,00 €)', '−50,00 € (2.800,00 €)', '›']
+      ['ΚΤΙΡΙΟ ΑΛΦΑ', '0,00 € (2.600,00 €)', '50,00 € (610,00 €)', '−50,00 € (1.990,00 €)', '›']
     ]);
-    expect(ownerRows()[0].slice(1, 2)).toEqual(['0,00 € (11.150,00 €)']);
+    expect(ownerRows()[0].slice(1, 2)).toEqual(['0,00 € (4.700,00 €)']);
   });
 
   it('a row that has no `ofYear` of its own reads its old fields beside rows that have', async () => {
     const a = answer(true);
     delete a.perBuilding[0].ofYear;
     await renderOverview(a);
-    expect(buildingRows()[0][1]).toBe('0,00 € (3.400,00 €)');
+    expect(buildingRows()[0][1]).toBe('0,00 € (2.600,00 €)');
   });
 });
 

@@ -6,8 +6,8 @@
  * The first figure used to be the whole year (the server's month-by-month figure of all twelve
  * months) under a header that says «up to <month>», and the estimate then added the fixed owner
  * amounts of the months to come AGAIN, while the shares of empty apartments for those months
- * were in the first figure only. Measured at 15/01/2027 on a copy of the real data: 18.064,20 |
- * 8.800 | 26.864,20 where the year holds 18.064,20.
+ * were in the first figure only. So in January the first figure already held the whole year, and
+ * the total came out larger than the year holds by the estimate of the months to come.
  *
  * For a view of year Y, END = the earlier of December of Y and the organisation's current month;
  * a year after the current one has no month that has come, a year before it has no month to

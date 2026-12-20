@@ -175,23 +175,23 @@ describe('money that names a line pays that line first', () => {
     expect(r.owedPassThrough).toBe(0);
   });
 
-  it('a payment of 3 named for the κοινόχρηστα beside one of 300 for the rent (the real case)', () => {
+  it('a payment of 6,5 named for the κοινόχρηστα beside one of 340 for the rent', () => {
     const [r] = parts(
       ledgerOf([
         {
           m: 12,
-          rent: 300,
-          building: [60],
+          rent: 340,
+          building: [85],
           pays: [
-            pay(300, alloc(['rent', 300])),
-            pay(3, alloc(['buildingCharge', 3]))
+            pay(340, alloc(['rent', 340])),
+            pay(6.5, alloc(['buildingCharge', 6.5]))
           ]
         }
       ])
     );
-    expect(r.payments).toEqual([0, 3]);
-    expect(r.cashPassThrough).toBe(3);
-    expect(r.owedPassThrough).toBe(57);
+    expect(r.payments).toEqual([0, 6.5]);
+    expect(r.cashPassThrough).toBe(6.5);
+    expect(r.owedPassThrough).toBe(78.5);
   });
 
   it('a stored allocation that names the rent leaves the rest of the payment to the order', () => {
@@ -1300,30 +1300,30 @@ async function buildingsOf() {
   return r.json.mock.calls[0][0];
 }
 
-// The scenario every figure below is read from — the real copy's shape in miniature, today
+// The scenario every figure below is read from, today
 // 13/12/2026.
-//   A  rent 300 from July, κοινόχρηστα 60 a month (July 2026 … February 2027 are stored);
-//      July: 300 recorded for the rent and 3 for the κοινόχρηστα, nothing since.
+//   A  rent 340 from July, κοινόχρηστα 85 a month (July 2026 … February 2027 are stored);
+//      July: 340 recorded for the rent and 6,5 for the κοινόχρηστα, nothing since.
 //   B  rent 500 from August, κοινόχρηστα 100 a month, nothing paid.
 const A_ROWS = () =>
   ledgerOf([
     {
       y: 2026,
       m: 7,
-      rent: 300,
-      building: [60],
+      rent: 340,
+      building: [85],
       pays: [
-        { ...pay(300, alloc(['rent', 300])), date: '21/07/2026' },
-        { ...pay(3, alloc(['buildingCharge', 3])), date: '30/07/2026' }
+        { ...pay(340, alloc(['rent', 340])), date: '21/07/2026' },
+        { ...pay(6.5, alloc(['buildingCharge', 6.5])), date: '30/07/2026' }
       ]
     },
     ...[8, 9, 10, 11, 12].map((m) => ({
       y: 2026,
       m,
-      rent: 300,
-      building: [60]
+      rent: 340,
+      building: [85]
     })),
-    ...[1, 2].map((m) => ({ y: 2027, m, rent: 300, building: [60] }))
+    ...[1, 2].map((m) => ({ y: 2027, m, rent: 340, building: [85] }))
   ]);
 const B_ROWS = () =>
   ledgerOf(
@@ -1333,7 +1333,7 @@ function scenario() {
   const a = tenantOf({
     name: 'ΔΟΚΙΜΗ ΑΛΦΑ',
     rents: A_ROWS(),
-    rent: 300,
+    rent: 340,
     begin: '2026-07-01'
   });
   const b = tenantOf({
@@ -1356,20 +1356,20 @@ describe('«Επισκόπηση» counts rent only and shows the κοινόχρ
   it('2026: income, what is owed, the pass-through row, and the whole debt in the arrears', async () => {
     scenario();
     const o = await overviewOf(2026);
-    expect(o.totals.income).toBe(300); // 303 recorded, 3 of it for κοινόχρηστα
-    expect(o.totals.incomeOwed).toBe(4000); // rent of A Aug–Dec 1.500 + of B 2.500
+    expect(o.totals.income).toBe(340); // 346,5 recorded, 6,5 of it for κοινόχρηστα
+    expect(o.totals.incomeOwed).toBe(4200); // rent of A Aug–Dec 1.700 + of B 2.500
     expect(o.totals.passThrough).toEqual({
-      received: 3,
-      owed: 857,
+      received: 6.5,
+      owed: 1003.5,
       estimate: 0
     });
-    expect(o.totals.net).toBe(300); // no owner expense in the scenario
-    // what tenants owe stays the whole bill: A 1.500 + 357, B 2.500 + 500
+    expect(o.totals.net).toBe(340); // no owner expense in the scenario
+    // what tenants owe stays the whole bill: A 1.700 + 503,5, B 2.500 + 500
     expect(o.arrears).toEqual([
       { name: 'ΔΟΚΙΜΗ ΒΗΤΑ', owed: 3000 },
-      { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', owed: 1857 }
+      { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', owed: 2203.5 }
     ]);
-    expect(o.monthly[6].income).toBe(300); // July
+    expect(o.monthly[6].income).toBe(340); // July
   });
 
   it('2026: each building and each owner, and the tax on the rent only', async () => {
@@ -1381,7 +1381,7 @@ describe('«Επισκόπηση» counts rent only and shows the κοινόχρ
       b1.collectedProjected,
       b1.net,
       b1.netProjected
-    ]).toEqual([300, 1800, 300, 1800]);
+    ]).toEqual([340, 2040, 340, 2040]);
     expect([
       b2.collected,
       b2.collectedProjected,
@@ -1389,11 +1389,11 @@ describe('«Επισκόπηση» counts rent only and shows the κοινόχρ
       b2.netProjected
     ]).toEqual([0, 2500, 0, 2500]);
     const o1 = o.perOwner.find((p) => p.ownerName === 'ΙΔΙΟΚΤΗΤΗΣ 1');
-    // 300 × 95 % × 15 % — not on the 303 recorded
+    // 340 × 95 % × 15 % — not on the 346,5 recorded
     expect([o1.income, o1.incomeProjected, o1.tax, o1.taxProjected]).toEqual([
-      300, 1800, 42.75, 256.5
+      340, 2040, 48.45, 290.7
     ]);
-    expect(o1.net).toBe(257.25);
+    expect(o1.net).toBe(291.55);
     const o2 = o.perOwner.find((p) => p.ownerName === 'ΙΔΙΟΚΤΗΤΗΣ 2');
     expect([o2.income, o2.incomeProjected, o2.tax, o2.taxProjected]).toEqual([
       0, 2500, 0, 356.25
@@ -1404,26 +1404,26 @@ describe('«Επισκόπηση» counts rent only and shows the κοινόχρ
     scenario();
     const o = await overviewOf(2027);
     expect(o.totals.income).toBe(0);
-    expect(o.totals.incomeOwed).toBe(4000);
-    // owed today 857; January and February of A bill 60 each
+    expect(o.totals.incomeOwed).toBe(4200);
+    // owed today 1.003,5; January and February of A bill 85 each
     expect(o.totals.passThrough).toEqual({
       received: 0,
-      owed: 857,
-      estimate: 120
+      owed: 1003.5,
+      estimate: 170
     });
   });
 
   it('a month that has not come is paid on its own bill: the κοινόχρηστα of that payment are received', async () => {
     const { a } = scenario();
-    // 360 recorded on January 2027: the whole bill of that month, 60 of it κοινόχρηστα
-    a.rents[6].total.payment = 360;
-    a.rents[6].payments = [{ ...pay(360), date: '02/12/2026' }];
+    // 425 recorded on January 2027: the whole bill of that month, 85 of it κοινόχρηστα
+    a.rents[6].total.payment = 425;
+    a.rents[6].payments = [{ ...pay(425), date: '02/12/2026' }];
     const o = await overviewOf(2027);
-    expect(o.totals.income).toBe(300);
+    expect(o.totals.income).toBe(340);
     expect(o.totals.passThrough).toEqual({
-      received: 60,
-      owed: 857,
-      estimate: 60
+      received: 85,
+      owed: 1003.5,
+      estimate: 85
     });
   });
 
@@ -1449,7 +1449,7 @@ describe('the dashboard: the yearly tile and the bars of the months', () => {
   it('«Έσοδα» of the tile is rent only', async () => {
     scenario();
     const d = await dashboardOf();
-    expect(d.overview.totalYearRevenues).toBe(300);
+    expect(d.overview.totalYearRevenues).toBe(340);
   });
 
   it('the bars count rent only; the month statement and the tenants keep what is billed and paid', async () => {
@@ -1457,20 +1457,20 @@ describe('the dashboard: the yearly tile and the bars of the months', () => {
     const d = await dashboardOf();
     const month = (mm) => d.revenues.find((r) => r.month === `${mm}2026`);
     const jul = month('07');
-    expect([jul.incomePaid, jul.incomeNotPaid]).toEqual([300, 0]);
-    expect([jul.paid, jul.notPaid]).toEqual([303, 57]); // as before: the tenant's whole
+    expect([jul.incomePaid, jul.incomeNotPaid]).toEqual([340, 0]);
+    expect([jul.paid, jul.notPaid]).toEqual([346.5, 78.5]); // as before: the tenant's whole
     const aug = month('08');
-    // A: rent 300 owed (+ 60 κοινόχρηστα); B: rent 500 owed (+ 100)
-    expect([aug.incomePaid, aug.incomeNotPaid]).toEqual([0, 800]);
-    expect([aug.paid, aug.notPaid]).toEqual([0, 960]);
+    // A: rent 340 owed (+ 85 κοινόχρηστα); B: rent 500 owed (+ 100)
+    expect([aug.incomePaid, aug.incomeNotPaid]).toEqual([0, 840]);
+    expect([aug.paid, aug.notPaid]).toEqual([0, 1025]);
     expect(aug.tenants.map((t) => [t.paid, t.due]).sort()).toEqual(
       [
-        [0, 417],
+        [0, 503.5],
         [0, 600]
       ].sort()
     );
     // the top unpaid of the month: the tenant's whole debt
-    expect(d.topUnpaid.map((t) => t.balance)).toEqual([3000, 1857]);
+    expect(d.topUnpaid.map((t) => t.balance)).toEqual([3000, 2203.5]);
   });
 });
 
@@ -1484,14 +1484,14 @@ describe("a building's bar: rent only, the κοινόχρηστα on a line of t
     scenario();
     const [b1, b2] = await buildingsOf();
     expect(b1.tenantRentYTD).toEqual({
-      collected: 300,
-      owed: 1500,
-      passThrough: { collected: 3, owed: 357 }
+      collected: 340,
+      owed: 1700,
+      passThrough: { collected: 6.5, owed: 503.5 }
     });
-    // the κοινόχρηστα billed in the year: A bills 60 a month, July to December
+    // the κοινόχρηστα billed in the year: A bills 85 a month, July to December
     expect(
       b1.tenantRentYTD.passThrough.collected + b1.tenantRentYTD.passThrough.owed
-    ).toBe(360);
+    ).toBe(510);
     expect(b2.tenantRentYTD).toEqual({
       collected: 0,
       owed: 2500,
@@ -2000,17 +2000,17 @@ describe('the dashboard bars of the year: each month’s header is the sum of it
     expect(bad).toEqual([]);
   });
 
-  it('July of the scenario: 1.910-style header — the tenant who paid 303 of 360 shows 300 of 300', () => {
+  it('July of the scenario: the header counts rent only — the tenant who paid 346,5 of 425 shows 340 of 340', () => {
     scenario();
     const begin = M.moment.utc('2026-01-01');
     const end = M.moment.utc('2026-12-31');
     const [jul] = M.dashboard
       ._computeRevenues(db.tenants, begin, end, M.moment.utc('2026-12-13'))
       .filter((m) => m.month === '072026');
-    expect(jul.incomePaid).toBe(300);
+    expect(jul.incomePaid).toBe(340);
     const a = jul.tenants.find((t) => t.name === 'ΔΟΚΙΜΗ ΑΛΦΑ');
     expect([a.paid, a.due, a.incomePaid, a.incomeDue]).toEqual([
-      303, 360, 300, 300
+      346.5, 425, 340, 340
     ]);
   });
 });

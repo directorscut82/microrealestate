@@ -557,8 +557,8 @@ describe('write-if-absent: nothing stored is touched', () => {
 
   test('a future month already stored is untouched, and no future month is written', async () => {
     const future = [
-      fixRow(12, 'pU1', { amount: 794.1 }),
-      row({ term: term(2027, 1), propertyId: 'pU1', amount: 794.1 })
+      fixRow(12, 'pU1', { amount: 515.5 }),
+      row({ term: term(2027, 1), propertyId: 'pU1', amount: 515.5 })
     ];
     building('b1', { rows: future });
     const before = clone(rowsOf('b1'));

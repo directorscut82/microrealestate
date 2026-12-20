@@ -1074,9 +1074,9 @@ function formatBasis(t, basis, fmt) {
   const e = (n) =>
     fmt ? fmt(Number(n) || 0).replace(/\s*€\s*/g, '').trim() : n;
   // Non-currency quantity formatter (m² / thousandths): el-GR decimal comma,
-  // but NO € sign and NO forced 2-decimals (a surface like 66,75 keeps its
+  // but NO € sign and NO forced 2-decimals (a surface with decimals keeps its
   // value; an integer ‰ like 150 stays 150). Without this, part/whole rendered
-  // as raw JS '66.75' with a DOT — wrong for el-GR (the user flagged it).
+  // as a raw JS number with a DOT — wrong for el-GR (the user flagged it).
   const q = (n) => {
     const num = Number(n);
     if (!Number.isFinite(num)) return n;

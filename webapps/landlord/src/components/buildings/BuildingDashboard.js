@@ -505,7 +505,7 @@ export default function BuildingDashboard({ building }) {
   // §5: dialog for recording a voluntary contribution toward the Αχρέωτα.
   const [uncollectedDialogOpen, setUncollectedDialogOpen] = useState(false);
   // B1/B2: locale-aware plain-decimal formatter (NOT currency, NOT the ×100
-  // percent path). Used for τ.μ. surfaces (70,05) and owner % (33,33%) so the
+  // percent path). Used for τ.μ. surfaces and owner % (33,33%) so the
   // whole screen follows the org locale's decimal separator instead of a raw
   // JS dot. Up to 2 decimals, trailing zeros trimmed.
   const _locale = store?.organization?.selected?.locale || undefined;

@@ -210,18 +210,18 @@ const NET_CASES = [
   {
     name: 'mixed signs: a negative figure oxide with «−», a positive one olive',
     totals: {
-      income: 10610,
-      incomeOwed: 9550,
-      ownerExpenses: 20430.6,
-      net: -9820.6,
-      projection: { incomeEstimate: 0, ownerExpensesEstimate: 664.08 }
+      income: 2300,
+      incomeOwed: 1700,
+      ownerExpenses: 4030.5,
+      net: -1730.5,
+      projection: { incomeEstimate: 0, ownerExpensesEstimate: 210.4 }
     },
     net: [
-      ['−9.820,60 €', OXIDE],
-      ['8.885,92 €', OLIVE],
-      ['−934,68 €', OXIDE]
+      ['−1.730,50 €', OXIDE],
+      ['1.489,60 €', OLIVE],
+      ['−240,90 €', OXIDE]
     ],
-    difference: ['−9.820,60 €', OXIDE]
+    difference: ['−1.730,50 €', OXIDE]
   },
   {
     name: 'positive and zero: olive, and plain ink for the zero estimate',
@@ -294,19 +294,19 @@ describe('«Επισκόπηση»: the colour of the net follows its sign', () 
 describe('«Επισκόπηση»: the row «Κοινόχρηστα ενοικιαστών» under the net', () => {
   it('received | still owed + estimate | total, every cell muted, after the net row', async () => {
     await renderOverview({
-      income: 10610,
-      ownerExpenses: 20430.6,
-      net: -9820.6,
-      passThrough: { received: 3, owed: 4121, estimate: 0 }
+      income: 2300,
+      ownerExpenses: 4030.5,
+      net: -1730.5,
+      passThrough: { received: 19, owed: 230, estimate: 0 }
     });
     const trs = projectionTrs();
     const tr = rowOf(COMMON);
     expect(trs.indexOf(tr)).toBe(trs.indexOf(rowOf(NET)) + 1);
     expect([...tr.children].map((c) => clean(c.textContent))).toEqual([
       COMMON,
-      '3,00 €',
-      '4.121,00 €',
-      '4.124,00 €'
+      '19,00 €',
+      '230,00 €',
+      '249,00 €'
     ]);
     for (const cell of tr.children) {
       expect(cell.className).toContain('text-ink-muted');
@@ -324,16 +324,16 @@ describe('«Επισκόπηση»: the row «Κοινόχρηστα ενοικ�
 
   it('the middle figure adds the estimate of the months to come to what is still owed', async () => {
     await renderOverview({
-      passThrough: { received: 3, owed: 4121, estimate: 250.5 }
+      passThrough: { received: 19, owed: 230, estimate: 250.5 }
     });
     expect(
       [...rowOf(COMMON).children].map((c) => clean(c.textContent))
-    ).toEqual([COMMON, '3,00 €', '4.371,50 €', '4.374,50 €']);
+    ).toEqual([COMMON, '19,00 €', '480,50 €', '499,50 €']);
   });
 
   it('the note «Δεν υπολογίζονται στα έσοδα…» sits under the table, in the same card, muted', async () => {
     await renderOverview({
-      passThrough: { received: 3, owed: 4121, estimate: 0 }
+      passThrough: { received: 19, owed: 230, estimate: 0 }
     });
     const note = noteOf();
     expect(note).toBeTruthy();
@@ -414,13 +414,13 @@ const lineOf = () =>
   [...card().querySelectorAll('div')].find(
     (d) => clean(d.firstElementChild?.textContent) === COMMON
   );
-const YTD = { collected: 1200, owed: 1000 };
+const YTD = { collected: 1020, owed: 850 };
 
 describe('the building card «Από 01/01/<έτος>»: the line under the rent bar', () => {
   it('«Κοινόχρηστα ενοικιαστών» left, «received / billed» right, right under the foot of the rent bar', async () => {
     await renderBuilding(
       building({
-        tenantRentYTD: { ...YTD, passThrough: { collected: 0, owed: 400 } },
+        tenantRentYTD: { ...YTD, passThrough: { collected: 0, owed: 475 } },
         ownerYear: ownerYear({ paid: 50, owed: 20 })
       })
     );
@@ -428,15 +428,15 @@ describe('the building card «Από 01/01/<έτος>»: the line under the rent
     const [bar, line] = rent.children;
     // the bar counts rent only: it is the figures of the answer, the line is not in them
     expect(clean(bar.textContent)).toContain('Εισπράξεις ενοικίων');
-    expect(clean(bar.textContent)).toContain('1.200,00 € / 2.200,00 €');
+    expect(clean(bar.textContent)).toContain('1.020,00 € / 1.870,00 €');
     expect(clean(bar.textContent)).toContain(
-      'Ανεξόφλητο έως σήμερα: 1.000,00 €'
+      'Ανεξόφλητο έως σήμερα: 850,00 €'
     );
     expect(rent.children).toHaveLength(2);
     expect(line).toBe(lineOf());
     expect([...line.children].map((c) => clean(c.textContent))).toEqual([
       COMMON,
-      '0,00 € / 400,00 €'
+      '0,00 € / 475,00 €'
     ]);
     expect(line.className).toContain('text-ink-muted');
     expect(line.className).toContain('text-label');
@@ -466,8 +466,8 @@ describe('the building card «Από 01/01/<έτος>»: the line under the rent
   ])('%s: no line, the bar as it was', async (_name, tenantRentYTD) => {
     await renderBuilding(building({ tenantRentYTD }));
     const text = cardText();
-    expect(text).toContain('1.200,00 € / 2.200,00 €');
-    expect(text).toContain('Ανεξόφλητο έως σήμερα: 1.000,00 €');
+    expect(text).toContain('1.020,00 € / 1.870,00 €');
+    expect(text).toContain('Ανεξόφλητο έως σήμερα: 850,00 €');
     expect(text).not.toContain(COMMON);
   });
 
@@ -477,7 +477,7 @@ describe('the building card «Από 01/01/<έτος>»: the line under the rent
         tenantRentYTD: {
           collected: 0,
           owed: 0,
-          passThrough: { collected: 60, owed: 340 }
+          passThrough: { collected: 60, owed: 415 }
         }
       })
     );
@@ -485,7 +485,7 @@ describe('the building card «Από 01/01/<έτος>»: the line under the rent
     expect(text).toContain('Εισπράξεις ενοικίων');
     expect(text).toContain('0,00 € / 0,00 €');
     expect(text).toContain(COMMON);
-    expect(text).toContain('60,00 € / 400,00 €');
+    expect(text).toContain('60,00 € / 475,00 €');
   });
 
   it('a year with no money at all, and no owner bar: no card', async () => {
@@ -575,48 +575,48 @@ describe('the dashboard «Ενοίκια»: the bars read the income figures of 
         .replace('−', '-')
         .replace(',', '.')
     );
-  // July of the real copy, in miniature: κοινόχρηστα unpaid, the rent all paid
+  // a July in miniature: κοινόχρηστα unpaid, the rent all paid
   const JULY = {
     month: '072020',
-    paid: 1913,
-    notPaid: 225,
-    incomePaid: 1910,
+    paid: 1596.5,
+    notPaid: 122.5,
+    incomePaid: 1590,
     incomeNotPaid: 0,
     tenants: [
-      { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', paid: 1610, due: 1666, incomePaid: 1610, incomeDue: 1610 },
-      { name: 'ΔΟΚΙΜΗ ΒΗΤΑ', paid: 303, due: 360, incomePaid: 300, incomeDue: 300 }
+      { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', paid: 1250, due: 1294, incomePaid: 1250, incomeDue: 1250 },
+      { name: 'ΔΟΚΙΜΗ ΒΗΤΑ', paid: 346.5, due: 425, incomePaid: 340, incomeDue: 340 }
     ]
   };
 
   it('the hover box: the header is the sum of its rows, the rows are each tenant’s rent paid / rent billed', async () => {
     const { text, rows } = await hoverOf([JULY], '072020');
-    expect(text).toContain('Εισπραχθέντα1.910,00 €');
+    expect(text).toContain('Εισπραχθέντα1.590,00 €');
     // nothing of the rent is owed: no «Ανεξόφλητο έως σήμερα» line, as on the live bar
     expect(text).not.toContain('Ανεξόφλητο έως σήμερα');
-    expect(rows).toContain('ΔΟΚΙΜΗ ΒΗΤΑ300,00 € / 300,00 €');
-    expect(rows).toContain('ΔΟΚΙΜΗ ΑΛΦΑ1.610,00 € / 1.610,00 €');
+    expect(rows).toContain('ΔΟΚΙΜΗ ΒΗΤΑ340,00 € / 340,00 €');
+    expect(rows).toContain('ΔΟΚΙΜΗ ΑΛΦΑ1.250,00 € / 1.250,00 €');
     const collected = rows
       .filter((r) => r.includes(' / '))
       .map((r) => euros(r.replace(/^\D+/, '').split(' / ')[0]))
       .reduce((a, b) => a + b, 0);
-    expect(collected).toBe(1910);
+    expect(collected).toBe(1590);
   });
 
   it('the hover box: «Οφειλές» is what the rows owe in rent, when above zero', async () => {
     const DEC = {
       month: '122020',
       paid: 0,
-      notPaid: 2380,
+      notPaid: 3650,
       incomePaid: 0,
-      incomeNotPaid: 600,
+      incomeNotPaid: 710,
       tenants: [
-        { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', paid: 0, due: 2876, incomePaid: 0, incomeDue: 300 },
-        { name: 'ΔΟΚΙΜΗ ΒΗΤΑ', paid: 0, due: 1857, incomePaid: 0, incomeDue: 300 }
+        { name: 'ΔΟΚΙΜΗ ΑΛΦΑ', paid: 0, due: 2190, incomePaid: 0, incomeDue: 340 },
+        { name: 'ΔΟΚΙΜΗ ΒΗΤΑ', paid: 0, due: 1460, incomePaid: 0, incomeDue: 370 }
       ]
     };
     const { text, rows } = await hoverOf([DEC], '122020');
     expect(text).toContain('Εισπραχθέντα0,00 €');
-    expect(text).toContain('Ανεξόφλητο έως σήμερα600,00 €');
+    expect(text).toContain('Ανεξόφλητο έως σήμερα710,00 €');
     const owed = rows
       .filter((r) => r.includes(' / '))
       .map((r) => {
@@ -624,7 +624,7 @@ describe('the dashboard «Ενοίκια»: the bars read the income figures of 
         return Math.max(0, euros(d) - euros(p));
       })
       .reduce((a, b) => a + b, 0);
-    expect(owed).toBe(600);
+    expect(owed).toBe(710);
   });
 
   it('an answer without the rent part of the rows reads the whole figures, as before', async () => {

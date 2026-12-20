@@ -146,9 +146,9 @@ const ownerYear = (extra = {}) => ({
 const year = (extra = {}) => ({
   year: 2027,
   settled: 0,
-  left: 200,
-  passThrough: { settled: 0, left: 80 },
-  earlierYears: 1400,
+  left: 170,
+  passThrough: { settled: 0, left: 95 },
+  earlierYears: 1325,
   ...extra
 });
 const building = (extra = {}) => ({
@@ -161,8 +161,8 @@ const building = (extra = {}) => ({
   uncollectedPayments: [],
   tenantRentYTD: {
     collected: 0,
-    owed: 1200,
-    passThrough: { collected: 0, owed: 480 }
+    owed: 1020,
+    passThrough: { collected: 0, owed: 570 }
   },
   tenantRentThisYear: year(),
   ...extra
@@ -224,20 +224,20 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
     expect(text).toContain('Εισπραχθέντα: 150,00 €');
     expect(text).toContain('Ανεξόφλητο έως σήμερα: 50,00 €');
     expect(fillOf()).toBe('75%');
-    // none of the figures of the tile (0 / 1.200, 1.200 owed) is on the bar
-    expect(text).not.toContain('1.200,00');
+    // none of the figures of the tile (0 / 1.020, 1.020 owed) is on the bar
+    expect(text).not.toContain('1.020,00');
   });
 
   it('the grey line is this year’s κοινόχρηστα: settled / (settled + left)', async () => {
     await render(
       building({
-        tenantRentThisYear: year({ passThrough: { settled: 20, left: 60 } })
+        tenantRentThisYear: year({ passThrough: { settled: 20, left: 75 } })
       })
     );
     const line = lineOf(COMMON);
     expect([...line.children].map((c) => clean(c.textContent))).toEqual([
       COMMON,
-      '20,00 € / 80,00 €'
+      '20,00 € / 95,00 €'
     ]);
     expect(line.className).toContain('text-ink-muted');
   });
@@ -263,7 +263,7 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
     ]);
     const line = rent.children[2];
     expect(line).toBe(earlierLine());
-    expect(clean(line.textContent)).toBe(`● ${EARLIER}: 1.400,00 €`);
+    expect(clean(line.textContent)).toBe(`● ${EARLIER}: 1.325,00 €`);
     // the dot is in the colour of the foot «Ανεξόφλητο έως σήμερα», nothing else of the line is
     const foot = [...rent.querySelectorAll('span')].find((s) =>
       clean(s.textContent).startsWith('Ανεξόφλητο έως σήμερα')
@@ -280,7 +280,7 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
     expect(oxide).toEqual([dot]);
     // the money is in the mono face, as the figures beside it
     const money = [...line.querySelectorAll('span')].find((s) =>
-      clean(s.textContent).endsWith('1.400,00 €')
+      clean(s.textContent).endsWith('1.325,00 €')
     );
     expect(money.className).toContain('font-mono');
     expect(line.className).toContain('text-label');
@@ -294,7 +294,7 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
     );
     const [rent] = barsOf();
     expect(rent.children).toHaveLength(2);
-    expect(clean(rent.children[1].textContent)).toBe(`● ${EARLIER}: 1.400,00 €`);
+    expect(clean(rent.children[1].textContent)).toBe(`● ${EARLIER}: 1.325,00 €`);
   });
 
   it.each([
@@ -304,7 +304,7 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
     await render(building({ tenantRentThisYear: answer }));
     expect(cardText()).not.toContain(EARLIER);
     expect(cardText()).not.toContain('●');
-    expect(cardText()).toContain('0,00 € / 200,00 €');
+    expect(cardText()).toContain('0,00 € / 170,00 €');
     expect(cardText()).toContain(COMMON);
     expect(barsOf()[0].children).toHaveLength(2);
   });
@@ -361,21 +361,21 @@ describe('the card «Από 01/01/<έτος>» reads this year’s months, and e
 
 describe('an answer without `tenantRentThisYear` reads exactly as it did', () => {
   const OLD = {
-    collected: 1200,
-    owed: 1000,
-    passThrough: { collected: 0, owed: 400 }
+    collected: 1020,
+    owed: 850,
+    passThrough: { collected: 0, owed: 475 }
   };
 
-  it('the browser’s year, the tile’s figures: 1.200 / 2.200, the grey line 0 / 400, no new line', async () => {
+  it('the browser’s year, the tile’s figures: 1.020 / 1.870, the grey line 0 / 475, no new line', async () => {
     await render(
       building({ tenantRentYTD: OLD, tenantRentThisYear: undefined })
     );
     const text = cardText();
     expect(text).toMatch(/^Από 01\/01\/2031/);
-    expect(text).toContain('1.200,00 € / 2.200,00 €');
-    expect(text).toContain('Εισπραχθέντα: 1.200,00 €');
-    expect(text).toContain('Ανεξόφλητο έως σήμερα: 1.000,00 €');
-    expect(clean(lineOf(COMMON).lastElementChild.textContent)).toBe('0,00 € / 400,00 €');
+    expect(text).toContain('1.020,00 € / 1.870,00 €');
+    expect(text).toContain('Εισπραχθέντα: 1.020,00 €');
+    expect(text).toContain('Ανεξόφλητο έως σήμερα: 850,00 €');
+    expect(clean(lineOf(COMMON).lastElementChild.textContent)).toBe('0,00 € / 475,00 €');
     expect(text).not.toContain(EARLIER);
     expect(fillOf()).toBe('55%');
   });

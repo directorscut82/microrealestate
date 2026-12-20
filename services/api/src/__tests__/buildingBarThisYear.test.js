@@ -303,13 +303,13 @@ const thisYear = (year, settled, left, ptSettled, ptLeft, earlierYears) => ({
 });
 
 // ── 1. the order's worked cases ────────────────────────────────────────────────────────
-// Rent 200 and κοινόχρηστα 80: February to July paid on their own month (6 × 200 = 1.200), unpaid
-// since August; the κοινόχρηστα are billed from August on. A building of one tenant, as the real one.
+// Rent 170 and κοινόχρηστα 95: February to July paid on their own month (6 × 170 = 1.020), unpaid
+// since August; the κοινόχρηστα are billed from August on. A building of one tenant.
 const unpaidSinceAugust = () =>
   ledgerOf([
-    ...months(2026, 2, 7, { rent: 200, pays: [{ amount: 200 }] }),
-    ...months(2026, 8, 12, { rent: 200, building: [80] }),
-    { y: 2027, m: 1, rent: 200, building: [80] }
+    ...months(2026, 2, 7, { rent: 170, pays: [{ amount: 170 }] }),
+    ...months(2026, 8, 12, { rent: 170, building: [95] }),
+    { y: 2027, m: 1, rent: 170, building: [95] }
   ]);
 
 describe('the card reads this year’s months, and what is owed from earlier years apart', () => {
@@ -317,24 +317,24 @@ describe('the card reads this year’s months, and what is owed from earlier yea
     at('2026-12-19');
     const card = await cardOf(unpaidSinceAugust());
     expect(oldFields(card)).toEqual({
-      collected: 1200,
-      owed: 1000,
-      passThrough: { collected: 0, owed: 400 }
+      collected: 1020,
+      owed: 850,
+      passThrough: { collected: 0, owed: 475 }
     });
-    // 1.200 / 2.200, «Ανεξόφλητο έως σήμερα: 1.000», «Κοινόχρηστα ενοικιαστών 0 / 400», no earlier years
-    expect(yearOf(card)).toEqual(thisYear(2026, 1200, 1000, 0, 400, 0));
+    // 1.020 / 1.870, «Ανεξόφλητο έως σήμερα: 850», «Κοινόχρηστα ενοικιαστών 0 / 475», no earlier years
+    expect(yearOf(card)).toEqual(thisYear(2026, 1020, 850, 0, 475, 0));
   });
 
-  it('15/01/2027: only January is this year’s, 1.400 of 2026 is a line of its own (must-hold 3)', async () => {
+  it('15/01/2027: only January is this year’s, 1.325 of 2026 is a line of its own (must-hold 3)', async () => {
     at('2027-01-15');
     const card = await cardOf(unpaidSinceAugust());
     expect(oldFields(card)).toEqual({
       collected: 0,
-      owed: 1200,
-      passThrough: { collected: 0, owed: 480 }
+      owed: 1020,
+      passThrough: { collected: 0, owed: 570 }
     });
-    // 0 / 200, «Ανεξόφλητο έως σήμερα: 200», grey line 0 / 80, «Οφειλή προηγούμενων ετών: 1.400»
-    expect(yearOf(card)).toEqual(thisYear(2027, 0, 200, 0, 80, 1400));
+    // 0 / 170, «Ανεξόφλητο έως σήμερα: 170», grey line 0 / 95, «Οφειλή προηγούμενων ετών: 1.325»
+    expect(yearOf(card)).toEqual(thisYear(2027, 0, 170, 0, 95, 1325));
   });
 
   it('a late payment across the year turn: December unpaid, January billed, 300 recorded on January (must-hold 4)', async () => {
@@ -645,12 +645,12 @@ describe('the year is the organisation’s, and the buildings are told apart', (
     const cards = await cardsOf([a, b, c], [buildingOf(1, [1, 2]), buildingOf(2, [3])]);
     // b: December (500) is paid by the 200 recorded on January; January (500): 0 of 500 is paid
     // by now; 300 of December is owed from 2026
-    expect(yearOf(cards[1])).toEqual(thisYear(2027, 0, 200 + 500, 0, 80, 1400 + 300));
+    expect(yearOf(cards[1])).toEqual(thisYear(2027, 0, 170 + 500, 0, 95, 1325 + 300));
     expect(yearOf(cards[2])).toEqual(thisYear(2027, 0, 700, 0, 0, 0));
     expect(oldFields(cards[1])).toEqual({
       collected: 200,
-      owed: 1200 + 800,
-      passThrough: { collected: 0, owed: 480 }
+      owed: 1020 + 800,
+      passThrough: { collected: 0, owed: 570 }
     });
   });
 
@@ -687,7 +687,7 @@ describe('what the answer had stays what it was', () => {
       'unpaid since August, 19/12/2026',
       '2026-12-19',
       unpaidSinceAugust,
-      { collected: 1200, owed: 1000, passThrough: { collected: 0, owed: 400 } }
+      { collected: 1020, owed: 850, passThrough: { collected: 0, owed: 475 } }
     ],
     [
       'the late payment, 15/01/2027',
