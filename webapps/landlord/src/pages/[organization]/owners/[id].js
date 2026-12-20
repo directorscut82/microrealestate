@@ -433,9 +433,9 @@ function OwnerDetail() {
                         return (
                           <div
                             key={c.ownerExpenseId}
-                            className="flex items-baseline justify-between gap-2 text-sm py-0.5"
+                            className="flex flex-wrap items-baseline justify-between gap-2 text-sm py-0.5"
                           >
-                            <span className="truncate text-muted-foreground">
+                            <span className="min-w-0 break-words text-muted-foreground">
                               {ownerChargeLabel(t, c)}
                               {scopeLabel ? ` — ${scopeLabel}` : ''}
                               {unitId ? ` — ${unitId}` : ''}
@@ -454,12 +454,16 @@ function OwnerDetail() {
                                   • unpaid      → amount (oxide) ONLY, no pill
                                 «paidAmount»/«outstanding» are server-computed. */}
                             {(() => {
+                              // settled = amount − outstanding, not the line's own cash: an
+                              // extra of a later month pays an older line with no cash on it
+                              const settled =
+                                (Number(c.amount) || 0) - (Number(c.outstanding) || 0);
                               const partiallyPaid =
                                 !c.paid &&
-                                Number(c.paidAmount) > 0.005 &&
+                                settled > 0.005 &&
                                 Number(c.outstanding) > 0.005;
                               return (
-                                <span className="flex items-center gap-3 shrink-0 tabular-nums">
+                                <span className="ml-auto flex flex-wrap items-center justify-end gap-3 tabular-nums">
                                   <span
                                     className={
                                       c.paid ? 'text-olive' : 'text-oxide'
@@ -478,7 +482,7 @@ function OwnerDetail() {
                                       className="font-normal border-oxide/40 text-oxide gap-1"
                                     >
                                       <span className="text-olive">
-                                        <NumberFormat value={c.paidAmount} />
+                                        <NumberFormat value={settled} />
                                       </span>
                                       <span className="text-muted-foreground">
                                         {t('paid')}

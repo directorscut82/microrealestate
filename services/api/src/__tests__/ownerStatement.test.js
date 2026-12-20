@@ -255,10 +255,11 @@ describe('buildOwnerStatement', () => {
     expect(st.totals.outstanding).toBeCloseTo(0, 2); // netted, NOT 100
   });
 
-  // SCOPE GUARD: a credit must NOT mask a DIFFERENT obligation's debt. Same owner,
-  // a paid credit on repair A and a genuinely-unpaid liability on repair B → B's
-  // €50 must STILL show outstanding (the credit only offsets its own obligation).
-  it('does NOT net a credit against a DIFFERENT obligation (cross-obligation debt survives)', () => {
+  // OV2: what a credit holds above its own obligation pays the SAME owner's other unpaid
+  // obligation of that month (or an earlier one) in the same building. Same owner, a paid
+  // credit on repair A and an unpaid liability on repair B of June → B is settled by it (no
+  // month requested: every month counts as requested, so the walk runs up to June).
+  it('a credit left on one obligation pays the same owner’s other obligation of the same month and building', () => {
     const owner = { name: 'A', taxId: '1' };
     const buildings = [
       {
@@ -294,7 +295,7 @@ describe('buildOwnerStatement', () => {
     ];
     const st = buildOwnerStatement(buildings, ownerKeyOf(owner), []);
     expect(st.totals.paid).toBeCloseTo(100, 2);
-    expect(st.totals.outstanding).toBeCloseTo(50, 2); // repB still owed, NOT masked
+    expect(st.totals.outstanding).toBeCloseTo(0, 2); // repB paid by A's 100 left on repA
   });
 
   it('NEVER drops an owner row that carries a recorded payment, even when its expense is gone', () => {

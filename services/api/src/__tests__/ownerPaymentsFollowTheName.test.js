@@ -37,6 +37,7 @@ import {
   renamedNameOf
 } from './fixtures/ownerRandomWorld.js';
 import { duplicateApartments, onFallbackPath, rowsWithout } from './fixtures/ownerRowsHarness.js';
+import { walkAside } from './fixtures/ownerWalkModel.js';
 
 const say = (line) => process.stdout.write(`[ownerPaymentsFollowTheName] ${line}\n`);
 const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -389,6 +390,20 @@ function runRenames({ baseSeed, wanted, control = false, untag = false }) {
 }
 
 describe("correcting only the NAME of an owner who has an ΑΦΜ changes nobody's figures", () => {
+  // OV2: an owner's extra pays his older unpaid lines of the building. Where it meets one (or one
+  // synthetic id sits in two buildings), his outstanding / paid / owed totals are checked against the
+  // walk model and left out of the comparison (fixtures/ownerWalkModel.js). An owner whose name is
+  // corrected in ONE apartment only is two keys: his extra no longer reaches the other one's lines.
+  const ORIGINAL_CURRENT = { ...CURRENT };
+  const aside = walkAside(ORIGINAL_CURRENT);
+  beforeAll(() => {
+    CURRENT.aggregate = aside.aggregate;
+    CURRENT.statement = aside.statement;
+  });
+  afterAll(() => {
+    Object.assign(CURRENT, ORIGINAL_CURRENT);
+    say(`OV2 walk left aside (rename): ${JSON.stringify(aside.stats)}`);
+  });
   const TOTAL = {
     everywhere: { n: 0, tagged: 0, red: 0, byReader: {} },
     onlyUnit: { n: 0, tagged: 0, red: 0, byReader: {} }
@@ -513,6 +528,20 @@ function nasCase(world, index, K) {
 }
 
 describe('where no tag resolves, every answer equals the code on nas', () => {
+  // OV2: an owner's extra pays his older unpaid lines of the building. Where it meets one (or one
+  // synthetic id sits in two buildings), his outstanding / paid / owed totals are checked against the
+  // walk model and left out of the comparison (fixtures/ownerWalkModel.js). An owner whose name is
+  // corrected in ONE apartment only is two keys: his extra no longer reaches the other one's lines.
+  const ORIGINAL_CURRENT = { ...CURRENT };
+  const aside = walkAside(ORIGINAL_CURRENT);
+  beforeAll(() => {
+    CURRENT.aggregate = aside.aggregate;
+    CURRENT.statement = aside.statement;
+  });
+  afterAll(() => {
+    Object.assign(CURRENT, ORIGINAL_CURRENT);
+    say(`OV2 walk left aside (no tag resolves): ${JSON.stringify(aside.stats)}`);
+  });
   const FAMILIES = ['F1', 'F2', 'F3', 'F4'];
   const PER_FAMILY = N(750);
   const stats = { worlds: 0, rows: 0, payments: 0, tagged: 0, shapes: {}, flavors: {}, mutations: {} };

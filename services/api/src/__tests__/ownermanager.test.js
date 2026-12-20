@@ -642,8 +642,9 @@ describe('deleted-expense owner payment survives as a credit row', () => {
     }
   });
 
-  // SCOPE GUARD: a credit must NOT mask a DIFFERENT obligation's debt.
-  it('does NOT net a credit against a DIFFERENT obligation (cross-obligation debt survives)', () => {
+  // OV2: what a credit holds above its own obligation pays the SAME owner's other unpaid
+  // obligation of that month in the same building (June 2026 has come).
+  it('a credit left on one obligation pays the same owner’s other obligation of the same month and building', () => {
     const building = {
       _id: 'b1',
       name: 'B1',
@@ -671,7 +672,7 @@ describe('deleted-expense owner payment survives as a credit row', () => {
     const map = _aggregateOwners([building], new Set());
     const agg = map.get(ownerKeyOf(building.units[0].owners[0]));
     expect(agg.totalPaid).toBeCloseTo(100, 2);
-    expect(agg.totalOutstanding).toBeCloseTo(50, 2); // repB still owed, NOT masked
+    expect(agg.totalOutstanding).toBeCloseTo(0, 2); // repB paid by the 100 left on repA
   });
 });
 

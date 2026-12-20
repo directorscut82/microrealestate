@@ -290,7 +290,9 @@ type OwnerAgg = {
 // never billing the owner for a euro that is also the tenant's rent (round-4
 // review). Omitted → no unit treated as occupied (legacy callers / tests).
 // `year` (optional): when supplied, only owner charges whose term falls in that
-// calendar year are aggregated. Round-2 audit H9 — the year-scoped Accounting
+// calendar year are aggregated — what is still unpaid of them is the walk below over the
+// owner's WHOLE history, so a later year's extra that pays this year's charge reads the same
+// here. Round-2 audit H9 — the year-scoped Accounting
 // page was summing all-time totals (no year filter), contradicting the
 // year-scoped statement PDF beside it. Absent year → all-time (the standalone
 // Owners page). Exported for the H9 jest proof.
@@ -299,7 +301,9 @@ type OwnerAgg = {
 // outstanding) count only the months that have come — a month to come is never
 // owed. `charges` always keeps every month, so what is LISTED per month (the
 // page, the payment window, the payment grid) is unchanged (D-12); the payment
-// paths pass nothing and read the totals of every stored row, as they always did.
+// paths pass nothing and read the totals of every stored row, as they always did. The walk
+// (OwnerStatement.settleOwnerCharges) runs up to `upToTerm`, or, when it is not given, up to the
+// organisation's current month (orgTerm()): every caller that passes it passes that month.
 export function _aggregateOwners(
   buildings: any[],
   occupiedKeys?: Set<string>,
@@ -1023,20 +1027,35 @@ export function _aggregateOwners(
     }
   }
 
-  // Finalization: NET a credit's surplus against its same-obligation
-  // (expenseId|term|propertyId) sibling on each owner's ledger, so a
-  // cancel→un-cancel / chargeOwnerWhenVacant OFF→ON pair (an inert credit beside
-  // a re-opened liability) shows €0 outstanding — settled — instead of a phantom
-  // debt that also leaked into the collectible owed-lines (double-charge path).
-  // Scoped to the same obligation so a credit can never mask an unrelated debt.
-  // Matches the dashboard's term-level netting + buildOwnerStatement (Step-7
-  // round-4 reader-disagreement finding). Recompute totalOutstanding from the
-  // netted per-charge values.
-  for (const agg of owners.values()) {
-    const netted = OwnerStatement.netOwnerChargeOutstanding(agg.charges);
+  // Finalization: the walk of each owner's lines (OwnerStatement.settleOwnerCharges), the same
+  // one the statement makes. Step 1 NETS a credit's surplus against its same-obligation
+  // (expenseId|term|propertyId) sibling, so a cancel→un-cancel / chargeOwnerWhenVacant OFF→ON
+  // pair (an inert credit beside a re-opened liability) shows €0 outstanding — settled —
+  // instead of a phantom debt that also leaked into the collectible owed-lines (double-charge
+  // path; Step-7 round-4 reader-disagreement finding). Step 2: what a month's lines then hold
+  // above their worth pays HIS unpaid lines of the same building of that month or an earlier
+  // one, oldest first (what is left is not carried: his credit, not shown yet). Each owner's
+  // lines are walked alone, so nothing ever masks another owner's debt. Recompute
+  // totalOutstanding from the settled per-charge values.
+  const settleTerm = upToTerm ?? orgTerm();
+  // With a year only its rows were read above; what is still unpaid of them is the walk over the
+  // owner's WHOLE history (an extra of a later year pays this year's line): read it from there,
+  // line by line (one line per owner and stored row).
+  const whole = year
+    ? _aggregateOwners(buildings, occupiedKeys, undefined, realm, settleTerm)
+    : null;
+  for (const [key, agg] of owners) {
+    const ofRow = whole
+      ? new Map(
+          (whole.get(key)?.charges || []).map((c) => [c.ownerExpenseId, c.outstanding])
+        )
+      : null;
+    const settled = ofRow
+      ? null
+      : OwnerStatement.settleOwnerCharges(agg.charges, settleTerm);
     let total = 0;
     agg.charges.forEach((c, i) => {
-      const o = netted.get(i);
+      const o = ofRow ? ofRow.get(c.ownerExpenseId) : settled!.get(i);
       if (o != null) {
         c.outstanding = o;
         c.paid = o <= 0.005;

@@ -19,6 +19,8 @@ import i18n from 'i18n';
 import { Collections } from '@microrealestate/common';
 import * as OwnerManager from '../managers/ownermanager.ts';
 import * as Accounting from '../managers/accountingmanager.ts';
+import * as Frozen from './fixtures/ownermanager.ov1.ts';
+import { extraMeetsUnpaid, walkModel } from './fixtures/ownerWalkModel.js';
 
 const REALM = { _id: 'aaaaaaaaaaaaaaaaaaaa0001', locale: 'en', currency: 'EUR' };
 const termOf = (year, month) => year * 1000000 + month * 10000 + 100;
@@ -696,9 +698,12 @@ describe('random buildings, every clock month across a year turn', () => {
         const upToNow = OwnerManager._aggregateOwners(dueOnly, new Set());
         if (lean.some((b) => b.ownerMonthlyExpenses.some((r) => r.term > nowTerm))) withFutureRows++;
 
-        // what the raw rows say, for units with one owner each
+        // what the raw rows say, for units with one owner each: per building of his, month by
+        // month, R = max(0, R before) + Σ (amount − cash); he owes Σ max(0, R) (OV2: a row's cash
+        // above its amount pays his older rows of the building first, and is not carried)
         const raw = new Map();
         if (!shared) {
+          const byOwnerBuilding = new Map();
           for (const b of lean) {
             for (const r of b.ownerMonthlyExpenses) {
               if (r.term > nowTerm) continue;
@@ -707,11 +712,19 @@ describe('random buildings, every clock month across a year turn', () => {
                 : b.units[0].owners[0];
               const paid = r2(r.payments.reduce((s, p) => s + p.amount, 0));
               const e = raw.get(owner.name) || { owed: 0, total: 0, paid: 0 };
-              e.owed = r2(e.owed + Math.max(0, r2(r.amount - paid)));
               e.total = r2(e.total + r.amount);
               e.paid = r2(e.paid + paid);
               raw.set(owner.name, e);
+              const k = `${owner.name}|${b._id}`;
+              if (!byOwnerBuilding.has(k)) byOwnerBuilding.set(k, { name: owner.name, months: new Map() });
+              const months = byOwnerBuilding.get(k).months;
+              months.set(r.term, r2((months.get(r.term) || 0) + r2(r.amount - paid)));
             }
+          }
+          for (const { name, months } of byOwnerBuilding.values()) {
+            let R = 0;
+            for (const t of [...months.keys()].sort((x, y) => x - y)) R = r2(Math.max(0, R) + months.get(t));
+            raw.get(name).owed = r2(raw.get(name).owed + Math.max(0, R));
           }
         }
 
@@ -780,10 +793,30 @@ describe('random buildings, every clock month across a year turn', () => {
   // The aggregate with no bound must be what it was before this change: a digest of the
   // totals and every charge of the same random realms, taken from the code of `nas`
   // (92942d7a) when the bound did not exist. A change to the generator above changes it.
+  // OV2 lets a row's cash above its amount pay the owner's older rows of the building: the
+  // digest leaves `outstanding`, `paid` and `totalOutstanding` out and equals the code before
+  // OV2's (fixtures/ownermanager.ov1.ts, whose full digest is still the pinned one); those three
+  // are the walk's (fixtures/ownerWalkModel.js) for every owner; for an owner none of whose
+  // extras meets an unpaid line the FULL answer is still the code before OV2's.
   it('with no bound the answer is the one the code gave before the bound existed', () => {
     rowSeq = 0; // the ids of the rows are part of the charges
-    const digest = crypto.createHash('sha256');
+    const digest = () => crypto.createHash('sha256');
+    const [cash, cashBefore, full, fullBefore, pinned] = [digest(), digest(), digest(), digest(), digest()];
+    const shape = (owners, walked) =>
+      JSON.stringify(
+        [...owners.values()]
+          .sort((a, b) => (a.ownerKey < b.ownerKey ? -1 : 1))
+          .map((o) => ({
+            key: o.ownerKey,
+            totals: walked ? [o.totalAmount, o.totalPaid, o.totalOutstanding] : [o.totalAmount, o.totalPaid],
+            charges: walked
+              ? o.charges
+              : o.charges.map(({ outstanding: _outstanding, paid: _paid, ...rest }) => rest)
+          }))
+      );
     let seed = 5000;
+    let marked = 0;
+    let clean = 0;
     for (const { year, month } of NOW_MONTHS) {
       clockOf(year, month);
       for (let n = 0; n < 10; n++) {
@@ -792,21 +825,40 @@ describe('random buildings, every clock month across a year turn', () => {
           buildings.map((d) => d.toObject()),
           new Set()
         );
-        digest.update(
-          JSON.stringify(
-            [...owners.values()]
-              .sort((a, b) => (a.ownerKey < b.ownerKey ? -1 : 1))
-              .map((o) => ({
-                key: o.ownerKey,
-                totals: [o.totalAmount, o.totalPaid, o.totalOutstanding],
-                charges: o.charges
-              }))
-          )
+        const before = Frozen._aggregateOwners(
+          buildings.map((d) => d.toObject()),
+          new Set()
         );
+        cash.update(shape(owners, false));
+        cashBefore.update(shape(before, false));
+        pinned.update(shape(before, true));
+        const unmarked = new Set();
+        for (const [key, o] of before) {
+          const U = termOf(year, month);
+          if (extraMeetsUnpaid(o.charges, U)) marked++;
+          else {
+            clean++;
+            unmarked.add(key);
+          }
+          const walked = walkModel(o.charges, U);
+          const mine = owners.get(key);
+          expect(mine.charges.map((c) => [c.outstanding, c.paid])).toEqual(
+            walked.map((x) => [x, x <= 0.005])
+          );
+          expect(mine.totalOutstanding).toBe(walked.reduce((s, x) => r2(s + x), 0));
+        }
+        const only = (m) => new Map([...m].filter(([k]) => unmarked.has(k)));
+        full.update(shape(only(owners), true));
+        fullBefore.update(shape(only(before), true));
       }
     }
-    expect(digest.digest('hex')).toBe(
+    expect(cash.digest('hex')).toBe(cashBefore.digest('hex'));
+    expect(full.digest('hex')).toBe(fullBefore.digest('hex'));
+    expect(pinned.digest('hex')).toBe(
       '74c85999f0ad7ce3dd154a4247dc80bc8cd371cad11baadb9b82977c655e857c'
     );
+    if (process.env.OV2_COUNTS) console.log(JSON.stringify({ marked, clean }));
+    expect(marked).toBeGreaterThan(50);
+    expect(clean).toBeGreaterThan(50);
   });
 });

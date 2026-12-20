@@ -2429,10 +2429,11 @@ describe('owner-fixed per-unit materialisation — Step-7 hardening', () => {
     expect(total).toBeCloseTo(60, 2); // partial by design, NOT forced to 100
   });
 
-  // #1 (round 3): an owner-fixed overpay credit must NOT cross-net a DISTINCT
-  // vacant liability. The credit is building-level (propertyId null) so it stands
-  // alone; the vacant row keeps its full outstanding.
-  it('#1(r3): overpay credit does not cross-net a distinct vacant liability', async () => {
+  // #1 (round 3): an owner-fixed overpay credit does NOT net a DISTINCT vacant
+  // liability in step 1 (the vacant family stays apart; the credit is building-level,
+  // propertyId null, so it stands alone there). OV2: what it then holds above its worth
+  // pays the SAME owner's other unpaid line of that month and building — the vacant one.
+  it('#1(r3): overpay credit is not netted with a distinct vacant liability, then pays it as his extra (OV2)', async () => {
     TENANTS = [];
     const T = term(6, 2026);
     const building = {
@@ -2462,13 +2463,31 @@ describe('owner-fixed per-unit materialisation — Step-7 hardening', () => {
     };
     await _recomputeVacantOwnerCharges(building, 'r1', T);
     // owner-fixed per-unit row p1 = €50 (paid €50); credit (null pid) = €20 paid;
-    // vacant row p1 = €80 (paid €0) — the €20 credit must NOT pay down the vacant.
+    // vacant row p1 = €80 (paid €0) — step 1 keeps them apart; the €20 is then A's extra.
     const plain = JSON.parse(JSON.stringify(building));
     const map = _aggregateOwners([plain], new Set());
     const s = _serializeOwnerSummary(map.get(ownerKeyOf(ownerOf('A', 100))));
     // owed: €50 owner-fixed + €80 vacant = €130; paid €70 (€50 fixed + €20 credit).
-    // outstanding: vacant €80 stays (credit can't touch it) → €80, NOT €60.
-    expect(s.totalOutstanding).toBeCloseTo(80, 2);
+    // outstanding: the €20 pays his vacant €80 of the same month and building → €60.
+    expect(s.totalOutstanding).toBeCloseTo(60, 2);
+    // with a second owner in the building (B, apartment p2, its own vacant 80 unpaid)
+    const withB = JSON.parse(JSON.stringify(building));
+    withB.units.push(mkUnit('p2', { owners: [ownerOf('B', 100)], occupancyType: 'vacant' }));
+    withB.ownerMonthlyExpenses.push({ _id: 'vB', expenseId: 'e', term: T, amount: 80, propertyId: 'p2', source: 'vacant', description: 'Νερό', paid: false, payments: [] });
+    const two = _aggregateOwners([withB], new Set());
+    // a building-wide credit's cash (untagged) is divided among the building's owners as before
+    // (10 / 10); each owner's part pays only HIS line: A's vacant 80 → 70, B's vacant 80 → 70
+    const lineOf = (k) =>
+      two.get(k).charges.map((c) => [c.source, c.propertyId, c.amount, c.paidAmount, c.outstanding]);
+    expect(lineOf(ownerKeyOf(ownerOf('A', 100)))).toEqual([
+      ['owner-fixed', 'p1', 50, 50, 0],
+      ['credit', null, 0, 10, 0],
+      ['vacant', 'p1', 80, 0, 70]
+    ]);
+    expect(lineOf(ownerKeyOf(ownerOf('B', 100)))).toEqual([
+      ['credit', null, 0, 10, 0],
+      ['vacant', 'p2', 80, 0, 70]
+    ]);
   });
 
   // #1 (round 4): thousandths owner amount must be CONSERVED across MANAGED units
@@ -2604,9 +2623,11 @@ describe('owner-fixed per-unit materialisation — Step-7 hardening', () => {
     expect((owedByTerm.get(T) || 0) - (paidByTerm.get(T) || 0)).toBeCloseTo(0, 2);
   });
 
-  // #2(r5): an owner-fixed/expense overpay CREDIT must NOT net a DISTINCT vacant
-  // building-expense liability that shares the same expenseId|term|propertyId.
-  it('#2(r5): owner-amount credit does not net a distinct vacant liability (PDF/ledger)', () => {
+  // #2(r5): an owner-fixed/expense overpay CREDIT is NOT netted in step 1 with a DISTINCT
+  // vacant building-expense liability that shares the same expenseId|term|propertyId (the
+  // vacant family stays apart). OV2: its €20 then pays the same owner's unpaid line of that
+  // month and building as his extra.
+  it('#2(r5): owner-amount credit is not netted with a distinct vacant liability, then pays it as his extra (OV2, PDF/ledger)', () => {
     const owner = { name: 'A', taxId: '1' };
     const buildings = [
       {
@@ -2624,9 +2645,9 @@ describe('owner-fixed per-unit materialisation — Step-7 hardening', () => {
       }
     ];
     const st = buildOwnerStatement(buildings, ownerKeyOf(owner), []);
-    // The €15 vacant share must STILL be outstanding — the €20 owner-amount
-    // credit belongs to a different obligation and cannot settle it.
-    expect(st.totals.outstanding).toBeCloseTo(15, 2);
+    // The €15 vacant share is settled by the €20 the credit holds above its own obligation
+    // (no month requested: every month counts, the walk runs up to June).
+    expect(st.totals.outstanding).toBeCloseTo(0, 2);
   });
 
   // ── Step-7 ROUND 6 fixes ──

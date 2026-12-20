@@ -48,6 +48,7 @@ import {
   termOf
 } from './fixtures/ownerRowsHarness.js';
 import { makeWorld } from './fixtures/ownerRandomWorld.js';
+import { walkAside } from './fixtures/ownerWalkModel.js';
 import * as NasManager from './fixtures/ownermanager.nas.ts';
 import * as NasStatement from './fixtures/ownerstatement.nas.ts';
 
@@ -877,6 +878,19 @@ const NOW = termOf(2027, 2);
 const unitOfRow = (b, r) => (b.units || []).find((u) => u.propertyId === r.propertyId);
 
 describe('random organisations', () => {
+  // OV2: an owner's extra pays his older unpaid lines of the building. Where it meets one (or one
+  // synthetic id sits in two buildings), his outstanding / paid / owed totals are checked against the
+  // walk model and left out of the comparison with the older code (fixtures/ownerWalkModel.js).
+  const ORIGINAL_CURRENT = { ...CURRENT };
+  const aside = walkAside(ORIGINAL_CURRENT);
+  beforeAll(() => {
+    CURRENT.aggregate = aside.aggregate;
+    CURRENT.statement = aside.statement;
+  });
+  afterAll(() => {
+    Object.assign(CURRENT, ORIGINAL_CURRENT);
+    process.stdout.write(`[ownerNamedTwiceOnTheList] OV2 walk left aside (random organisations): ${JSON.stringify(aside.stats)}\n`);
+  });
   it('EVERY row of EVERY apartment where nobody is named twice answers as d0edd109 does: per owner and per line, on the list and on the statements, to the cent', () => {
     const seen = {
       orgs: 0,
@@ -1032,6 +1046,19 @@ describe('random organisations', () => {
 // ownerPaymentsFollowTheName.test.js (b) compares only `committed` in the worlds below where an
 // apartment names an owner twice. They are compared HERE, with d0edd109, line by line.
 describe("RK's worlds (the seeds of its families F1–F4)", () => {
+  // OV2: an owner's extra pays his older unpaid lines of the building. Where it meets one (or one
+  // synthetic id sits in two buildings), his outstanding / paid / owed totals are checked against the
+  // walk model and left out of the comparison with the older code (fixtures/ownerWalkModel.js).
+  const ORIGINAL_CURRENT = { ...CURRENT };
+  const aside = walkAside(ORIGINAL_CURRENT);
+  beforeAll(() => {
+    CURRENT.aggregate = aside.aggregate;
+    CURRENT.statement = aside.statement;
+  });
+  afterAll(() => {
+    Object.assign(CURRENT, ORIGINAL_CURRENT);
+    process.stdout.write(`[ownerNamedTwiceOnTheList] OV2 walk left aside (RK's worlds): ${JSON.stringify(aside.stats)}\n`);
+  });
   const FAMILIES = ['F1', 'F2', 'F3', 'F4'];
   const PER_FAMILY = Math.max(
     20,

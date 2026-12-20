@@ -24,6 +24,8 @@ import i18n from '../../../../node_modules/i18n/index.js';
 import * as StatementData from '../../../pdfgenerator/data/owner_statement/index.js';
 import * as EmailData from '../../../emailer/src/emailparts/data/owner_statement/index.ts';
 import * as EmailContent from '../../../emailer/src/emailcontent.ts';
+import * as FrozenStatement from './fixtures/ownerstatement.ov1.ts';
+import { walkModel } from './fixtures/ownerWalkModel.js';
 
 const REALM_ID = 'aaaaaaaaaaaaaaaaaaaa0001';
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -580,18 +582,18 @@ describe('an owner in credit', () => {
   });
 
   it.each(DOCUMENTS)(
-    '%s: a credit while an earlier month chosen with it is unpaid: «Υπόλοιπο πληρωτέο» reads 0,00 €, never a negative figure',
+    '%s: a credit that also pays an earlier month chosen with it: «Υπόλοιπο οφειλής» 0,00 €, no payable row, never a negative figure',
     async (template) => {
       buildings = [building([row(NOV, 100), row(DEC, 100, [cash(300)])])];
       const term = `${NOV},${DEC}`;
       expect((await pdfLast(term)).payable).toBe(-100);
       const { data, text, html } = await mail(template, term);
       expect(data.payable).toBe(0);
+      // December's 200 above its worth pays November first (100 left: his credit, not shown)
       const expected = [
         ['Σύνολο', eur(200)],
         ['Ήδη καταβλημένα', eur(300)],
-        ['Υπόλοιπο οφειλής', eur(100)],
-        ['Υπόλοιπο πληρωτέο', eur(0)]
+        ['Υπόλοιπο οφειλής', eur(0)]
       ];
       expect(summary(textRows(text))).toEqual(expected);
       expect(summary(htmlRows(html))).toEqual(expected);
@@ -602,21 +604,20 @@ describe('an owner in credit', () => {
   );
 
   it.each(DOCUMENTS)(
-    '%s: October and December chosen, December paid above its amount: no earlier balance, but the e-mail ends with what the PDF asks for',
+    '%s: October and December chosen, December paid above its amount: its extra pays October, and the e-mail ends with what the PDF asks for',
     async (template) => {
       buildings = [building([row(OCT, 100), row(DEC, 100, [cash(150)])])];
       const term = `${OCT},${DEC}`;
       // the PDF's last page nets December's own row against the October debt it carries: 100 + 100 − 150
       expect((await pdfLast(term)).payable).toBe(50);
       const { data, text, html } = await mail(template, term);
-      expect(data.totals.outstanding).toBe(100); // October; December's row is paid above its amount
+      expect(data.totals.outstanding).toBe(50); // October less December's extra 50
       expect(data.payable).toBe(50);
-      expect(data.previousBalance).toBe(-50); // 50 − 100: not an earlier balance
+      expect(data.previousBalance).toBe(0); // no earlier balance
       const expected = [
         ['Σύνολο', eur(200)],
         ['Ήδη καταβλημένα', eur(150)],
-        ['Υπόλοιπο οφειλής', eur(100)],
-        ['Υπόλοιπο πληρωτέο', eur(50)] // and no «Προηγούμενο υπόλοιπο»
+        ['Υπόλοιπο οφειλής', eur(50)] // = what the PDF asks for: no payable row, no «Προηγούμενο υπόλοιπο»
       ];
       expect(summary(textRows(text))).toEqual(expected);
       expect(summary(htmlRows(html))).toEqual(expected);
@@ -662,38 +663,39 @@ describe('a charge lowered after it was paid (the credit the write path keeps)',
     })
   ];
   const CASES = [
-    // booked, term, [PDF payable, Σύνολο, Ήδη καταβλημένα, Υπόλοιπο οφειλής, Υπόλοιπο πληρωτέο], SMS
+    // booked, term, [PDF payable, Σύνολο, Ήδη καταβλημένα, Υπόλοιπο οφειλής], SMS
+    // (the credit row's booked − 100 pays November first, then the second repair: OV2)
     [
       250,
       String(DEC),
-      [50, 200, 250, 100, 50],
+      [50, 200, 250, 50],
       'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (200€) — Υπόλοιπο πληρωτέο: 50€'
     ],
     [
       250,
       `${NOV},${DEC}`,
-      [50, 300, 250, 200, 50],
+      [50, 300, 250, 50],
       'Ειδοποίηση πληρωμής 11/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (Κοινόχρηστα: 100€, Επισκευές: 200€, ΣΥΝΟΛΟ: 300€) — Υπόλοιπο πληρωτέο: 50€'
     ],
     [
       300,
       String(DEC),
-      [0, 200, 300, 100, 0],
+      [0, 200, 300, 0],
       'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (200€) — Υπόλοιπο πληρωτέο: 0€'
     ],
     [
       300,
       `${NOV},${DEC}`,
-      [0, 300, 300, 200, 0],
+      [0, 300, 300, 0],
       'Ειδοποίηση πληρωμής 11/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (Κοινόχρηστα: 100€, Επισκευές: 200€, ΣΥΝΟΛΟ: 300€) — Υπόλοιπο πληρωτέο: 0€'
     ]
   ];
   describe.each(CASES)(
     'booked %i, chosen %s',
     (booked, term, figures, smsText) => {
-      const [payable, total, paid, owed, payableRow] = figures;
+      const [payable, total, paid, owed] = figures;
       it.each(DOCUMENTS)(
-        '%s: PDF last page = SMS = the e-mail’s last bold row',
+        '%s: PDF last page = SMS = the e-mail’s last row',
         async (template) => {
           buildings = [building(lowered(booked))];
           expect((await pdfLast(term)).payable).toBe(payable);
@@ -701,11 +703,11 @@ describe('a charge lowered after it was paid (the credit the write path keeps)',
           const expected = [
             ['Σύνολο', eur(total)],
             ['Ήδη καταβλημένα', eur(paid)],
-            ['Υπόλοιπο οφειλής', eur(owed)],
-            ['Υπόλοιπο πληρωτέο', eur(payableRow)]
+            ['Υπόλοιπο οφειλής', eur(owed)]
           ];
-          // the previous balance read by this e-mail is negative: only the payable row is added
-          expect(data.previousBalance).toBeLessThan(0);
+          // «Υπόλοιπο οφειλής» is already what the PDF asks for: no earlier balance, no payable row
+          expect(data.previousBalance).toBe(0);
+          expect(html).not.toContain('πληρωτέο');
           expect(summary(textRows(text))).toEqual(expected);
           expect(summary(htmlRows(html))).toEqual(expected);
           expect(html).not.toContain('Προηγούμενο');
@@ -716,6 +718,28 @@ describe('a charge lowered after it was paid (the credit the write path keeps)',
   );
 });
 
+// ── 5c. a chosen month settled by a month NOT chosen (OV2, pinned: the e-mail is another order) ──
+// October 100 unpaid, November 50 paid 100 (not chosen), December 30 unpaid; October and December
+// chosen. November's extra 50 pays October, so the chosen months owe 80 and the PDF asks for 80.
+// The chosen months hold no cash: the e-mail's own figure is «Σύνολο» 130 (emailer data,
+// `totals.paid`), so its face reads 130 → «Υπόλοιπο πληρωτέο» 80 with nothing between.
+describe('a chosen month settled by an extra of a month that is not chosen', () => {
+  it('October + December chosen: Σύνολο 130, no paid row, no earlier balance, payable 80 = the PDF’s', async () => {
+    buildings = [
+      building([row(OCT, 100), row(NOV, 50, [cash(100)]), row(DEC, 30)])
+    ];
+    const term = `${OCT},${DEC}`;
+    expect((await pdfLast(term)).payable).toBe(80);
+    const { data, text } = await mail('owner_statement', term);
+    expect(data.totals).toEqual({ amount: 130, paid: 0, outstanding: 80 });
+    expect(data.previousBalance).toBe(0);
+    expect(data.payable).toBe(80);
+    expect(summary(textRows(text))).toEqual([
+      ['Σύνολο', eur(130)],
+      ['Υπόλοιπο πληρωτέο', eur(80)]
+    ]);
+  });
+});
 // ── 6. the shared function, on its own ─────────────────────────────────────────────────
 describe('OwnerStatement.ownerStatementPage / ownerStatementBalance', () => {
   const charge = (term, amount, paidAmount, outstanding) => ({
@@ -963,7 +987,8 @@ describe('random organisations', () => {
       several: 0,
       aboveOwn: 0,
       stale: 0,
-      unchosenBetween: 0
+      unchosenBetween: 0,
+      settledByUnchosen: 0
     };
     for (let seed = 1; seed <= 1200; seed++) {
       const org = randomOrg(seed);
@@ -1034,8 +1059,31 @@ describe('random organisations', () => {
           expect(
             num(rows.find((r) => r[0] === 'Προηγούμενο υπόλοιπο')[1])
           ).toBe(data.previousBalance);
-          // the e-mail adds up on its own face
-          expect(r2(own + data.previousBalance)).toBe(pdf.payable);
+          // the e-mail adds up on its own face — except where the chosen months hold no cash and
+          // one of their lines was settled by an extra of a month NOT chosen (OV2): the e-mail then
+          // prints «Σύνολο» as its own figure (emailer data, totals.paid), not what is left of it
+          if (data.totals.paid === 0 && data.totals.outstanding < data.totals.amount - 0.005) {
+            seen.settledByUnchosen++;
+            expect(data.previousBalance).toBeGreaterThanOrEqual(0);
+            // what is left of the chosen months is the walk's, over his whole history up to the last one
+            const chosen = new Set(data.charges.map((c) => Number(c.term)));
+            const history = FrozenStatement.buildOwnerStatement(
+              buildings,
+              ownerKey,
+              [],
+              OwnerStatement.occupiedPropertyTermKeys(tenants, terms)
+            ).charges;
+            // up to the last REQUESTED month (it may hold no line of his once the guard has run)
+            const requested = terms.filter((t) =>
+              term.split(',').some((st) => String(t).startsWith(st))
+            );
+            const walked = walkModel(history, Math.max(...requested));
+            expect(
+              history.reduce((s, c, i) => (chosen.has(c.term) ? r2(s + walked[i]) : s), 0)
+            ).toBe(data.totals.outstanding);
+          } else {
+            expect(r2(own + data.previousBalance)).toBe(pdf.payable);
+          }
         } else seen.noRows++;
         if (hasPay) {
           seen.payRows++;
@@ -1091,7 +1139,11 @@ describe('random organisations', () => {
     expect(seen.rows).toBeGreaterThan(1000);
     expect(seen.noRows).toBeGreaterThan(300);
     expect(seen.payRows).toBeGreaterThan(1000);
-    expect(seen.payRowAlone).toBeGreaterThan(50);
+    // (fewer than before OV2: a chosen month's extra now pays the older chosen months first)
+    expect(seen.payRowAlone).toBeGreaterThan(10);
+    // a chosen line settled by an extra of a month not chosen: the e-mail's face does not add up
+    if (process.env.OV2_COUNTS) console.log(JSON.stringify(seen));
+    expect(seen.settledByUnchosen).toBeGreaterThan(0);
     expect(seen.creditRow).toBeGreaterThan(5);
     expect(seen.noPayRow).toBeGreaterThan(300);
     expect(seen.rendered).toBeGreaterThan(100);

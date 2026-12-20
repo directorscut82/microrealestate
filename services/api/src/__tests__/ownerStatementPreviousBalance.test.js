@@ -374,7 +374,7 @@ describe('netted as the «Ιδιοκτήτες» list nets', () => {
     expect(pages[2].newBalance).toBe(200);
   });
 
-  it('a page that itself holds a row paid above its amount ends BELOW the list’s figure by that surplus: A=100 paid 150, B=100 unpaid', async () => {
+  it('a page that itself holds a row paid above its amount ends at the list’s figure: A=100 paid 150, B=100 unpaid of the same month', async () => {
     buildings = [
       building([
         row(termOf(2026, 12), 100, [cash(150)], { expenseId: 'a' }),
@@ -384,9 +384,9 @@ describe('netted as the «Ιδιοκτήτες» list nets', () => {
     const [dec] = await pagesOf('2026');
     // «Καταβληθέν ποσό» is the raw cash of the month's rows: the page nets A's surplus against B
     expect(lines(dec)).toEqual([200, 0, 200, 150, 50]);
-    // the list floors every row at 0: A owes 0, B owes 100
-    expect(ledgerOf(KEY, termOf(2026, 12)).totalOutstanding).toBe(100);
-    expect(dec.newBalance).toBe(100 - 50);
+    // …and so does the list: A's extra 50 pays B of the same month and building, B owes 50
+    expect(ledgerOf(KEY, termOf(2026, 12)).totalOutstanding).toBe(50);
+    expect(dec.newBalance).toBe(50);
   });
 
   it('a cancelled-and-restored obligation (a credit row beside its liability) is netted to 0, not counted as a debt row by row', async () => {
@@ -410,7 +410,7 @@ describe('netted as the «Ιδιοκτήτες» list nets', () => {
     expect(ledgerOf(KEY, termOf(2026, 2)).totalOutstanding).toBe(100);
   });
 
-  it('a credit never offsets a DIFFERENT obligation', async () => {
+  it('a credit left on one obligation pays the owner’s other unpaid obligation of the same month and building', async () => {
     buildings = [
       building([
         row(termOf(2026, 1), 0, [cash(40)], {
@@ -423,7 +423,8 @@ describe('netted as the «Ιδιοκτήτες» list nets', () => {
       ])
     ];
     const pages = await pagesOf('2026');
-    expect(pages.find((p) => p.term === termOf(2026, 2)).balance).toBe(40);
+    // the 40 the credit row holds above its own obligation (0) pays obligation y of January: settled
+    expect(pages.find((p) => p.term === termOf(2026, 2)).balance).toBe(0);
   });
 
   it('a stale vacant row — for a month the apartment was let — is dropped from the page AND from the previous balance, as from the list', async () => {
@@ -1088,7 +1089,9 @@ describe('random organisations', () => {
           const cash = raw.payments || [];
           const total = r2(cash.reduce((sum, x) => sum + x.amount, 0));
           const billed = r2(mySlices.reduce((sum, s) => sum + s.amount, 0));
-          const listOwes = group[0].outstanding;
+          // what the line owes of its own cash, before an extra of his pays it (the pages below
+          // check the walk): his payments are credited once
+          const listOwes = Math.max(0, r2(group[0].amount - group[0].paidAmount));
           const mine = r2(
             cash
               .filter((x) => x.ownerKey === agg.ownerKey)
@@ -1126,13 +1129,15 @@ describe('random organisations', () => {
           }
           expect(listOwes).toBe(stOwes);
         }
-        // the ledger's netted outstanding, month by month
-        const ledgerBefore = (term) =>
-          r2(
-            agg.charges
-              .filter((c) => c.term < term)
-              .reduce((s, c) => s + c.outstanding, 0)
+        // the ledger's lines of the months before the page, walked as the list walks them, up to
+        // the month before it
+        const ledgerBefore = (term) => {
+          const walked = OwnerStatement.settleOwnerCharges(agg.charges, term - 1);
+          return agg.charges.reduce(
+            (s, c, i) => (c.term < term ? r2(s + walked.get(i)) : s),
+            0
           );
+        };
         for (const p of pages) {
           seen.pages++;
           expect(p.balance).toBe(ledgerBefore(p.term));
@@ -1147,17 +1152,28 @@ describe('random organisations', () => {
           expect(list).toBe(0);
           continue;
         }
-        // What the page itself nets: its own cash against its own charges, a row paid above its
-        // amount included. The list floors every row at 0, so it can only be the larger.
-        const pageOutstanding = r2(
-          agg.charges
-            .filter((c) => c.term === last.term)
-            .reduce((s, c) => s + c.outstanding, 0)
-        );
-        const surplus = r2(pageOutstanding - r2(last.subTotal - last.payment));
+        // What the page itself nets: its own cash against its own charges and what it carries, over
+        // his buildings together. The list floors every building at 0 (a building's credit is not
+        // carried yet), so it can only be the larger, by the credits the buildings end that month
+        // with: Σ max(0, −R_b), R_b(m) = max(0, R_b(m−1)) + Σ (amount − cash) of month m.
+        const credits = [...new Set(agg.charges.map((c) => c.buildingId))].reduce((s, b) => {
+          let R = 0;
+          const mine = agg.charges.filter((c) => c.buildingId === b && c.term <= last.term);
+          // the month of the page itself too: a credit is not carried into it
+          for (const t of [...new Set([...mine.map((c) => c.term), last.term])].sort((x, y) => x - y)) {
+            R = r2(
+              Math.max(0, R) +
+                mine
+                  .filter((c) => c.term === t)
+                  .reduce((x, c) => r2(x + r2(c.amount - c.paidAmount)), 0)
+            );
+          }
+          return r2(s + Math.max(0, -R));
+        }, 0);
+        const surplus = r2(list - last.newBalance);
+        expect(surplus).toBe(credits);
         if (surplus === 0) {
           seen.lastEqual++;
-          expect(last.newBalance).toBe(list);
         } else {
           seen.lastBelow++;
           expect(surplus).toBeGreaterThan(0);
@@ -1167,16 +1183,16 @@ describe('random organisations', () => {
               (c) => c.term === last.term && c.paidAmount > c.amount + 0.004
             )
           ).toBe(true);
-          expect(last.newBalance).toBe(r2(list - surplus));
         }
       }
     }
     // the generator really exercises what it claims to
     expect(seen.orgs).toBe(320);
     expect(seen.pages).toBeGreaterThan(2000);
-    // both branches of the last page occur: equal to the list, and below it by the page's surplus
+    // both branches of the last page occur: equal to the list, and below it by the credits its
+    // buildings end the month with (fewer than before: an extra now pays his older rows first)
     expect(seen.lastEqual).toBeGreaterThan(500);
-    expect(seen.lastBelow).toBeGreaterThan(100);
+    expect(seen.lastBelow).toBeGreaterThan(10);
     expect(seen.credits).toBeGreaterThan(20);
     expect(seen.stale).toBeGreaterThan(20);
     expect(seen.multi).toBeGreaterThan(50);

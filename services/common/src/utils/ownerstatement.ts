@@ -209,7 +209,9 @@ export function isOwnerExpenseRowStale(
 
 // Net a 'credit' row's overpayment against its SIBLING liability — same
 // obligation only: identical (expenseId, term, propertyId). Returns a Map from a
-// charge's array index to its NETTED outstanding.
+// charge's array index to its NETTED outstanding. This is step 1 of the walk of an
+// owner's lines (settleOwnerCharges below): what a group then still holds above its
+// worth pays the same owner's older lines of the same building there, never here.
 //
 // WHY: a cancel→un-cancel (or chargeOwnerWhenVacant OFF→ON on a paid vacant
 // repair) leaves two rows for ONE obligation — an inert source:'credit'
@@ -222,10 +224,12 @@ export function isOwnerExpenseRowStale(
 // agreement (Step-7 round-4 reader-disagreement finding).
 //
 // SCOPE GUARD: nets ONLY within the same (expenseId|term|propertyId) key, so a
-// credit can NEVER mask a DIFFERENT obligation's debt (e.g. a co-owner's unpaid
-// share on another unit — Step-7 round-3 cross-owner masking finding). Group
-// outstanding = max(0, Σamount − Σpaid); distributed across the group's rows
-// largest-amount-first (a credit's amount 0 → it never carries outstanding).
+// credit can NEVER mask a DIFFERENT obligation's debt here (and no step of the walk
+// ever masks ANOTHER OWNER's: e.g. a co-owner's unpaid share on another unit —
+// Step-7 round-3 cross-owner masking finding; each owner's lines are walked
+// alone). Group outstanding = max(0, Σamount − Σpaid); distributed across the
+// group's rows largest-amount-first (a credit's amount 0 → it never carries
+// outstanding).
 export function netOwnerChargeOutstanding(
   charges: {
     expenseId?: any;
@@ -302,6 +306,74 @@ export function netOwnerChargeOutstanding(
       const give = Math.min(cap, groupOutstanding);
       out.set(i, _r(give));
       groupOutstanding = _r(groupOutstanding - give);
+    }
+  }
+  return out;
+}
+
+// The walk of ONE owner's lines (as _aggregateOwners and buildOwnerStatement make them: one
+// line per owner and stored row), building by building, month by month, oldest first, up to
+// the month `uptoTerm` (YYYYMMDDHH). Returns a Map from a charge's array index to what is
+// still unpaid of it.
+//  1. Own obligation first: netOwnerChargeOutstanding, on the lines of the building alone.
+//  2. What a month's lines then hold above their worth (a line's cash above its amount, a
+//     credit group's cash its obligation did not need) pays his unpaid lines of the SAME
+//     building of that month or an earlier one, oldest month first; inside a month in the
+//     order given (the order the payment window lists them in: month, then as stored).
+//  3. What is left at the end of a month is NOT carried into a later month: it stays in the
+//     lines' paidAmount (nothing stored changes) and is his credit, not shown yet.
+//  4. Never to another building; the lines given are one owner's, so never to another owner.
+//  5. A line of a month after `uptoTerm`, or whose month cannot be read, neither gives nor
+//     receives (step 1 only): a payment on a month that has not come stays with that month.
+// So for every building b and month M ≤ uptoTerm, Σ of the remainders of its lines of months
+// ≤ M, walked up to M, = max(0, R_b(M)), R_b(m) = max(0, R_b(m−1)) + Σ of month m's
+// (amount − paidAmount). The cash itself is never moved.
+export function settleOwnerCharges(
+  charges: (Parameters<typeof netOwnerChargeOutstanding>[0][number] & {
+    buildingId?: any;
+  })[],
+  uptoTerm: number
+): Map<number, number> {
+  const _r = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+  const byBuilding = new Map<string, number[]>();
+  charges.forEach((c, i) => {
+    const b = c.buildingId == null ? '' : String(c.buildingId);
+    if (!byBuilding.has(b)) byBuilding.set(b, []);
+    byBuilding.get(b)!.push(i);
+  });
+  const out = new Map<number, number>();
+  for (const idxs of byBuilding.values()) {
+    const netted = netOwnerChargeOutstanding(idxs.map((i) => charges[i]));
+    idxs.forEach((i, j) => out.set(i, netted.get(j) ?? 0));
+    const termOf = (i: number) => Number(charges[i].term);
+    const lines = idxs
+      .filter((i) => termOf(i) <= uptoTerm)
+      .sort((a, b) => termOf(a) - termOf(b) || a - b);
+    // every line before `first` is settled
+    let first = 0;
+    for (let k = 0; k < lines.length; ) {
+      const month = termOf(lines[k]);
+      let end = k;
+      let extra = 0;
+      // Σ (remainder − (amount − cash)) over a month's lines: what they hold above their worth
+      // after step 1 (a credit group lies in one month, so it is counted whole)
+      for (; end < lines.length && termOf(lines[end]) === month; end++) {
+        const c = charges[lines[end]];
+        extra = _r(
+          extra +
+            (out.get(lines[end]) ?? 0) -
+            _r((Number(c.amount) || 0) - (Number(c.paidAmount) || 0))
+        );
+      }
+      for (let p = first; p < end && extra > 0.005; p++) {
+        const owed = out.get(lines[p]) ?? 0;
+        if (owed <= 0.005) continue;
+        const give = Math.min(owed, extra);
+        out.set(lines[p], _r(owed - give));
+        extra = _r(extra - give);
+      }
+      while (first < end && (out.get(lines[first]) ?? 0) <= 0.005) first++;
+      k = end;
     }
   }
   return out;
@@ -579,6 +651,10 @@ export interface OwnerStatementData {
 
 // Build the statement for one ownerKey across all the realm's buildings,
 // filtered to the requested terms (array of YYYYMMDDHH numbers; empty = all).
+// What is still unpaid of each row is the walk of settleOwnerCharges over the owner's WHOLE
+// history (so a month that is not requested can still pay, or be paid by, one that is), up to
+// the LAST requested month; with no month requested every month counts as requested, so up to
+// the last month his lines hold (a month to come included). The rows are filtered afterwards.
 // `buildings` are lean docs (units[].owners[], ownerMonthlyExpenses[]).
 //
 // `occupiedKeys` (optional): a Set of `${propertyId}|${term}` keys for units a
@@ -685,7 +761,6 @@ export function buildOwnerStatement(
     }
     for (const row of b.ownerMonthlyExpenses || []) {
       const term = Number(row.term || 0);
-      if (!wantTerm(term)) continue;
       const amount = _round(row.amount);
       // Keep amount=0 rows that carry recorded καταβολές (a delete-time 'credit'
       // row preserving owner money) so the preserved payment surfaces on the
@@ -952,17 +1027,25 @@ export function buildOwnerStatement(
   }
 
   charges.sort((a, b) => a.term - b.term);
-  // Net a credit's surplus against its same-obligation (expenseId|term|
-  // propertyId) sibling so a cancel→un-cancel / flag OFF→ON pair shows €0
-  // outstanding (settled), not a phantom debt — matching the dashboard's
-  // term-level netting. Scoped to the same obligation so it never masks an
-  // unrelated debt. (Step-7 round-4.)
-  const nettedOutstanding = netOwnerChargeOutstanding(charges);
+  // The walk (settleOwnerCharges) over the WHOLE history, up to the last requested month (with
+  // none requested: the last month his lines hold); only then the requested months are kept.
+  // Step 1 nets a credit's surplus against its same-obligation sibling (a cancel→un-cancel /
+  // flag OFF→ON pair shows €0, not a phantom debt — Step-7 round-4); step 2 lets what a
+  // month holds above its worth pay his older unpaid rows of the same building.
+  const requested = [...termSet].filter((t) => Number.isFinite(t));
+  const settleTerm = requested.length
+    ? Math.max(...requested)
+    : charges.reduce(
+        (m, c) => (Number.isFinite(c.term) ? Math.max(m, c.term) : m),
+        -Infinity
+      );
+  const settled = settleOwnerCharges(charges, settleTerm);
   charges.forEach((c, i) => {
-    c.outstanding = nettedOutstanding.get(i) ?? c.outstanding;
+    c.outstanding = settled.get(i) ?? c.outstanding;
     c.paid = c.outstanding <= 0.005;
   });
-  const totals = charges.reduce(
+  const kept = charges.filter((c) => wantTerm(c.term));
+  const totals = kept.reduce(
     (acc, c) => {
       acc.amount = _round(acc.amount + c.amount);
       acc.paid = _round(acc.paid + c.paidAmount);
@@ -985,31 +1068,31 @@ export function buildOwnerStatement(
     };
   }
 
-  return { owner: ownerIdentity, charges, totals };
+  return { owner: ownerIdentity, charges: kept, totals };
 }
 
 // What the owner still owes for the months BEFORE `term` — the «Προηγούμενο υπόλοιπο» of that
 // month's page of the statement. `charges` are the owner's charges of EVERY term, as
 // buildOwnerStatement returns them with no term filter and the occupancy guard: a month that is
-// not printed counts, and so does one to come. The netting is netOwnerChargeOutstanding over the
-// whole list, the call _aggregateOwners makes for the «Ιδιοκτήτες» list's «Οφειλές», so a row
-// paid above its amount counts 0 here as there. A sum of max(0, amount − paid) by rows would read
-// a phantom debt beside a cancelled-and-restored obligation's credit.
-// So where a row was paid more than its amount the statement follows the list: the surplus is NOT
-// carried to later months (only its own month's page nets it, against that page's other rows, so
-// it may print «Πιστωτικό υπόλοιπο»), and a page that itself holds such a row ends below the list's
-// figure by that surplus.
-// An owner named twice in a unit is billed the sum of his slices and credited his payments once;
-// for a PARTIAL tagged payment the list differs there (it credits it to every slice: known, reported).
+// not printed counts, and so does one to come. It is the walk of the «Ιδιοκτήτες» list
+// (settleOwnerCharges) up to the month before `term`, re-walked here from amounts and cash: per
+// building, Σ of max(0, R_b(term−1)), so a row's cash above its amount pays his older unpaid rows
+// of the same building first. A sum of max(0, amount − paid) by rows would read a phantom debt
+// beside a cancelled-and-restored obligation's credit.
+// What a month holds above all of its building's debts up to it is NOT carried to later months
+// (only its own month's page nets it, against that page's other rows and the other buildings'
+// carried debts, so it may print «Πιστωτικό υπόλοιπο»): the owner's credit, not shown yet.
+// An owner named twice in a unit is billed the sum of his slices and credited his payments once.
 export function ownerOutstandingBefore(
-  charges: Parameters<typeof netOwnerChargeOutstanding>[0],
+  charges: Parameters<typeof settleOwnerCharges>[0],
   term: number
 ): number {
-  const netted = netOwnerChargeOutstanding(charges);
+  // the months up to the one before `term` (terms are YYYYMMDDHH integers)
+  const settled = settleOwnerCharges(charges, term - 1);
   let sum = 0;
   charges.forEach((c, i) => {
     // an unreadable term is no month before any other
-    if (Number(c.term) < term) sum = _round(sum + (netted.get(i) ?? 0));
+    if (Number(c.term) < term) sum = _round(sum + (settled.get(i) ?? 0));
   });
   return sum;
 }
