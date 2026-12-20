@@ -12,7 +12,7 @@
 import { test, expect } from '@playwright/test';
 import { ensureSeedRichBuilding, type RichBuildingSeed } from './lib/api';
 
-const GATEWAY = 'http://192.168.0.96:1350';
+const GATEWAY = process.env.NAS_GATEWAY_URL as string;
 
 let seed: RichBuildingSeed;
 let auth: Record<string, string>;
@@ -41,7 +41,10 @@ async function createRepair(
     `${GATEWAY}/api/v2/buildings/${seed.buildingId}/repairs`,
     { headers: auth, data }
   );
-  expect(resp.status(), `create repair: ${JSON.stringify(data).slice(0, 80)}`).toBe(200);
+  expect(
+    resp.status(),
+    `create repair: ${JSON.stringify(data).slice(0, 80)}`
+  ).toBe(200);
   return resp.json();
 }
 
@@ -66,7 +69,9 @@ test.describe('Repair creation + distribution', () => {
     for (const id of repairIds) {
       try {
         await deleteRepair(request, id);
-      } catch { /* best-effort cleanup */ }
+      } catch {
+        /* best-effort cleanup */
+      }
     }
   });
 
@@ -101,7 +106,10 @@ test.describe('Repair creation + distribution', () => {
         (c: any) => String(c.repairId) === repair._id
       )
     );
-    expect(repairCharges.length, 'monthlyCharge created for occupied unit').toBeGreaterThan(0);
+    expect(
+      repairCharges.length,
+      'monthlyCharge created for occupied unit'
+    ).toBeGreaterThan(0);
     // Occupied unit's share = cost × its thousandths / Σ thousandths of ALL units.
     const totalTh = (building.units || []).reduce(
       (s: number, u: any) => s + (Number(u.generalThousandths) || 0),
@@ -111,7 +119,9 @@ test.describe('Repair creation + distribution', () => {
       (u: any) => u.atakNumber === 'E2E-RichUnit'
     );
     const expectedOccShare =
-      totalTh > 0 ? (200 * (Number(occUnit?.generalThousandths) || 0)) / totalTh : 200;
+      totalTh > 0
+        ? (200 * (Number(occUnit?.generalThousandths) || 0)) / totalTh
+        : 200;
     const occCharge = (occUnit?.monthlyCharges || [])
       .filter((c: any) => String(c.repairId) === repair._id)
       .reduce((s: number, c: any) => s + c.amount, 0);
@@ -127,7 +137,10 @@ test.describe('Repair creation + distribution', () => {
         (e.source === 'repair' || e.source === 'repair-vacant') &&
         String(e.expenseId || e.repairId || '') === repair._id
     );
-    expect(ownerRepairRows.length, 'no owner rows for tenants-only flag-off repair').toBe(0);
+    expect(
+      ownerRepairRows.length,
+      'no owner rows for tenants-only flag-off repair'
+    ).toBe(0);
   });
 
   test('S2: chargeableTo=owners (100%) → ownerMonthlyExpenses source:repair, no monthlyCharges', async ({
@@ -158,7 +171,9 @@ test.describe('Repair creation + distribution', () => {
 
     // Owner portion = full cost
     const ownerRows = (building.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-Owners-100')
+      (e: any) =>
+        e.source === 'repair' &&
+        e.description?.includes('E2E-Repair-Owners-100')
     );
     expect(ownerRows.length, 'owner row created').toBeGreaterThan(0);
     expect(ownerRows[0].amount, 'owner amount = full cost').toBe(150);
@@ -201,18 +216,22 @@ test.describe('Repair creation + distribution', () => {
       (u: any) => u.atakNumber === 'E2E-RichUnit'
     );
     const expectedOcc =
-      totalTh > 0 ? (60 * (Number(occUnit?.generalThousandths) || 0)) / totalTh : 60;
+      totalTh > 0
+        ? (60 * (Number(occUnit?.generalThousandths) || 0)) / totalTh
+        : 60;
     const occCharge = (occUnit?.monthlyCharges || [])
       .filter((c: any) => String(c.repairId) === repair._id)
       .reduce((s: number, c: any) => s + c.amount, 0);
-    expect(occCharge, 'occupied unit billed its share of the 60% tenant split').toBeCloseTo(
-      expectedOcc,
-      1
-    );
+    expect(
+      occCharge,
+      'occupied unit billed its share of the 60% tenant split'
+    ).toBeCloseTo(expectedOcc, 1);
 
     // Owner gets 40% = €40 (building-wide source:repair — unit-independent).
     const ownerRows = (building.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-Split-60-40')
+      (e: any) =>
+        e.source === 'repair' &&
+        e.description?.includes('E2E-Repair-Split-60-40')
     );
     expect(ownerRows.length, 'owner portion created').toBeGreaterThan(0);
     expect(ownerRows[0].amount, 'owner amount = 40% of 100').toBeCloseTo(40, 1);
@@ -316,18 +335,21 @@ test.describe('Repair edit + cancel + delete lifecycle', () => {
       (u: any) => u.atakNumber === 'E2E-RichUnit'
     );
     const expectedOcc =
-      totalTh > 0 ? (100 * (Number(occUnit?.generalThousandths) || 0)) / totalTh : 100;
+      totalTh > 0
+        ? (100 * (Number(occUnit?.generalThousandths) || 0)) / totalTh
+        : 100;
     const occCharge = (occUnit?.monthlyCharges || [])
       .filter((c: any) => String(c.repairId) === repairId)
       .reduce((s: number, c: any) => s + c.amount, 0);
-    expect(occCharge, 'occupied unit slice of the 50% tenant share at new cost').toBeCloseTo(
-      expectedOcc,
-      1
-    );
+    expect(
+      occCharge,
+      'occupied unit slice of the 50% tenant share at new cost'
+    ).toBeCloseTo(expectedOcc, 1);
 
     // Owner portion = 50% of 200 = €100 (building-wide source:repair).
     const ownerRows = (building.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-Lifecycle')
+      (e: any) =>
+        e.source === 'repair' && e.description?.includes('E2E-Repair-Lifecycle')
     );
     expect(ownerRows[0]?.amount, 'owner amount updated').toBeCloseTo(100, 1);
   });
@@ -348,7 +370,8 @@ test.describe('Repair edit + cancel + delete lifecycle', () => {
     expect(tenantCharges.length, 'monthlyCharges removed on cancel').toBe(0);
 
     const ownerRows = (building.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-Lifecycle')
+      (e: any) =>
+        e.source === 'repair' && e.description?.includes('E2E-Repair-Lifecycle')
     );
     expect(ownerRows.length, 'ownerMonthlyExpenses removed on cancel').toBe(0);
   });
@@ -409,7 +432,9 @@ test.describe('Repair surfaces render correctly', () => {
 
   test.afterAll(async ({ request }) => {
     if (verifyRepairId) {
-      try { await deleteRepair(request, verifyRepairId); } catch {}
+      try {
+        await deleteRepair(request, verifyRepairId);
+      } catch {}
     }
   });
 
@@ -452,7 +477,9 @@ test.describe('Repair surfaces render correctly', () => {
       (o: any) => (o.totalAmount || 0) > 0
     );
     if (!ownerWithAmount) {
-      console.log('[S10] No owners configured on test building units — skipping detail check');
+      console.log(
+        '[S10] No owners configured on test building units — skipping detail check'
+      );
       return;
     }
 
@@ -483,7 +510,10 @@ test.describe('Repair surfaces render correctly', () => {
     const hasExpense = (data.expenses || []).some(
       (m: any) => (m.paid || 0) + (m.notPaid || 0) > 0
     );
-    expect(hasExpense, 'dashboard expenses include repair-contributed month').toBe(true);
+    expect(
+      hasExpense,
+      'dashboard expenses include repair-contributed month'
+    ).toBe(true);
   });
 
   test('S12: no NaN/undefined/template leaks on any building surface', async ({
@@ -551,7 +581,10 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
         }
       });
       if (createdProp.status() < 400) {
-        vacantProp = (await createdProp.json()) as { _id: string; name: string };
+        vacantProp = (await createdProp.json()) as {
+          _id: string;
+          name: string;
+        };
       }
     }
     vacantPropertyId = vacantProp?._id || null;
@@ -614,7 +647,9 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
 
   test.afterAll(async ({ request }) => {
     for (const id of repairIds) {
-      try { await deleteRepair(request, id); } catch {}
+      try {
+        await deleteRepair(request, id);
+      } catch {}
     }
   });
 
@@ -649,7 +684,10 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
     const tenantCharge = (occupiedUnit?.monthlyCharges || []).find(
       (c: any) => String(c.repairId) === repair._id
     );
-    expect(tenantCharge, 'occupied unit has repair monthlyCharge').toBeDefined();
+    expect(
+      tenantCharge,
+      'occupied unit has repair monthlyCharge'
+    ).toBeDefined();
     expect(tenantCharge.amount, 'tenant charge > 0').toBeGreaterThan(0);
 
     // Vacant unit should NOT have a monthlyCharge (no tenant to bill)
@@ -663,9 +701,14 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
 
     // Instead, the vacant unit's share goes to ownerMonthlyExpenses as repair-vacant
     const repairVacant = (building.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair-vacant' && e.description?.includes('E2E-Repair-MixedOcc')
+      (e: any) =>
+        e.source === 'repair-vacant' &&
+        e.description?.includes('E2E-Repair-MixedOcc')
     );
-    expect(repairVacant.length, 'repair-vacant row created for vacant unit').toBeGreaterThan(0);
+    expect(
+      repairVacant.length,
+      'repair-vacant row created for vacant unit'
+    ).toBeGreaterThan(0);
     expect(repairVacant[0].amount, 'vacant share > 0').toBeGreaterThan(0);
   });
 
@@ -736,7 +779,10 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
         (c: any) => String(c.repairId) === repair._id
       )
     );
-    expect(tenantCharges.length, 'initial: tenant charges exist').toBeGreaterThan(0);
+    expect(
+      tenantCharges.length,
+      'initial: tenant charges exist'
+    ).toBeGreaterThan(0);
 
     // Now reclassify to owners
     const resp = await request.patch(
@@ -752,13 +798,21 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
         (c: any) => String(c.repairId) === repair._id
       )
     );
-    expect(afterTenantCharges.length, 'after reclassify: no tenant charges').toBe(0);
+    expect(
+      afterTenantCharges.length,
+      'after reclassify: no tenant charges'
+    ).toBe(0);
 
     // Owner row should exist
     const ownerRows = (updated.ownerMonthlyExpenses || []).filter(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-Reclassify')
+      (e: any) =>
+        e.source === 'repair' &&
+        e.description?.includes('E2E-Repair-Reclassify')
     );
-    expect(ownerRows.length, 'after reclassify: owner row exists').toBeGreaterThan(0);
+    expect(
+      ownerRows.length,
+      'after reclassify: owner row exists'
+    ).toBeGreaterThan(0);
     expect(ownerRows[0].amount, 'owner gets full cost').toBe(150);
   });
 
@@ -783,7 +837,9 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
 
     // Find the owner row to get ownerExpenseId for payment
     const ownerRow = (building.ownerMonthlyExpenses || []).find(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-PaySurvival')
+      (e: any) =>
+        e.source === 'repair' &&
+        e.description?.includes('E2E-Repair-PaySurvival')
     );
     expect(ownerRow, 'owner repair row exists').toBeDefined();
 
@@ -835,7 +891,9 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
 
     // The payment should survive the re-distribution (unified payment pool)
     const editedRow = (editedBuilding.ownerMonthlyExpenses || []).find(
-      (e: any) => e.source === 'repair' && e.description?.includes('E2E-Repair-PaySurvival')
+      (e: any) =>
+        e.source === 'repair' &&
+        e.description?.includes('E2E-Repair-PaySurvival')
     );
     expect(editedRow, 'owner row still exists after cost edit').toBeDefined();
     expect(editedRow.amount, 'amount updated to 120').toBe(120);
@@ -845,6 +903,9 @@ test.describe('Repair advanced: mixed occupancy + reclassify + payment', () => {
       (s: number, p: any) => s + (Number(p.amount) || 0),
       0
     );
-    expect(totalPaid, 'payment of 50 survived the edit (unified pool)').toBeGreaterThanOrEqual(50);
+    expect(
+      totalPaid,
+      'payment of 50 survived the edit (unified pool)'
+    ).toBeGreaterThanOrEqual(50);
   });
 });

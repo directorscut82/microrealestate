@@ -5984,16 +5984,29 @@ function todayDDMMYYYYForRepair(): string {
   return orgNow().format('DD/MM/YYYY');
 }
 
+// The ORPHAN test of a repair's owner payments: a tag that matches none of the building's current
+// owners (his tax number was corrected after he paid, or he left). Such a payment is poured with
+// the untagged cash, as before ORDER OV3A (see _applyRepairPaymentPool, Pass 0).
+function _isOrphanTagOf(building: any): (tag: string) => boolean {
+  const keys = ((building?.units || []) as any[])
+    .flatMap((u: any) => ((u.owners || []) as any[]).map((o) => ownerKeyOf(o)))
+    .filter(Boolean);
+  return (tag: string) => resolveOwnerTag(tag, keys) === null;
+}
+
 // Distribute the single recorded-payment pool for a repair across its freshly-
 // rebuilt owner rows (source 'repair' owner-portion + per-vacant-unit
 // 'repair-vacant'), capped at each row's amount so paid never exceeds amount
 // (owed===paid per row — no negative outstanding on the ledger/statement, no
 // silent truncation on the eksoda dashboard). Any pool euro the live liability
-// rows cannot absorb (the repair is now mostly the tenant's) becomes ONE
-// standalone settled-remnant 'repair' row whose amount === that remainder
-// (owed===paid). This is the SINGLE place repair payments are re-attached, so
-// the result is identical no matter how many reclassify / occupancy / term
-// transitions preceded it (round-1 C2 + Step-7 r1/r2/r3 hardening).
+// rows cannot absorb (the repair is now mostly the tenant's) is kept, never
+// dropped, in a zero-amount 'credit' row of the repair: a tagged payment's rest
+// as its payer's (Pass 0), the untagged cash per apartment (the tail). This is
+// the SINGLE place repair payments are re-attached: one pool and one distribution
+// per run, so the same live rows and payments give the same result whatever door
+// re-poured them (round-1 C2 + Step-7 r1/r2/r3 hardening). What an earlier run
+// turned into a 'credit' row stays there (credits are never captured), and what
+// an earlier run wrote without a payer is untagged cash for every later run.
 function _applyRepairPaymentPool(
   building: any,
   repairIdStr: string,
@@ -6005,24 +6018,9 @@ function _applyRepairPaymentPool(
   // bucket-keyed passes cannot make for a multi-named-owner building.
   paymentsByProp: Map<string, any[]>,
   flagByProp: Map<string, { amount: number; date: any }>,
-  mkPoolPayment: (amount: number) => any,
-  // Per-bucket DROPPABLE € budget: the portion of each bucket's unabsorbable
-  // leftover that is a GENUINE overpay — owner cash whose repair share this run
-  // was re-billed to an OCCUPIED tenant's rent. We DROP min(leftover, droppable)
-  // and PRESERVE the rest as a source:'credit' row. Preserving a droppable euro
-  // would double-count it (owner credit + tenant rent); dropping a
-  // non-droppable euro (share went to flag-off Αχρέωτα / owner-portion shrank /
-  // cancel credit) would silently destroy recorded owner money. Per-AMOUNT (not
-  // a per-bucket flag) so a credit and a genuine overpay sharing one property
-  // bucket are split correctly (Step-7 re-review: a flag rescued/dropped the
-  // whole contaminated bucket).
-  droppableByProp: Map<string, number> = new Map(),
-  // When true, a leftover that would be DROPPED as a presumed overpay is instead
-  // PRESERVED as a source:'credit' remnant (the owner's recorded money survives
-  // as a refundable credit). Set only by the tenancy-triggered re-distribution —
-  // see _distributeRepairCharge's preserveOverpayAsCredit doc. Default false
-  // keeps the deliberate-edit drop behaviour exactly as prior rounds settled it.
-  preserveOverpayAsCredit = false
+  mkPoolPayment: (amount: number) => any
+  // (No drop budget and no preserve switch any more: since ORDER OV3A nothing the owners paid is
+  // dropped, whatever the door. What no live row can hold stays its payer's as a 'credit'.)
 ): void {
   const _round = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
   const OWNER_KEY = '__owner__';
@@ -6040,20 +6038,27 @@ function _applyRepairPaymentPool(
 
   // ── Pass 0 — TAG-AWARE placement (the '__owner__'→per-unit crossing) ───────
   // A captured payment carrying an ownerKey tag is placed onto the per-unit rows
-  // whose unit is owned by THAT tagged owner, capped at the row amount, FIFO.
+  // whose unit is owned by THAT tagged owner, capped at the row amount (below).
   // This is what carries a MULTI-NAMED-OWNER building-wide lump's tagged
   // καταβολές onto the rebuilt per-unit rows on migration — the bucket-keyed
   // Pass-1/Pass-2 below cannot, because '__owner__' resolves only to the single
   // canonical owner and sameAttributedOwner bails when a unit has a different
   // owner (ΟΔΟΣ ΖΗΤΑ €274 across 3 owners stranded as a floating credit —
   // adversarial migration finding). Whatever a tagged payment places here is
-  // decremented from remainingByProp so Pass-1/Pass-2 only see the UNTAGGED
-  // remainder — so single-owner / legacy-untagged behaviour is byte-identical.
+  // decremented from remainingByProp so Pass-1/Pass-2 only see the untagged
+  // remainder (and the orphans): with no tagged payment the result is today's
+  // untagged pool, unchanged.
   // ownerKeyOf is the SAME identity pay() stamped the tag with, so an exact
-  // ownerKey match is authoritative; a payment whose tag matches no current unit
-  // owner is left for the bucket-keyed passes (lossless fallback).
-  const _placedByBucket = new Map<string, number>(); // extra € consumed by Pass-0, per source bucket
-  let _passZeroDropped = 0; // € Pass-0 DROPPED as a re-billed occupied-overpay (double-count avoidance)
+  // ownerKey match is authoritative (resolveOwnerTag: or the same ΑΦΜ under a
+  // corrected name). A tag that matches NONE of the building's current owners (an
+  // orphan: his ΑΦΜ was corrected after he paid, or he left) is not taken here: it
+  // is poured with the untagged cash and written as that cash is (no tag, no txnId),
+  // as before ORDER OV3A — the reader cannot credit it to anybody, and divides it.
+  const isOrphan = _isOrphanTagOf(building);
+  const _placedByBucket = new Map<string, number>(); // € consumed by Pass-0, per source bucket
+  // the rests of tagged parts of a bucket that also holds untagged cash or an orphan, written
+  // into that bucket's ONE credit row by the tail (below)
+  const _sharedRests = new Map<string, any[]>();
   {
     // rows a given ownerKey tag owns a slice of: those whose unit's owners include it — exactly
     // (ownerKeyOf match) or, when the owner's name was corrected since (resolveOwnerTag: the same
@@ -6083,132 +6088,105 @@ function _applyRepairPaymentPool(
       rowsForTag.set(tag, rows);
       return rows;
     };
-    // Aggregate the TAGGED payments PER OWNER (across every source bucket), so
-    // an owner who paid into two buckets is placed/overpay-resolved as ONE
-    // person. Keying only per-bucket was wrong: an owner's u1 payment lands on
-    // an u2 row (FIFO across their rows), so the overpay surfaced under bucket
-    // u2 (droppable 0) while the re-bill drop budget sat under bucket u1
-    // (droppable 100) → the drop never fired (the PASS-0 DROP test). Untagged
-    // payments and tags that match NO current owner row are NOT aggregated here
-    // — they fall through to the bucket-keyed Pass-1/Pass-2 losslessly.
-    const paidByTag = new Map<string, number>();
-    const bucketsByTag = new Map<string, Map<string, number>>();
-    for (const [bucket, pays] of paymentsByProp) {
-      for (const p of pays) {
-        const tag = p.ownerKey ? String(p.ownerKey) : null;
-        if (!tag) continue; // untagged → bucket-keyed passes handle it
-        if (rowsOfTag(tag).length === 0) continue; // tag maps to no current owner row → fallback
-        paidByTag.set(tag, _round((paidByTag.get(tag) || 0) + p.amount));
-        const bm = bucketsByTag.get(tag) || new Map<string, number>();
-        bm.set(bucket, _round((bm.get(bucket) || 0) + p.amount));
-        bucketsByTag.set(tag, bm);
-      }
-    }
-    for (const [tag, totalPaid] of paidByTag) {
-      const targets = rowsOfTag(tag);
-      let toPlace = _round(totalPaid);
-      for (const row of targets) {
-        if (toPlace <= 0.005) break;
-        const rowAmount = Number(row.amount) || 0;
-        // `already` = the row's CURRENT payments only. Pass-0 pushes each
-        // placement into row.payments immediately, so this sum reflects every
-        // prior Pass-0 fill (this owner's earlier rows AND a co-owner tag that
-        // already filled the same shared row). Do NOT add a separate tally: that
-        // double-counted each fill, made a filled row read 2× full, and stranded
-        // the tail as a phantom credit (the F1 €30.18 regression).
+    // Each captured TAGGED part (one per row it sat on), in capture order, goes onto its payer's
+    // rows only, each up to its free room: first the rows of the apartment it was paid on (a row of
+    // the same source first), and only after EVERY part had that chance, his other rows in row
+    // order. Home first is what keeps a re-pour that changes nothing (a title edit) from moving
+    // anybody's money, and keeps a part that still fits at home from losing that room to a part of
+    // another apartment (one payment of 90 = 50 on Μ1 + 40 on Μ3, Μ1 now the tenant's: the 40 stays
+    // on Μ3, the 50 is the credit of Μ1). Every part written is the payment itself — its tag, txnId,
+    // date, type, reference and description — never the template's: pay() recognises the same
+    // payment typed again by txnId over every row, credits included (committedSlicesForTxn).
+    // What finds no room (he has no row of this repair any more, or his rows are full) is never
+    // dropped and never handed to the owner-blind Pass-1/Pass-2 (that credited it to nobody, and
+    // the list divided it between the co-owners): it stays HIS, as a 'credit' row of the repair on
+    // the apartment it was paid on — a part of the building-wide bucket on the apartment of his
+    // first row, as before, or building-wide when he has none.
+    const parts: { bucket: string; p: any; rest: number }[] = [];
+    for (const [bucket, pays] of paymentsByProp)
+      for (const p of pays)
+        if (p.ownerKey && !isOrphan(String(p.ownerKey)))
+          parts.push({ bucket, p, rest: _round(p.amount) });
+    // A bucket that holds cash with no known payer (untagged, or an orphan): the reader divides a
+    // whole row between the apartment's owners when it holds such cash, and live kept such an
+    // apartment's cash together on one row. So the rests of that bucket's tagged parts are written
+    // into the bucket's ONE credit row (with its untagged leftover, if any), each part still itself;
+    // apart, the reader would divide only the unknown cash and credit a co-owner his own payment
+    // PLUS half of the unknown (the list read 25 / 55 where live reads 40 / 40).
+    const holdsUnknown = new Set<string>();
+    for (const [bucket, pays] of paymentsByProp)
+      if (pays.some((p: any) => !p.ownerKey || isOrphan(String(p.ownerKey))))
+        holdsUnknown.add(bucket);
+    const partOf = (p: any, amount: number) => ({
+      date: p.date,
+      amount: _round(amount),
+      type: p.type,
+      reference: p.reference,
+      description: p.description,
+      ownerKey: p.ownerKey,
+      txnId: p.txnId
+    });
+    const place = (part: { p: any; rest: number }, rows: any[]) => {
+      for (const row of rows) {
+        if (part.rest <= 0.005) break;
+        // `already` = the row's CURRENT payments: every earlier placement is pushed at once, so a
+        // co-owner's fill of a shared row is seen (no separate tally: the F1 €30.18 regression).
         const already = (
           Array.isArray(row.payments) ? row.payments : []
         ).reduce((s: number, x: any) => s + (Number(x && x.amount) || 0), 0);
-        const room = _round(rowAmount - already);
+        const room = _round((Number(row.amount) || 0) - already);
         if (room <= 0.005) continue;
-        const apply = Math.min(room, toPlace);
+        const apply = Math.min(room, part.rest);
         row.payments = [
           ...(Array.isArray(row.payments) ? row.payments : []),
-          { ...mkPoolPayment(apply), ownerKey: tag }
+          partOf(part.p, apply)
         ];
         recomputeOwnerExpensePaid(row);
-        toPlace = _round(toPlace - apply);
+        part.rest = _round(part.rest - apply);
       }
-      // Whatever this owner couldn't place (they paid MORE than their current
-      // per-unit liability) is THEIR OWN overpay. It must NOT flow to the
-      // owner-blind Pass-1/Pass-2 (which would credit it to a DIFFERENT owner —
-      // the €21.70 ΒΗΤΑ→ΚΑΠΠΑ leak). But it must ALSO obey the SAME
-      // drop-vs-preserve rule the untagged leftover tail uses (below): if this
-      // owner's share was RE-BILLED to a now-OCCUPIED tenant this run, the
-      // overpay is a genuine double-count (owner credit AND tenant rent) and must
-      // DROP, not preserve — the b6165824-class regression the conservation +
-      // no-regression Step-7 passes BOTH caught, reproduced on real data
-      // (Βουλιαγμένης 30 "preserved 70", Λεωφ. Αλεξάνδρας 35 "preserved 76" on a
-      // chargeOwnerWhenVacant/occupancy flip). preserveOverpayAsCredit
-      // (tenancy-triggered) forces preserve (dropBudget 0); otherwise the drop
-      // budget is the SUM of droppable across EVERY bucket THIS owner paid into
-      // (their re-billed shares, wherever they sat). Drop up to that; preserve
-      // the rest as a TAG-SCOPED per-unit credit so it stays THIS owner's money.
-      // Decrement each bucket's droppable by what we consume so the tail never
-      // double-drops the same budget.
-      const bm = bucketsByTag.get(tag)!;
-      if (toPlace > 0.005) {
-        let dropBudget = 0;
-        if (!preserveOverpayAsCredit) {
-          // An owner may drop from a bucket only the LESSER of (that bucket's
-          // re-bill droppable) and (THIS owner's own tagged contribution to that
-          // bucket, bm.get(bkt)). A CO-OWNED bucket's droppable is the WHOLE
-          // unit's re-billed share, split among its payers by contribution —
-          // summing the full bucket droppable per owner let the first owner
-          // drain a co-owner's share, destroying that owner's genuine surplus in
-          // ANOTHER bucket AND leaving the co-owner's real re-bill overpay to be
-          // preserved (a €50 owner-credit + tenant-rent double-count; conservation
-          // Step-7 HIGH — the pristine code dropped/preserved per bucket so it
-          // never crossed owners). Cap per bucket by the owner's own stake.
-          for (const [bkt, paidIntoBkt] of bm)
-            dropBudget = _round(
-              dropBudget + Math.min(droppableByProp.get(bkt) || 0, paidIntoBkt)
-            );
-        }
-        const toDrop = Math.min(_round(toPlace), _round(dropBudget));
-        const toPreserve = _round(toPlace - toDrop);
-        if (toDrop > 0.005) {
-          // consume the drop budget across the owner's buckets, each capped at
-          // the SAME min(bucket droppable, owner's stake) so a co-owner's share
-          // stays in droppableByProp for the tail/co-owner to drop.
-          let d = toDrop;
-          for (const [bkt, paidIntoBkt] of bm) {
-            if (d <= 0.005) break;
-            const avail = Math.min(droppableByProp.get(bkt) || 0, paidIntoBkt);
-            const take = Math.min(avail, d);
-            if (take > 0.005) {
-              droppableByProp.set(
-                bkt,
-                _round((droppableByProp.get(bkt) || 0) - take)
-              );
-              d = _round(d - take);
-            }
-          }
-          _passZeroDropped = _round(_passZeroDropped + toDrop);
-        }
-        if (toPreserve > 0.005) {
-          omeArr.push({
-            expenseId: repairIdStr,
-            term,
-            amount: 0,
-            propertyId: String(targets[0].propertyId),
-            source: 'credit',
-            description: 'Repair credit (κατάλοιπο καταβολής): ' + repairIdStr,
-            payments: [{ ...mkPoolPayment(toPreserve), ownerKey: tag }],
-            paid: true,
-            paidDate: new Date()
-          });
-        }
+    };
+    for (const part of parts) {
+      const home = rowsOfTag(String(part.p.ownerKey)).filter(
+        (row: any) => String(row.propertyId) === part.bucket
+      );
+      place(part, [
+        ...home.filter((row: any) => row.source === part.p.rowSource),
+        ...home.filter((row: any) => row.source !== part.p.rowSource)
+      ]);
+    }
+    for (const part of parts) place(part, rowsOfTag(String(part.p.ownerKey)));
+    for (const part of parts) {
+      if (part.rest > 0.005 && holdsUnknown.has(part.bucket)) {
+        const shared = _sharedRests.get(part.bucket) || [];
+        shared.push(partOf(part.p, part.rest));
+        _sharedRests.set(part.bucket, shared);
+      } else if (part.rest > 0.005) {
+        const his = rowsOfTag(String(part.p.ownerKey));
+        omeArr.push({
+          expenseId: repairIdStr,
+          term,
+          amount: 0,
+          propertyId:
+            part.bucket !== OWNER_KEY
+              ? part.bucket
+              : his.length
+                ? String(his[0].propertyId)
+                : null,
+          source: 'credit',
+          description: 'Repair credit (κατάλοιπο καταβολής): ' + repairIdStr,
+          payments: [partOf(part.p, part.rest)],
+          paid: true,
+          paidDate: new Date()
+        });
       }
-      // Pass-0 fully handled this owner's ENTIRE tagged amount (placed on rows +
-      // dropped + preserved). Remove ALL of it from each source bucket so the
-      // bucket-keyed Pass-1/Pass-2 see only the genuinely untagged remainder and
-      // never re-distribute a tagged euro to a different owner.
-      for (const [bkt, amt] of bm)
-        _placedByBucket.set(bkt, _round((_placedByBucket.get(bkt) || 0) + amt));
+      // the whole part is handled here: the bucket-keyed passes see only untagged cash
+      _placedByBucket.set(
+        part.bucket,
+        _round((_placedByBucket.get(part.bucket) || 0) + part.p.amount)
+      );
     }
     // Decrement each bucket's remaining by everything Pass-0 consumed (placed on
-    // rows + dropped + preserved as a per-owner credit), so the bucket-keyed
+    // rows + kept as its payer's credit), so the bucket-keyed
     // passes only distribute the genuinely UNTAGGED remainder.
     for (const [bucket, consumed] of _placedByBucket) {
       remainingByProp.set(
@@ -6321,9 +6299,8 @@ function _applyRepairPaymentPool(
     return true;
   };
 
-  // Track each property bucket's UNPLACED remainder after migration, so we can
-  // distinguish a genuine overpayment (drop) from a payment whose liability row
-  // simply moved to a now-occupied term (re-materialise at the original term).
+  // Track each property bucket's UNPLACED remainder after migration: it is kept
+  // below as a credit of the bucket's apartment (nothing is dropped).
   const leftoverByProp = new Map<string, number>();
   for (const [k, rem] of remainingByProp) {
     if (rem <= 0.005) continue;
@@ -6398,76 +6375,43 @@ function _applyRepairPaymentPool(
     }
   }
 
-  // Each property bucket's UNPLACED remainder is resolved one of two ways:
-  //
-  //  A) PRESERVE up to the bucket's PRESERVABLE budget — money the owner ALREADY
-  //     paid that this run stranded into Αχρέωτα/credit (not a tenant re-bill):
-  //     a cancel-time 'credit' re-absorbed on un-cancel whose owner-portion
-  //     shrank, a 'repair-vacant' row whose flag flipped OFF, or an owner-portion
-  //     share that now lands on a flag-off vacant unit. Mirroring
-  //     _removeRepairCharges / removeExpense, we keep it as ONE zero-amount
-  //     source:'credit' row (payments preserved) so the owner's recorded money
-  //     survives on EVERY surface (ledger/statement/dashboard all count a
-  //     credit's payments). amount=0 makes it leak-free: it adds PAID, never
-  //     owed, and the read-side credit branch is never stale-dropped.
-  //
-  //  B) DROP + log the REST — a genuine post-transition OVERPAY: the leftover
-  //     beyond the preservable budget is a euro whose unit became OCCUPIED (share
-  //     re-billed to the tenant's rent) or the charge relocated months.
-  //     Preserving it would DOUBLE-COUNT against the tenant rent (Step-7
-  //     re-review). MRE has NO owner carry-forward ledger; payOwner auto-mode
-  //     drops owner surplus the same way. We tried re-materialising a synthetic
-  //     row (r13) but it resurrected as phantom owed/over-paid on adjacent edits
-  //     (r14) — dropping a TRUE overpay is the only leak-free rule.
-  //
-  // min(leftover, budget) splits a bucket that holds BOTH a credit remnant AND a
-  // genuine occupied-overpay: only the credit-origin € is preserved, the overpay
-  // € drops. Without the per-amount cap a single credit rescued the whole
-  // contaminated bucket → the occupied-overpay euro showed on owner credit AND
-  // tenant rent.
-  let dropped = 0;
+  // Each property bucket's UNPLACED untagged (and orphan) remainder is kept, whole, as ONE zero-amount
+  // source:'credit' row of the bucket's apartment (payments preserved), mirroring
+  // _removeRepairCharges / removeExpense, so the owner's recorded money survives on EVERY surface
+  // (ledger/statement/dashboard all count a credit's payments). amount=0 makes it leak-free: it
+  // adds PAID, never owed, and the read-side credit branch is never stale-dropped.
+  // Until ORDER OV3A a deliberate edit DROPPED the part of it whose share was re-billed to a tenant
+  // this run (min(leftover, droppable), "a double count against the tenant rent"), and only the
+  // tenancy doors preserved it: recorded money vanished from every row and every screen. The
+  // landlord decided (13/12/2026) that money an owner paid is never dropped: it stays his.
+  // The tagged rests Pass 0 kept apart for a bucket that holds such cash join that ONE row (each
+  // part still itself); with no untagged leftover they still share one row of the bucket.
   let preserved = 0;
+  const creditOf = (k: string, payments: any[]) =>
+    omeArr.push({
+      expenseId: repairIdStr,
+      term,
+      amount: 0,
+      propertyId: k === OWNER_KEY ? null : k,
+      source: 'credit',
+      description: 'Repair credit (κατάλοιπο καταβολής): ' + repairIdStr,
+      payments,
+      paid: true,
+      paidDate: new Date()
+    });
   for (const [k, left] of leftoverByProp) {
     if (left <= 0.005) continue;
-    // preserveOverpayAsCredit (tenancy-triggered re-distribution): the
-    // "droppable overpay" classification assumes the re-billed tenant share is
-    // already covered by the owner's cash, so dropping avoids a double-count.
-    // On an AUTOMATIC tenancy flip that assumption is unsafe — the new tenant
-    // charge is UNPAID, so the owner's recorded payment is genuine surplus that
-    // must survive as a refundable credit, not vanish. Force the whole leftover
-    // into the preserve branch (dropBudget 0) in that mode.
-    const dropBudget = preserveOverpayAsCredit
-      ? 0
-      : droppableByProp.get(k) || 0;
-    const toDrop = Math.min(_round(left), _round(dropBudget));
-    const toPreserve = _round(left - toDrop);
+    const toPreserve = _round(left);
     if (toPreserve > 0.005) {
-      omeArr.push({
-        expenseId: repairIdStr,
-        term,
-        amount: 0,
-        propertyId: k === OWNER_KEY ? null : k,
-        source: 'credit',
-        description: 'Repair credit (κατάλοιπο καταβολής): ' + repairIdStr,
-        payments: [mkPoolPayment(toPreserve)],
-        paid: true,
-        paidDate: new Date()
-      });
+      creditOf(k, [mkPoolPayment(toPreserve), ...(_sharedRests.get(k) || [])]);
+      _sharedRests.delete(k);
       preserved = _round(preserved + toPreserve);
     }
-    if (toDrop > 0.005) dropped = _round(dropped + toDrop);
   }
-  // Fold in any re-billed occupied-overpay Pass-0 dropped (same policy, earlier
-  // stage) so the drop log reflects the TOTAL dropped this run.
-  if (_passZeroDropped > 0.005) dropped = _round(dropped + _passZeroDropped);
+  for (const [k, rests] of _sharedRests) if (rests.length) creditOf(k, rests);
   if (preserved > 0.005) {
     logger.info(
       `repair ${repairIdStr} term ${term}: preserved ${preserved} of recorded owner καταβολή as a source:'credit' remnant (liability removed/shrunk by un-cancel or chargeOwnerWhenVacant flip — recorded money must survive).`
-    );
-  }
-  if (dropped > 0.005) {
-    logger.warn(
-      `repair ${repairIdStr} term ${term}: owner overpayment of ${dropped} exceeds the current owner liability after a charge transition; surplus dropped (no owner carry-forward ledger — matches payOwner auto-mode surplus handling).`
     );
   }
 }
@@ -6479,19 +6423,11 @@ export async function _distributeRepairCharge(
   building: any,
   repair: any,
   realmId: string,
-  // PRESERVE-OVERPAY mode (Step-7 round-2 high). Normally, when an occupied
-  // unit's repair share is re-billed to the tenant, a recorded owner καταβολή
-  // on the old repair-vacant row is DROPPED as a presumed overpay (avoids the
-  // owner-credit + tenant-rent double-count when the landlord DELIBERATELY edits
-  // the repair). But when this writer is re-fired AUTOMATICALLY by a tenancy
-  // change (redistributeRepairsForProperties), silently destroying the owner's
-  // recorded money is wrong — the expense path (reattachPaidOrphans) preserves
-  // the identical case as a settled credit remnant. With this flag set, the
-  // leftover owner payment is PRESERVED as a source:'credit' row instead of
-  // dropped, so the owner's recorded cash survives on every surface as a
-  // refundable credit. Default false → the edit path keeps its existing,
-  // multi-round-stabilised drop behaviour untouched.
-  preserveOverpayAsCredit = false
+  // Was the PRESERVE-OVERPAY switch: the tenancy doors (redistributeRepairsForProperties) passed
+  // true so a stranded owner καταβολή survived as a credit, a deliberate edit dropped it. Since
+  // ORDER OV3A nothing is dropped on any door, so it changes nothing; kept so the callers' calls
+  // stay as they are.
+  _preserveOverpayAsCredit = false
 ): Promise<{ skipped?: 'equal-frozen' } | void> {
   // Cancelled repairs must not retain monthly charges. Wipe any prior
   // distribution for this repair and bail out before re-creating.
@@ -6640,14 +6576,16 @@ export async function _distributeRepairCharge(
   // double-count, r2 overpay, r3 owners→tenants→owners). The robust model:
   //   1. POOL = the single total of all recorded payments for this repair
   //      across BOTH sources (the owner has paid €X toward this repair, full
-  //      stop), captured BEFORE any strip, with one payment template for
-  //      date/type/reference provenance.
+  //      stop), captured BEFORE any strip, each payment with its whole
+  //      identity; ONE payment template (the first untagged or orphan payment)
+  //      dates the parts the untagged passes write.
   //   2. STRIP every owner-side row (both sources, all terms) up front.
   //   3. REBUILD the fresh liability rows with ZERO payments.
   //   4. APPLY the pool across the rebuilt rows capped per-row (paid never
   //      exceeds amount → owed===paid per row, no negative outstanding, no
-  //      vanish); any remainder → ONE settled-remnant 'repair' row (amount ===
-  //      remainder). Invariant to the number of transitions.
+  //      vanish); any remainder → a zero-amount 'credit' row (nothing is
+  //      dropped). The result depends only on the rows captured in step 1; a
+  //      'credit' row from an earlier run is not among them and stays as it is.
   let paymentTemplate: any = null;
   // A bare manual paid flag (set via setOwnerExpensePaid: paid:true with EMPTY
   // payments[]) is ALSO recorded settlement state that must survive a rebuild —
@@ -6668,26 +6606,6 @@ export async function _distributeRepairCharge(
     e.propertyId ? String(e.propertyId) : OWNER_KEY;
   const paidByProp = new Map<string, number>();
   const flagByProp = new Map<string, { amount: number; date: any }>();
-  // Per-bucket DROPPABLE €: the part of a bucket's unabsorbable leftover that is
-  // a GENUINE overpay — owner cash whose repair share this run was re-billed to
-  // an OCCUPIED tenant's rent. Preserving it would DOUBLE-COUNT the same euro on
-  // owner credit AND tenant rent (Step-7 re-review confirmed via the real
-  // writer), so it is dropped. Everything ELSE in a leftover (share went to
-  // flag-off-vacant Αχρέωτα → billed to nobody, or the owner-portion simply
-  // shrank / a cancel-time credit) is recorded owner money with no tenant twin →
-  // PRESERVED as a source:'credit' row. So: preserve = leftover − min(leftover,
-  // droppable). Populated in the unit loop (each occupied unit's re-billed share
-  // is attributed to the bucket that actually holds that owner's cash — its own
-  // property bucket if it has captured cash, else the building-wide owner-portion
-  // bucket — so one rebill is never charged to two buckets, and no cross-owner
-  // bucket is touched). The owner-only early-return path bills no tenant, so it
-  // passes an EMPTY map (nothing droppable → owner-portion shrink fully
-  // preserved). This is the inverse of, and supersedes, the earlier origin-based
-  // preserve flag: keying on the transition DESTINATION (occupied-tenant vs
-  // Αχρέωτα) is what distinguishes a double-count overpay from preserved money,
-  // and it also covers the owners→split-on-vacant-flag-off case (Step-7 finding
-  // 4) that an origin flag missed.
-  const droppableByProp = new Map<string, number>();
   // 'credit' rows are SACRED and INERT: a credit (created by _removeRepairCharges
   // on cancel, removeExpense on delete, or this function's own leftover-preserve
   // stage) carries recorded owner money that has NO live liability. It is
@@ -6710,14 +6628,15 @@ export async function _distributeRepairCharge(
     (e.source === 'repair' || e.source === 'repair-vacant') &&
     e.expenseId &&
     String(e.expenseId) === repairIdStr;
-  // Captured payment OBJECTS per bucket, preserving each payment's ownerKey tag.
-  // Consumed ONLY by the tag-aware Pass-0 in _applyRepairPaymentPool, which
-  // re-attributes a TAGGED payment to the per-unit row whose owner matches its
-  // tag BEFORE the (unchanged) bucket-keyed passes run on the untagged remainder.
+  // Captured payment OBJECTS per bucket, each with its WHOLE identity (ownerKey tag, txnId, date,
+  // type, reference, description) and the source of the row it sat on. Consumed ONLY by the
+  // tag-aware Pass-0 in _applyRepairPaymentPool, which writes a TAGGED payment back as itself,
+  // on its payer's rows, BEFORE the (unchanged) bucket-keyed passes run on the untagged remainder.
   // This is what carries a multi-owner building-wide lump's tagged καταβολές onto
   // the per-unit rows on migration (ΟΔΟΣ ΖΗΤΑ €274 across 3 owners) — the
   // '__owner__'→per-unit crossing the old bucket-only Pass-2 could not make.
   const paymentsByProp = new Map<string, any[]>();
+  const isOrphanTag = _isOrphanTagOf(building);
   for (const e of ((building as any).ownerMonthlyExpenses || []) as any[]) {
     if (isRepairOwnerRow(e)) {
       const k = propKeyOf(e);
@@ -6734,18 +6653,18 @@ export async function _distributeRepairCharge(
             type: p.type || 'transfer',
             reference: p.reference || '',
             description: p.description || '',
-            ownerKey: p.ownerKey || null
+            ownerKey: p.ownerKey || null,
+            txnId: p.txnId || null,
+            rowSource: e.source
           });
           paymentsByProp.set(k, lst);
-          if (!paymentTemplate) paymentTemplate = p;
+          // the template is for the parts Pass 1, Pass 2 and the tail write (the untagged cash and
+          // the orphans): a tagged payment is written back as itself, and lending its identity to
+          // that cash made a second identical re-pour re-date it
+          if (!paymentTemplate && (!p.ownerKey || isOrphanTag(String(p.ownerKey))))
+            paymentTemplate = p;
         }
       }
-      // (droppableByProp — the genuine-overpay portion of each bucket's leftover
-      // — is computed in the unit loop below from the transition DESTINATION, not
-      // here from the row's origin: a leftover euro is a double-count overpay only
-      // if its share was re-billed to an OCCUPIED tenant this run. That is the
-      // exact discriminator; an origin flag could not distinguish a flag-off
-      // Αχρέωτα drop, billed to nobody, which must be PRESERVED.)
       if (rowPaidSum <= 0.005 && e.paid === true) {
         const prev = flagByProp.get(k);
         flagByProp.set(k, {
@@ -6763,10 +6682,10 @@ export async function _distributeRepairCharge(
     description: paymentTemplate?.description || ''
   });
 
-  // Strip ALL prior owner-side rows for this repair (all sources incl. a
-  // cancel-time 'credit' remnant, all terms) up front. Payments are preserved
-  // in paidByProp/flagByProp above and re-applied after rebuild — so an
-  // un-cancel re-absorbs the credit's καταβολές instead of orphaning them.
+  // Strip ALL prior 'repair'/'repair-vacant' rows for this repair (all terms) up
+  // front. Their payments are captured above and re-applied after the rebuild.
+  // A 'credit' row is neither captured nor stripped (isRepairOwnerRow): a
+  // cancel-time credit survives an un-cancel as it is.
   const ownerToRemove = ((building as any).ownerMonthlyExpenses || []).filter(
     (e: any) => isRepairOwnerRow(e)
   );
@@ -6862,9 +6781,7 @@ export async function _distributeRepairCharge(
       paidByProp,
       paymentsByProp,
       flagByProp,
-      mkPoolPayment,
-      droppableByProp,
-      preserveOverpayAsCredit
+      mkPoolPayment
     );
     building.updatedDate = new Date();
     await _saveBuildingWithVersionCheck(building);
@@ -7008,17 +6925,6 @@ export async function _distributeRepairCharge(
           description: `Repair: ${repair.title}`,
           repairId: repairIdStr
         });
-        // This unit's share is now the TENANT's (rent monthlyCharge). Any owner
-        // καταβολή captured for it is a genuine overpay → its leftover must DROP,
-        // not preserve (else the same euro lands on owner credit AND tenant rent
-        // — Step-7 re-review double-count). Attribute the re-billed € to the
-        // bucket that holds that owner's cash: the unit's OWN bucket if it had a
-        // captured repair-vacant payment, else the building-wide owner-portion
-        // bucket (__owner__) which a reclassified owners→tenants repair paid into.
-        const dk = paidByProp.has(String(unit.propertyId))
-          ? String(unit.propertyId)
-          : OWNER_KEY;
-        droppableByProp.set(dk, _round((droppableByProp.get(dk) || 0) + share));
       } else if (
         ownerOccupiedForRepair.has(String(unit.propertyId)) ||
         repair.chargeOwnerWhenVacant
@@ -7060,8 +6966,9 @@ export async function _distributeRepairCharge(
 
   // Apply the single recorded-payment pool across ALL freshly-rebuilt owner
   // rows for this repair (owner-portion + per-vacant-unit), capped per row,
-  // remainder → one settled remnant. One pool, one distribution — invariant to
-  // however many reclassify/occupancy/term transitions preceded this run.
+  // remainder → a 'credit' row. One pool, one distribution per run: the same
+  // captured rows give the same result; an earlier run's 'credit' rows are not
+  // poured again, and cash it wrote without a payer is poured as untagged.
   _applyRepairPaymentPool(
     building,
     repairIdStr,
@@ -7069,9 +6976,7 @@ export async function _distributeRepairCharge(
     paidByProp,
     paymentsByProp,
     flagByProp,
-    mkPoolPayment,
-    droppableByProp,
-    preserveOverpayAsCredit
+    mkPoolPayment
   );
 
   building.updatedDate = new Date();
@@ -7791,8 +7696,8 @@ export async function redistributeRepairsForProperties(
   // because Contract.update IGNORES a freshly-written monthlyCharge on a FROZEN
   // term (it clones the frozen rent verbatim). If we re-distributed a repair
   // whose chargeTerm is frozen, _distributeRepairCharge would STRIP the owner
-  // 'repair-vacant' row (and DROP any recorded owner καταβολή as a presumed
-  // overpay) while the frozen rent never absorbs the share → the euro vanishes
+  // 'repair-vacant' row (its recorded καταβολή kept as a credit) while the
+  // frozen rent never absorbs the share → the share vanishes
   // from BOTH ledgers (vacant→occupied) or double-counts (occupied→vacant: the
   // frozen rent keeps the old charge AND a fresh owner row is created). The
   // repair-EDIT path already refuses a frozen chargeTerm via
@@ -7871,9 +7776,8 @@ export async function redistributeRepairsForProperties(
             (r: any) => String(r._id) === repairId
           );
           if (!repair) break; // repair removed mid-flight
-          // preserveOverpayAsCredit: this is an AUTOMATIC tenancy-triggered
-          // re-distribution, so a stranded owner καταβολή must be kept as a
-          // refundable credit, never silently dropped (Step-7 round-2 high).
+          // (the 4th argument, the old preserve switch, no longer changes anything:
+          // since ORDER OV3A no door drops a stranded owner καταβολή)
           await _distributeRepairCharge(fresh as any, repair, realmId, true);
           break; // success
         } catch (error) {

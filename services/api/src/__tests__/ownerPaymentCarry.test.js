@@ -410,27 +410,25 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
       (r) => r.source === 'repair' && String(r.expenseId) === 'rep3'
     ).payments = [recordedPayment(200)];
     // reclassify to SPLIT 50% tenant → owner retains a €100 liability; the
-    // owner's €100 (of the €200 paid) lands on it; the €100 OVERPAYMENT beyond
-    // the now-smaller owner liability is DROPPED (no owner carry-forward ledger,
-    // matching payOwner auto-mode). The €100 that is still genuinely owed is
-    // preserved — that is the real C2 bug class.
+    // owner's €100 (of the €200 paid) lands on it; the €100 beyond the now-smaller
+    // owner liability stays his as a credit (ORDER OV3A: nothing an owner paid is
+    // dropped — it used to be, "no owner carry-forward ledger").
     repair.chargeableTo = 'split';
     repair.tenantSharePercentage = 50;
     await _distributeRepairCharge(building, repair, 'r1');
-    expect(cashFor(building, 'rep3')).toBe(100); // owed portion preserved; surplus dropped
-    // read side: owed €100, paid €100, outstanding €0 — internally consistent,
-    // no inflated totalPaid, no phantom.
+    expect(cashFor(building, 'rep3')).toBe(200); // the row's 100 + his 100 kept as a credit
+    // read side: owed €100 (not inflated), paid €200 — the €100 liability settled plus
+    // his €100 credit, which every surface counts as paid (a credit adds paid, never owed).
     const { owedByTerm, paidByTerm } = await computeOwnerEksodaByMonth(
       'r1',
       building,
       2026
     );
     expect(owedByTerm.get(T) || 0).toBe(100);
-    expect(paidByTerm.get(T) || 0).toBe(100);
-    expect((owedByTerm.get(T) || 0) - (paidByTerm.get(T) || 0)).toBe(0);
-    // no row carries payments beyond its amount (no over-pay → no inflated total).
+    expect(paidByTerm.get(T) || 0).toBe(200);
+    // no LIVE row carries payments beyond its amount (the credit is amount 0 by design).
     for (const r of building.ownerMonthlyExpenses.filter(
-      (x) => String(x.expenseId) === 'rep3'
+      (x) => String(x.expenseId) === 'rep3' && x.source !== 'credit'
     )) {
       expect(paymentsTotal(r)).toBeLessThanOrEqual(Number(r.amount) + 0.005);
     }
@@ -480,11 +478,11 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     expect((owedByTerm.get(T) || 0) - (paidByTerm.get(T) || 0)).toBe(0);
   });
 
-  it('C2 guard: multi-unit overpay — genuine €40 vacant share preserved, €160 surplus dropped (no inflated total, no phantom)', async () => {
+  it('C2 guard: multi-unit overpay — genuine €40 vacant share settled, €160 kept as his credit (owed not inflated, no live row over-paid)', async () => {
     // p1 vacant (€40 owner share), p2..p5 occupied. Owner paid €200; after
     // reclassify to 100% tenant only p1's €40 stays owner-borne. The €160 beyond
-    // the (now-smaller) owner liability is an OVERPAYMENT → dropped (no owner
-    // carry-forward ledger). The genuine €40 owed is preserved.
+    // the (now-smaller) owner liability stays his as credits (ORDER OV3A: it used
+    // to be dropped, "no owner carry-forward ledger"). The genuine €40 owed is settled.
     const T = CURRENT_TERM; // active/unfrozen term (was hardcoded past June → rotted)
     TENANTS = ['p2', 'p3', 'p4', 'p5'].map((p) => ({
       _id: `t_${p}`,
@@ -519,20 +517,19 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     repair.chargeableTo = 'tenants';
     repair.tenantSharePercentage = 100;
     await _distributeRepairCharge(building, repair, 'r1');
-    expect(cashFor(building, 'rep5')).toBe(40); // genuine owed preserved; €160 surplus dropped
+    expect(cashFor(building, 'rep5')).toBe(200); // €40 on p1's row + €160 kept as credits (OV3A: nothing dropped)
     const { owedByTerm, paidByTerm } = await computeOwnerEksodaByMonth(
       'r1',
       building,
       2026
     );
-    // owed is the genuine vacant share (p1 €40); paid === owed (no surplus, no
-    // inflated total, outstanding 0).
+    // owed is the genuine vacant share (p1 €40); paid €200 = that €40 + his €160
+    // credits (a credit adds paid, never owed).
     expect(owedByTerm.get(T) || 0).toBe(40);
-    expect(paidByTerm.get(T) || 0).toBe(40);
-    expect((owedByTerm.get(T) || 0) - (paidByTerm.get(T) || 0)).toBe(0);
-    // no row over-paid → totalPaid can't be inflated on the ledger/statement.
+    expect(paidByTerm.get(T) || 0).toBe(200);
+    // no LIVE row over-paid (a credit is amount 0 by design).
     for (const r of building.ownerMonthlyExpenses.filter(
-      (x) => String(x.expenseId) === 'rep5'
+      (x) => String(x.expenseId) === 'rep5' && x.source !== 'credit'
     )) {
       expect(paymentsTotal(r)).toBeLessThanOrEqual(Number(r.amount) + 0.005);
     }
@@ -1043,17 +1040,13 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     expect(paidOf(p2rv)).toBe(0);
   });
 
-  // DOCUMENTED LIMITATION (user decision, Step-7-r13/r14): moving a repair's
-  // chargeTerm A→B in the SAME edit that the unit becomes occupied at B leaves
-  // the term-A καταβολή with no liability row at B and no same-owner live row to
-  // absorb it. Preserving it required synthetic rows that re-introduced
-  // double-count/over-pay leaks on every adjacent edit shape (r14), so the
-  // chosen design DROPS it (logged) — the same no-owner-carry-forward contract
-  // as payOwner auto-mode and the r11-B4 reclassify case. This shape needs a
-  // chargeTerm-move + simultaneous move-in, which does not occur on the real
-  // data. The test pins the decided behavior (no phantom/over-pay), NOT a
-  // money-preservation claim.
-  it('C2 limitation (r13/r14): chargeTerm-move + move-in drops the orphaned payment cleanly (no phantom owed, no over-pay)', async () => {
+  // Moving a repair's chargeTerm A→B in the SAME edit that the unit becomes occupied at
+  // B leaves the term-A καταβολή with no liability row at B and no same-owner live row
+  // to absorb it. Until ORDER OV3A it was DROPPED (Step-7-r13/r14: synthetic
+  // re-materialised rows had leaked on adjacent edits). Now it is kept, untagged as
+  // it was recorded, as a credit (amount 0) of the repair at its month B on p1 — the
+  // row shape that adds paid and never owed: still no phantom owed, no live row over-paid.
+  it('C2 (r13/r14): chargeTerm-move + move-in keeps the orphaned payment as a credit (no phantom owed, no live row over-paid)', async () => {
     const A = CURRENT_TERM; // was hardcoded past May/June → both frozen after wall-clock advanced
     const B = NEXT_TERM;
     TENANTS = []; // month A: p1 vacant
@@ -1101,18 +1094,25 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
       }
     ];
     await _distributeRepairCharge(building, repair, 'r1');
-    // the orphaned payment is DROPPED (accepted limitation) — crucially NO
-    // phantom owed row survives and NO row is over-paid (the leak-free property).
+    // the orphaned payment is KEPT — and NO phantom owed row survives and NO live
+    // row is over-paid (the leak-free property).
     const { owedByTerm, paidByTerm } = await computeOwnerEksodaByMonth(
       'r1',
       building,
       2026
     );
-    expect(paidByTerm.get(A) || 0).toBe(0); // dropped, not preserved (by design)
+    expect(paidByTerm.get(A) || 0).toBe(0); // nothing left at term A
     expect(owedByTerm.get(A) || 0).toBe(0); // and NO phantom owed at term A
-    // no owner row over-paid anywhere (no negative outstanding / inflated total).
+    expect(cashFor(building, 'repTermMove')).toBe(100);
+    const credit = building.ownerMonthlyExpenses.filter(
+      (x) => String(x.expenseId) === 'repTermMove' && x.source === 'credit'
+    );
+    expect(credit.map((x) => [x.propertyId, Number(x.term), x.amount, paymentsTotal(x)])).toEqual([
+      ['p1', B, 0, 100]
+    ]);
+    // no live owner row over-paid anywhere (no negative outstanding / inflated total).
     for (const r of building.ownerMonthlyExpenses.filter(
-      (x) => String(x.expenseId) === 'repTermMove'
+      (x) => String(x.expenseId) === 'repTermMove' && x.source !== 'credit'
     )) {
       const paid = (r.payments || []).reduce(
         (s, p) => s + (Number(p.amount) || 0),
@@ -1744,15 +1744,12 @@ describe('repair owner-portion per-unit split + per-owner attribution (end-to-en
     expect(z.totalPaid).toBeCloseTo(100, 1); // her full cash stays hers
   });
 
-  it('PASS-0 DROP: a TAGGED owner overpay whose unit became OCCUPIED (share re-billed to tenant) DROPS, is NOT preserved as a credit (no owner-credit + tenant-rent double count)', async () => {
-    // Step-7 conservation + no-regression reviewers (2 independent) confirmed,
-    // and the real-data dry-run reproduced (Βουλιαγμένης 30 "preserved 70",
-    // Λεωφ. Αλεξάνδρας 35 "preserved 76"): Pass-0 preserved a re-billed
-    // occupied-overpay as a source:'credit' row, defeating droppableByProp +
-    // the preserveOverpayAsCredit=false (manual-edit) contract. The re-billed
-    // euro then funded the repair TWICE (owner credit AND tenant rent). The fix
-    // makes Pass-0 obey the same drop-vs-preserve rule the untagged leftover
-    // tail uses. This test is the guard.
+  it('PASS-0 KEEP: a TAGGED owner payment whose unit became OCCUPIED (share re-billed to tenant) stays HIS as a credit on that unit, on a deliberate edit too (ORDER OV3A: no longer dropped)', async () => {
+    // Until ORDER OV3A this was the PASS-0 DROP guard: on a manual edit the
+    // re-billed occupied-overpay was DROPPED ("no owner-credit + tenant-rent double
+    // count", Step-7 / Βουλιαγμένης 30). The landlord decided (13/12/2026) that money
+    // an owner paid is never dropped: it stays his, as a credit on the apartment he
+    // paid it on, whatever the door.
     const A = { memberId: 'mA', name: 'ΚΑΠΠΑ', taxId: '999000018', percentage: 100 };
     const T = CURRENT_TERM;
     // 2 units, both owned 100% by A. Repair billed to TENANTS (share 100%),
@@ -1783,7 +1780,7 @@ describe('repair owner-portion per-unit split + per-owner attribution (end-to-en
 
     // Now u1 becomes OCCUPIED; landlord re-fires the writer via a manual edit
     // (preserveOverpayAsCredit defaults false). u1's share is re-billed to the
-    // tenant (monthlyCharge); A's €100 for u1 is a genuine overpay that must DROP.
+    // tenant (monthlyCharge); A's €100 for u1 has no row of hers left to sit on.
     TENANTS = [
       { _id: 't1', beginDate: '2020-01-01', endDate: '2030-01-01',
         properties: [{ propertyId: 'u1', entryDate: '2020-01-01' }] }
@@ -1796,28 +1793,24 @@ describe('repair owner-portion per-unit split + per-owner attribution (end-to-en
     expect(u1Charge).toBeTruthy();
     expect(u1Charge.amount).toBeCloseTo(100, 1);
 
-    // THE GUARD: A's owner-side recorded cash for this repair is now €100 (the u2
-    // repair-vacant share she still owns), NOT €200. The €100 for the now-tenant-
-    // billed u1 was DROPPED — NOT resurrected as a source:'credit' row.
-    expect(cashFor(building, 'rDrop')).toBeCloseTo(100, 1);
+    // THE GUARD: A's €100 for u2 stays on u2's row; her €100 for the now-tenant-
+    // billed u1 is kept as HER credit on u1, with its tag — nothing dropped.
+    expect(cashFor(building, 'rDrop')).toBeCloseTo(200, 1);
     const anyCredit = building.ownerMonthlyExpenses.filter((r) => r.source === 'credit');
-    const creditCash = anyCredit.reduce((x, r) => x + (r.payments || []).reduce((y, p) => y + p.amount, 0), 0);
-    expect(creditCash).toBeCloseTo(0, 1); // NO preserved credit — the overpay dropped
-    // And the ledger shows A paid €100 (the u2 share), owing €0 there.
+    expect(anyCredit.map((r) => [r.propertyId, (r.payments || []).map((p) => [p.amount, p.ownerKey])])).toEqual([
+      ['u1', [[100, ownerKeyOf(A)]]]
+    ]);
+    // And the ledger shows A paid €200 (u2's share + her credit).
     const map = _aggregateOwners([JSON.parse(JSON.stringify(building))], new Set());
-    expect(_serializeOwnerSummary(map.get(ownerKeyOf(A))).totalPaid).toBeCloseTo(100, 1);
+    expect(_serializeOwnerSummary(map.get(ownerKeyOf(A))).totalPaid).toBeCloseTo(200, 1);
   });
 
-  it('PASS-0 CO-OWNER DROP-BUDGET: a co-owned rebilled unit + one co-owner with GENUINE surplus elsewhere — each co-owner drops ONLY their own rebill share, surplus preserved to the right owner (no €50 cross-owner double-count)', async () => {
-    // Step-7 conservation reviewer, HIGH (regression the FIRST droppable fix
-    // introduced): Pass-0 summed the FULL droppableByProp of every bucket an
-    // owner paid into. A CO-OWNED rebilled unit's droppable is the WHOLE unit's
-    // rebill, shared by its payers — so owner A drained co-owner B's share of
-    // u1's drop budget, DESTROYING A's genuine surplus on u2 AND leaving B's real
-    // rebill overpay to be PRESERVED (a €50 owner-credit + tenant-rent double
-    // count — the b6165824 class). Fix: cap each bucket's drop contribution at
-    // min(bucket droppable, THIS owner's tagged stake in that bucket). The
-    // pristine per-bucket code handled it correctly; this guards the fix.
+  it('PASS-0 CO-OWNERS: a co-owned rebilled unit + one co-owner with surplus elsewhere — each co-owner keeps exactly his own money, as his own credit (ORDER OV3A: no drop, no cross-owner euro)', async () => {
+    // Until ORDER OV3A this was the PASS-0 CO-OWNER DROP-BUDGET guard: on a manual
+    // edit each co-owner's re-billed share was DROPPED, capped by his own stake so
+    // that one owner could not drain another's (Step-7 conservation HIGH). Now
+    // nothing is dropped: each payment that has no room stays its payer's, tagged,
+    // as a credit on the apartment it was paid on — B's €50 is B's, A's are A's.
     const A = { memberId: 'mA', name: 'ΚΑΠΠΑ', taxId: '999000018', percentage: 50 };
     const A2 = { memberId: 'mA', name: 'ΚΑΠΠΑ', taxId: '999000018', percentage: 100 };
     const B = { memberId: 'mB', name: 'ΒΑΣΙΛΗΣ', taxId: '999000092', percentage: 50 };
@@ -1853,28 +1846,35 @@ describe('repair owner-portion per-unit split + per-owner attribution (end-to-en
     expect(cashFor(building, 'rCo')).toBeCloseTo(200, 1);
 
     // u1 becomes OCCUPIED → its €100 share rebills to the tenant. Manual edit
-    // (preserveOverpayAsCredit defaults false) → rebill overpays must DROP.
+    // (preserveOverpayAsCredit defaults false).
     TENANTS = [
       { _id: 't1', beginDate: '2020-01-01', endDate: '2030-01-01',
         properties: [{ propertyId: 'u1', entryDate: '2020-01-01' }] }
     ];
     await _distributeRepairCharge(building, repair, 'rCo');
 
-    // CORRECT (pristine) outcome: u1's €100 rebill (A€50 + B€50) DROPS; A's €70
-    // genuine u2 surplus is PRESERVED as A's tagged credit. NOT: A loses €50 of
-    // surplus while B's €50 rebill is preserved (the buggy cross-owner split).
+    // A's €100 on u2 fills u2's €30 row, €70 stays HER credit on u2; A's and B's €50
+    // of the rebilled u1 have no row left (A's u2 row is full): each stays its payer's
+    // credit on u1. Nothing dropped, every credit euro tagged with its payer.
     const credits = building.ownerMonthlyExpenses.filter((r) => r.source === 'credit');
     const creditCash = credits.reduce((x, r) => x + (r.payments || []).reduce((y, p) => y + p.amount, 0), 0);
-    expect(creditCash).toBeCloseTo(70, 1); // ONLY A's genuine €70 surplus preserved
-    // every preserved credit euro is tagged to A (NOT B — B's €50 was a rebill, dropped)
-    expect(credits.every((r) => (r.payments || []).every((p) => p.ownerKey === ownerKeyOf(A2)))).toBe(true);
-    // recorded cash for the repair = A's €30 on-row + €70 credit = €100 (B's €50 + A's €50 u1-rebill dropped)
-    expect(cashFor(building, 'rCo')).toBeCloseTo(100, 1);
-    // ledger: A paid €100 (30 on u2 + 70 credit); B paid €0 (rebill dropped, no phantom credit)
+    expect(creditCash).toBeCloseTo(170, 1);
+    expect(
+      credits.flatMap((r) => (r.payments || []).map((p) => [r.propertyId, p.amount, p.ownerKey])).sort()
+    ).toEqual(
+      [
+        ['u1', 50, ownerKeyOf(A)],
+        ['u1', 50, ownerKeyOf(B)],
+        ['u2', 70, ownerKeyOf(A2)]
+      ].sort()
+    );
+    // recorded cash for the repair = all €200 (A's €30 on-row + €70 + €50 credits, B's €50 credit)
+    expect(cashFor(building, 'rCo')).toBeCloseTo(200, 1);
+    // ledger: A paid €150 (30 on u2 + 70 + 50 credits); B paid €50 (his own credit, no one else's)
     const map = _aggregateOwners([JSON.parse(JSON.stringify(building))], new Set());
-    expect(_serializeOwnerSummary(map.get(ownerKeyOf(A2))).totalPaid).toBeCloseTo(100, 1);
+    expect(_serializeOwnerSummary(map.get(ownerKeyOf(A2))).totalPaid).toBeCloseTo(150, 1);
     const bAgg = map.get(ownerKeyOf(B));
-    expect(bAgg ? _serializeOwnerSummary(bAgg).totalPaid : 0).toBeCloseTo(0, 1);
+    expect(bAgg ? _serializeOwnerSummary(bAgg).totalPaid : 0).toBeCloseTo(50, 1);
   });
 
   it('PASS-0 PRESERVE (auto tenancy path): the SAME occupied-overpay is PRESERVED as a tag-scoped credit when preserveOverpayAsCredit=true (tenant charge is unpaid → owner cash must survive)', async () => {
