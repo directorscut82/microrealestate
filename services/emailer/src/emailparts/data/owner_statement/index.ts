@@ -99,9 +99,11 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     history.charges,
     statement.charges
   );
-  // «Υπόλοιπο πληρωτέο» is never below 0 here (an owner in credit has no approved wording), and
+  // «Υπόλοιπο πληρωτέο» is what the buildings that owe ask for (never below 0: a building in credit is
+  // named apart, «Πιστωτικό υπόλοιπο», and never pays another's debt), and
   // its row is added whenever it differs from the figure the e-mail would otherwise end with.
-  const payable = balance ? Math.max(0, balance.payable) : 0;
+  const payable = balance ? balance.payable : 0;
+  const credit = balance ? balance.credit : 0;
   const lastFigure = statement.totals.paid
     ? statement.totals.outstanding
     : statement.totals.amount;
@@ -126,6 +128,7 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     previousBalance: balance ? balance.previous : 0,
     payable,
     showPayable,
+    credit,
     period: termParam,
     today: moment().format('DD/MM/YYYY')
   };

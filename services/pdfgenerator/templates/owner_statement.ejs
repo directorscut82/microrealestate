@@ -33,14 +33,26 @@
 										<tbody class="statement-lines">
 											<%- include('partials/invoicebody.ejs', { rent: rent, omitHeadingRow: true }) %>
 										</tbody>
+										<%# One closing block per building when the page holds two or more (each its own <tbody>, the
+										    building's name first); the signature is the last block's last row. -%>
+										<% var blocks = rent.buildingBlocks || [{ total: rent.total }]; -%>
+										<% blocks.forEach(function(block, b) { -%>
 										<tbody class="statement-closing">
-											<%- include('partials/invoicetotal.ejs', { rent: rent }) %>
+											<% if (blocks.length > 1) { -%>
+											<tr class="statement-building">
+												<td colspan="4"><div class="statement-building-name"><%= block.buildingName %></div></td>
+											</tr>
+											<% } -%>
+											<%- include('partials/invoicetotal.ejs', { rent: { vats: rent.vats, total: block.total } }) %>
+											<% if (b === blocks.length - 1) { -%>
 											<tr>
 												<td colspan="4" class="statement-signature">
 													<%- include('partials/footer.ejs') %>
 												</td>
 											</tr>
+											<% } -%>
 										</tbody>
+										<% }); -%>
 									</table>
 								</div>
 			</div>

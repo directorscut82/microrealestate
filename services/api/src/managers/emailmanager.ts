@@ -425,12 +425,14 @@ export async function sendOwnerSms(req: Req, res: Res) {
           [],
           occupiedKeys
         );
-        // never below 0: an owner in credit has no approved wording
-        const payable = Math.max(
-          0,
-          OwnerStatement.ownerStatementBalance(history.charges, statement.charges)
-            ?.payable ?? 0
+        // what the buildings that owe ask for (never below 0), and the credit of the ones that do not:
+        // one account per building, so a credit in one never pays another's debt
+        const balance = OwnerStatement.ownerStatementBalance(
+          history.charges,
+          statement.charges
         );
+        const payable = balance?.payable ?? 0;
+        const credit = balance?.credit ?? 0;
         const grossAmount = Number(statement.totals.amount) || 0;
         // Κοινόχρηστα + Επισκευές already sum to the gross ΣΥΝΟΛΟ (koinoSum is
         // defined as totals.amount − repairSum), so these two are the summing
@@ -455,7 +457,9 @@ export async function sendOwnerSms(req: Req, res: Res) {
           Math.abs(payable - grossAmount) > 0.005
             ? ` — Υπόλοιπο πληρωτέο: ${fmt(payable)}`
             : '';
-        const text = `Ειδοποίηση πληρωμής ${termLabel} - ${statement.owner.name}${breakdown}${owedClause}`;
+        const creditClause =
+          credit > 0.005 ? ` — Πιστωτικό υπόλοιπο: ${fmt(credit)}` : '';
+        const text = `Ειδοποίηση πληρωμής ${termLabel} - ${statement.owner.name}${breakdown}${owedClause}${creditClause}`;
 
         const response = await axios.post(
           `${EMAILER_URL}/sms`,

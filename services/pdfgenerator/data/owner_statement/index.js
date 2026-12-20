@@ -166,7 +166,14 @@ export async function get(params) {
     .sort((a, b) => a - b)
     .map((term) => {
       const items = byTerm.get(term);
-      const buildingCharges = items.map((c) => ({
+      // one block per building (common): with two or more, the building's name is printed above its
+      // first line and above its closing block; with one, the page is as it always was
+      const blocks = OwnerStatement.ownerStatementBlocks(
+        history.charges,
+        items,
+        term
+      );
+      const buildingCharges = items.map((c, i) => ({
         // 'repair' type → Επισκευή; else the source expense's schema type.
         type: c.expenseType || (c.source === 'expense' ? 'other' : c.source),
         amount: c.amount,
@@ -177,11 +184,16 @@ export async function get(params) {
         coOwners: Array.isArray(c.coOwners) ? c.coOwners : [],
         // Calc-basis equation (item 6) so the statement shows the SAME per-unit
         // breakdown as the on-screen ΧΡΕΩΣΕΙΣ panel.
-        basis: c.basis || null
+        basis: c.basis || null,
+        // a building's lines are consecutive (buildOwnerStatement: building by building, then by month)
+        ...(blocks.length > 1 &&
+        (i === 0 || String(items[i - 1].buildingId) !== String(c.buildingId))
+          ? { buildingHeading: c.buildingName || '' }
+          : {})
       }));
-      // the page's five figures: the SAME computation the e-mail and the SMS name the payable of;
-      // the previous balance is what is still unpaid for the months before this one, as the
-      // «Ιδιοκτήτες» list nets it
+      // the page's five figures over all his buildings, printed when the page has ONE block (then they
+      // are that block's); the previous balance is what is still unpaid for the months before this
+      // one, as the «Ιδιοκτήτες» list nets it. The e-mail and the SMS name the blocks above.
       const page = OwnerStatement.ownerStatementPage(
         history.charges,
         items,
@@ -212,7 +224,23 @@ export async function get(params) {
           // paid): this month's charges plus the previous balance, less what is
           // paid; a month paid in full with nothing owed before it nets to 0.
           newBalance: page.payable
-        }
+        },
+        // two or more buildings: their closing blocks, printed in place of `total` (nothing adds them)
+        ...(blocks.length > 1
+          ? {
+              buildingBlocks: blocks.map((b) => ({
+                buildingName: b.buildingName,
+                total: {
+                  subTotal: b.subTotal,
+                  vat: 0,
+                  balance: b.previous,
+                  invoiceGrandTotal: b.total,
+                  payment: b.paid,
+                  newBalance: b.payable
+                }
+              }))
+            }
+          : {})
       };
     });
 

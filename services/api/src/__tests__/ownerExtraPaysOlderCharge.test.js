@@ -381,6 +381,54 @@ async function answersOf(ownerKey, frozen) {
     )
   };
 }
+// The messages' balance against the frozen code's (order STB, ruling of the lead): STB splits the
+// frozen signed last-page figure into what is payable (the buildings that owe) and what is credit
+// (those that do not), so payable − credit is the frozen payable; `previous` is the frozen one where
+// there is no credit, and payable − Σ outstanding of the chosen months where there is. Every other
+// answer is compared with the frozen code as it is.
+const STB_COUNTS = { creditBalances: 0 };
+function expectAsFrozen(now, before) {
+  const { balances, balanceAll, ...rest } = now;
+  const {
+    balances: frozenBalances,
+    balanceAll: frozenAll,
+    ...frozenRest
+  } = before;
+  expect(rest).toEqual(frozenRest);
+  const pairs = [
+    ...balances.map((b, i) => [
+      b,
+      frozenBalances[i],
+      now.statements[i][0].outstanding
+    ]),
+    [balanceAll, frozenAll, now.all.outstanding]
+  ];
+  expect(pairs).toHaveLength(frozenBalances.length + 1);
+  for (const [b, f, outstanding] of pairs)
+    expectBalanceAsFrozen(b, f, outstanding);
+}
+function expectBalanceAsFrozen(b, f, outstanding) {
+  if (f === null) {
+    expect(b).toBeNull();
+    return;
+  }
+  expect(Math.round((b.payable - b.credit) * 100) / 100).toBe(f.payable);
+  if (b.credit <= 0.005) expect(b.previous).toBe(f.previous);
+  else {
+    STB_COUNTS.creditBalances++;
+    expect(b.previous).toBe(Math.round((b.payable - outstanding) * 100) / 100);
+    // each part on its own, from the last page's blocks: what the buildings that owe ask for, and
+    // what the ones in credit hold (an equal amount added to both would leave the difference as it is)
+    const r = (n) => Math.round(n * 100) / 100;
+    expect(b.payable).toBe(
+      b.blocks.reduce((s, x) => r(s + Math.max(0, x.payable)), 0)
+    );
+    expect(b.credit).toBe(
+      b.blocks.reduce((s, x) => r(s + Math.max(0, -x.payable)), 0)
+    );
+    expect(b.blocks.reduce((s, x) => r(s + x.payable), 0)).toBe(f.payable);
+  }
+}
 
 // ── 1. the landlord's example ──────────────────────────────────────────────────────────
 describe('(a) November 100 unpaid, December 50 with 100 paid, January 30', () => {
@@ -430,19 +478,35 @@ describe('(a) November 100 unpaid, December 50 with 100 paid, January 30', () =>
     const nov = statementOf([NOV]);
     expect(nov.charges.map((c) => c.outstanding)).toEqual([100]);
     expect(nov.totals.outstanding).toBe(100);
-    expect(balanceOf([NOV])).toEqual({ payable: 100, previous: 0 });
+    expect(balanceOf([NOV])).toMatchObject({
+      payable: 100,
+      previous: 0,
+      credit: 0
+    });
   });
 
   it('what the messages name: December alone 50 (previous 50); November + December «Υπόλοιπο οφειλής» 50, payable 50, no previous balance; January 80 (previous 50)', () => {
     expect(statementOf([DEC]).totals.outstanding).toBe(0);
-    expect(balanceOf([DEC])).toEqual({ payable: 50, previous: 50 });
+    expect(balanceOf([DEC])).toMatchObject({
+      payable: 50,
+      previous: 50,
+      credit: 0
+    });
     const both = statementOf([NOV, DEC]);
     expect(both.charges.map((c) => c.outstanding)).toEqual([50, 0]);
     expect(both.totals).toEqual({ amount: 150, paid: 100, outstanding: 50 });
-    expect(balanceOf([NOV, DEC])).toEqual({ payable: 50, previous: 0 });
+    expect(balanceOf([NOV, DEC])).toMatchObject({
+      payable: 50,
+      previous: 0,
+      credit: 0
+    });
     atJan();
     expect(statementOf([JAN]).totals.outstanding).toBe(30);
-    expect(balanceOf([JAN])).toEqual({ payable: 80, previous: 50 });
+    expect(balanceOf([JAN])).toMatchObject({
+      payable: 80,
+      previous: 50,
+      credit: 0
+    });
   });
 
   it('the owners’ export: 2026 November 50, total 50; 2027 earlier years 50, January 30, total 80', async () => {
@@ -491,8 +555,13 @@ describe('what is as it was: (b), (c), (d), (e), at both clocks', () => {
     for (const clock of [atDec, atJan]) {
       clock();
       docs = make();
-      expect(await answersOf(KEY, false)).toEqual(await answersOf(KEY, true));
+      expectAsFrozen(await answersOf(KEY, false), await answersOf(KEY, true));
     }
+  });
+
+  it('order STB: the comparisons above met balances in credit (the credit is named apart)', () => {
+    if (process.env.STB_COUNTS) console.log(JSON.stringify(STB_COUNTS));
+    expect(STB_COUNTS.creditBalances).toBeGreaterThan(0);
   });
 
   it('(c) 19/12/2026: «Οφειλές: 100,00 €» — ΑΛΦΑ’s extra never lowers ΒΗΤΑ; the card of ΒΗΤΑ owes 100', async () => {
@@ -588,13 +657,13 @@ describe('the walk', () => {
       [JAN, 40]
     ]);
     expect((await listOf())[KEY].owed).toBe(80);
-    expect(await answersOf(KEY, false)).toEqual(await answersOf(KEY, true));
+    expectAsFrozen(await answersOf(KEY, false), await answersOf(KEY, true));
   });
 
   it('5b. the repair cut without E’s older line: every figure as before', async () => {
     docs = repairCut({ withOlder: false });
-    expect(await answersOf(KEY_E, false)).toEqual(await answersOf(KEY_E, true));
-    expect(await answersOf(KEY_Z, false)).toEqual(await answersOf(KEY_Z, true));
+    expectAsFrozen(await answersOf(KEY_E, false), await answersOf(KEY_E, true));
+    expectAsFrozen(await answersOf(KEY_Z, false), await answersOf(KEY_Z, true));
   });
 
   it('6. a month to come: an extra on it pays nothing today, and the older line once it has come', async () => {
@@ -673,17 +742,20 @@ describe('a statement with no month requested walks up to the owner’s last mon
         FrozenStatement.ownerStatementPage(frozenHistory.charges, items, m)
       );
       for (const chosen of [[m], [OCT, NOV, DEC].filter((t) => t <= m)]) {
-        expect(
-          OwnerStatement.ownerStatementBalance(
-            history.charges,
-            OwnerStatement.buildOwnerStatement(buildings, KEY, chosen).charges
-          )
-        ).toEqual(
-          FrozenStatement.ownerStatementBalance(
-            frozenHistory.charges,
-            FrozenStatement.buildOwnerStatement(buildings, KEY, chosen).charges
-          )
+        const statement = OwnerStatement.buildOwnerStatement(
+          buildings,
+          KEY,
+          chosen
         );
+        const b = OwnerStatement.ownerStatementBalance(
+          history.charges,
+          statement.charges
+        );
+        const f = FrozenStatement.ownerStatementBalance(
+          frozenHistory.charges,
+          FrozenStatement.buildOwnerStatement(buildings, KEY, chosen).charges
+        );
+        expectBalanceAsFrozen(b, f, statement.totals.outstanding);
       }
     }
   });

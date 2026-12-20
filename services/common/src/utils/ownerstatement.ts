@@ -1097,10 +1097,11 @@ export function ownerOutstandingBefore(
   return sum;
 }
 
-// The five figures of the PDF's page for `term`: «Σύνολο» (`items`, the owner's charges of that
-// month), «Προηγούμενο υπόλοιπο», «Σύνολο πληρωμής», «Καταβληθέν ποσό» and «Υπόλοιπο πληρωτέο».
-// The PDF, the e-mail and the SMS all read THIS, so a message can only name what its attachment asks
-// for. `payable` is negative when the owner is in credit (the page then prints «Πιστωτικό υπόλοιπο»).
+// The five figures of the PDF's page for `term` over ALL his buildings: «Σύνολο» (`items`, the owner's
+// charges of that month), «Προηγούμενο υπόλοιπο», «Σύνολο πληρωμής», «Καταβληθέν ποσό» and «Υπόλοιπο
+// πληρωτέο». The PDF prints them only on a page of ONE building (where they are its one block); a
+// page of two or more prints ownerStatementBlocks, and the e-mail and the SMS name those blocks
+// (ownerStatementBalance). `payable` is negative when the owner is in credit («Πιστωτικό υπόλοιπο»).
 export function ownerStatementPage(
   history: Parameters<typeof ownerOutstandingBefore>[0],
   items: { amount: number; paidAmount: number }[],
@@ -1119,11 +1120,86 @@ export function ownerStatementPage(
   return { subTotal, previous, total, paid, payable: _round(total - paid) };
 }
 
+export interface OwnerStatementBlock {
+  buildingId: string;
+  buildingName: string;
+  subTotal: number;
+  previous: number;
+  total: number;
+  paid: number;
+  payable: number;
+}
+
+// The page for `term` closed building by building: one account per building, never netted, so an
+// extra paid in one building is that building's credit and never pays another's debt. A block per
+// building that has a line among `items` (in the order of the lines), then per building with only a
+// carried balance (in the order it first appears in `history`); a building with neither has none.
+// `previous` is the building's part of ownerOutstandingBefore (the walk is per building), so to the
+// cent, for amounts of whole cents, which is what is stored, Σ previous = ownerOutstandingBefore(history,
+// term) and Σ payable = ownerStatementPage's payable;
+// one building gives one block of ownerStatementPage's five figures. `payable` < 0 is a credit.
+export function ownerStatementBlocks(
+  history: (Parameters<typeof ownerOutstandingBefore>[0][number] & {
+    buildingName?: string;
+  })[],
+  items: {
+    amount: number;
+    paidAmount: number;
+    buildingId?: any;
+    buildingName?: string;
+  }[],
+  term: number
+): OwnerStatementBlock[] {
+  const idOf = (c: { buildingId?: any }) =>
+    c.buildingId == null ? '' : String(c.buildingId);
+  const names = new Map<string, string>();
+  const withLine: string[] = [];
+  for (const c of items) {
+    const b = idOf(c);
+    if (!withLine.includes(b)) withLine.push(b);
+    if (!names.has(b)) names.set(b, String(c.buildingName || ''));
+  }
+  const inHistory: string[] = [];
+  for (const c of history) {
+    const b = idOf(c);
+    if (!inHistory.includes(b)) inHistory.push(b);
+    if (!names.has(b)) names.set(b, String(c.buildingName || ''));
+  }
+  const blockOf = (b: string): OwnerStatementBlock => {
+    const own = items.filter((c) => idOf(c) === b);
+    const subTotal = _round(own.reduce((s, c) => s + c.amount, 0));
+    const paid = _round(own.reduce((s, c) => s + c.paidAmount, 0));
+    const previous = ownerOutstandingBefore(
+      history.filter((c) => idOf(c) === b),
+      term
+    );
+    const total = _round(subTotal + previous);
+    return {
+      buildingId: b,
+      buildingName: names.get(b) || '',
+      subTotal,
+      previous,
+      total,
+      paid,
+      payable: _round(total - paid)
+    };
+  };
+  return [
+    ...withLine.map(blockOf),
+    ...inHistory
+      .filter((b) => !withLine.includes(b))
+      .map(blockOf)
+      .filter((blk) => blk.previous > 0.005)
+  ];
+}
+
 // What a message that goes with the statement of `chosen` (the charges of the chosen months)
-// names: `payable` is the figure the LAST page of that statement ends with, `previous` what of it
-// the chosen months' own «Υπόλοιπο οφειλής» (Σ outstanding) does not explain: what the owner owes for
-// months that are not among the chosen ones, up to the last chosen month. `history` is the owner's
-// charges of EVERY month, as the PDF reads them. Null when nothing was chosen.
+// names, from the blocks of the LAST page of that statement (ownerStatementBlocks): `payable` is what
+// the buildings that owe ask for (each block floored at 0, so a credit in one building never pays
+// another's debt), `credit` what the buildings in credit hold, `previous` what of `payable` the chosen
+// months' own «Υπόλοιπο οφειλής» (Σ outstanding) does not explain: what the owner owes for months
+// that are not among the chosen ones, up to the last chosen month. `history` is the owner's charges of
+// EVERY month, as the PDF reads them. Null when nothing was chosen.
 export function ownerStatementBalance(
   history: Parameters<typeof ownerOutstandingBefore>[0],
   chosen: {
@@ -1131,15 +1207,24 @@ export function ownerStatementBalance(
     amount: number;
     paidAmount: number;
     outstanding: number;
+    buildingId?: any;
+    buildingName?: string;
   }[]
-): { payable: number; previous: number } | null {
+): {
+  payable: number;
+  previous: number;
+  credit: number;
+  blocks: OwnerStatementBlock[];
+} | null {
   if (!chosen.length) return null;
   const last = chosen.reduce((m, c) => Math.max(m, Number(c.term)), -Infinity);
-  const page = ownerStatementPage(
+  const blocks = ownerStatementBlocks(
     history,
     chosen.filter((c) => Number(c.term) === last),
     last
   );
+  const payable = blocks.reduce((s, b) => _round(s + Math.max(0, b.payable)), 0);
+  const credit = blocks.reduce((s, b) => _round(s + Math.max(0, -b.payable)), 0);
   const outstanding = chosen.reduce((s, c) => _round(s + c.outstanding), 0);
-  return { payable: page.payable, previous: _round(page.payable - outstanding) };
+  return { payable, previous: _round(payable - outstanding), credit, blocks };
 }

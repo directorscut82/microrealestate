@@ -75,6 +75,7 @@
   "VAT": "IVA",
   "Previous balance": "Saldo anterior",
   "Balance remaining payable": "Saldo pendiente",
+  "Credit balance": "Saldo a favor",
   "for {{month}}": "para {{month}}",
   "Additional costs": "Costos adicionales",
   "The amount is due before the end of the month.": "El monto debe pagarse antes del fin de mes.",

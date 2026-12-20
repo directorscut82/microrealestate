@@ -232,6 +232,98 @@ describe('the owner statement, as markup', () => {
   );
 });
 
+// order STB: a month of two buildings closes each on its own
+describe('the owner statement of two buildings, as markup', () => {
+  let html;
+  const twoBuildings = () => {
+    const m = month(2026120100, '12_26_99000011');
+    m.buildingCharges = m.buildingCharges.map((c, i) => ({
+      ...c,
+      buildingName: i < 6 ? 'ΟΔΟΣ ΑΛΦΑ 1' : 'ΟΔΟΣ ΒΗΤΑ 2',
+      ...(i === 0 ? { buildingHeading: 'ΟΔΟΣ ΑΛΦΑ 1' } : {}),
+      ...(i === 6 ? { buildingHeading: 'ΟΔΟΣ ΒΗΤΑ 2' } : {})
+    }));
+    const total = (subTotal, balance, payment) => ({
+      subTotal,
+      vat: 0,
+      balance,
+      invoiceGrandTotal: subTotal + balance,
+      payment,
+      newBalance: subTotal + balance - payment
+    });
+    m.buildingBlocks = [
+      { buildingName: 'ΟΔΟΣ ΑΛΦΑ 1', total: total(80, 0, 130) },
+      { buildingName: 'ΟΔΟΣ ΒΗΤΑ 2', total: total(70, 100, 0) }
+    ];
+    return m;
+  };
+  beforeAll(async () => {
+    const mod = await import(
+      '../../../pdfgenerator/src/utils/templatefunctions.js'
+    );
+    const _ = pick(mod, 'default')({ locale: 'el', currency: 'EUR' });
+    html = await ejs.renderFile(
+      path.join(TEMPLATES, 'owner_statement.ejs'),
+      {
+        tenant: {
+          name: 'ΔΟΚΙΜΗ ΑΛΦΑ',
+          isCompany: false,
+          companyInfo: { vatNumber: '999000011' },
+          contacts: [],
+          addresses: [],
+          contract: { lease: { timeRange: 'months' } },
+          rents: [twoBuildings()]
+        },
+        landlord: { hasAddress: false, locale: 'el', currency: 'EUR' },
+        documentActor: {
+          role: 'owner',
+          name: 'ΔΟΚΙΜΗ ΒΗΤΑ',
+          taxId: '999000012',
+          phone: '',
+          email: '',
+          address: null
+        },
+        cssUrl: 'file:///print.css',
+        logoUrl: '',
+        _
+      },
+      { root: TEMPLATES }
+    );
+  });
+  const count = (s, re) => (s.match(re) || []).length;
+  const tbodies = (s) => s.match(/<tbody[\s>][\s\S]*?<\/tbody>/g) || [];
+  it('the lines, then one closing <tbody> per building: the building’s name, then its five lines', () => {
+    const [lines, ...closing] = tbodies(html);
+    expect(closing).toHaveLength(2);
+    expect(count(lines, /class="statement-building"/g)).toBe(2);
+    expect(count(lines, /total-line/g)).toBe(0);
+    closing.forEach((b, i) => {
+      expect(b).toMatch(/^<tbody class="statement-closing">/);
+      expect(count(b, /class="statement-building"/g)).toBe(1);
+      expect(b.indexOf('statement-building')).toBeLessThan(
+        b.indexOf('total-line')
+      );
+      expect(b).toContain(['ΟΔΟΣ ΑΛΦΑ 1', 'ΟΔΟΣ ΒΗΤΑ 2'][i]);
+      expect(count(b, /total-line/g)).toBe(5);
+    });
+    expect(closing[0]).toContain('Πιστωτικό υπόλοιπο');
+    expect(closing[1]).toContain('Υπόλοιπο πληρωτέο');
+  });
+  it('the signature is the last row of the LAST block only', () => {
+    const [, first, last] = tbodies(html);
+    expect(count(html, /class="footer"/g)).toBe(1);
+    expect(first).not.toContain('class="footer"');
+    expect(count(first, /<tr[\s>]/g)).toBe(6);
+    expect(count(last, /<tr[\s>]/g)).toBe(7);
+    expect(last.lastIndexOf('class="statement-signature"')).toBeGreaterThan(
+      last.lastIndexOf('total-line')
+    );
+  });
+  it('the heading rows are not charge lines: the filler still counts the twelve lines (no empty row)', () => {
+    expect(count(tbodies(html)[0], /class="item-row"/g)).toBe(12);
+  });
+});
+
 describe('the stylesheet', () => {
   const css = fs.readFileSync(path.join(TEMPLATES, 'css/print.css'), 'utf8');
   // the declarations of the FIRST rule whose selector list is exactly `selector`

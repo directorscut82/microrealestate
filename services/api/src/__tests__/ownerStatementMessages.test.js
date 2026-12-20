@@ -155,6 +155,14 @@ async function pdfLast(term, ownerKey = KEY) {
     pages: data.tenant.rents.length
   };
 }
+/** What each closing block of the LAST page of the attached PDF ends with (one block: its one total; order STB). */
+async function pdfLastBlocks(term, ownerKey = KEY) {
+  const data = await StatementData.get({ ownerKey, term, realmId: REALM_ID });
+  const page = data.tenant.rents[data.tenant.rents.length - 1];
+  return (page.buildingBlocks || [{ total: page.total }]).map(
+    (b) => b.total.newBalance
+  );
+}
 
 /** The e-mail of `template` as the emailer renders it (nothing is sent). */
 async function mail(template, term, ownerKey = KEY) {
@@ -548,57 +556,63 @@ describe('several chosen months', () => {
 // ── 5. an owner in credit ──────────────────────────────────────────────────────────────
 describe('an owner in credit', () => {
   it.each(DOCUMENTS)(
-    '%s: December paid 150 against 100 and nothing owed before: the PDF prints a credit; the e-mail is as before (its last figure is already 0); the SMS says 0€ is payable',
+    '%s: December paid 150 against 100 and nothing owed before: the PDF prints a credit; the e-mail adds «Πιστωτικό υπόλοιπο» after its rows (its last figure is already 0); the SMS says 0€ is payable and names the credit',
     async (template) => {
       buildings = [building([row(DEC, 100, [cash(150)])])];
       const pdf = await pdfLast(String(DEC));
       expect(pdf.payable).toBe(-50);
       const { data, text, html } = await mail(template, String(DEC));
-      expect(data.payable).toBe(0); // never below 0: a credit has no approved wording
+      expect(data.payable).toBe(0); // never below 0: the credit is named apart (order STB)
+      expect(data.credit).toBe(50);
       expect(textRows(text)).toEqual([
         ['ΔΟΚΙΜΗ ΕΞΟΔΟ', eur(100)],
         ['Σύνολο', eur(100)],
         ['Ήδη καταβλημένα', eur(150)],
-        ['Υπόλοιπο οφειλής', eur(0)]
+        ['Υπόλοιπο οφειλής', eur(0)],
+        ['Πιστωτικό υπόλοιπο', eur(50)]
       ]);
       expect(html).not.toContain('Προηγούμενο');
       expect(html).not.toContain('πληρωτέο');
       expect(await sms(String(DEC))).toEqual({
-        text: 'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (100€) — Υπόλοιπο πληρωτέο: 0€'
+        text: 'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (100€) — Υπόλοιπο πληρωτέο: 0€ — Πιστωτικό υπόλοιπο: 50€'
       });
     }
   );
 
-  it('the credit is larger than what was owed before: still a credit; no rows (the last figure is already 0) and the SMS says 0€', async () => {
+  it('the credit is larger than what was owed before: still a credit; no payable row (the last figure is already 0), the credit named; the SMS says 0€ and the credit', async () => {
     buildings = [building([row(OCT, 100), row(DEC, 100, [cash(300)])])];
     expect((await pdfLast(String(DEC))).payable).toBe(-100);
     const { data, html } = await mail('owner_statement', String(DEC));
     expect(data.payable).toBe(0);
+    expect(data.credit).toBe(100);
     expect(html).not.toContain('Προηγούμενο');
     expect(html).not.toContain('πληρωτέο');
+    expect(html).toContain('Πιστωτικό υπόλοιπο');
     expect((await sms(String(DEC))).text).toBe(
-      'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (100€) — Υπόλοιπο πληρωτέο: 0€'
+      'Ειδοποίηση πληρωμής 12/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (100€) — Υπόλοιπο πληρωτέο: 0€ — Πιστωτικό υπόλοιπο: 100€'
     );
   });
 
   it.each(DOCUMENTS)(
-    '%s: a credit that also pays an earlier month chosen with it: «Υπόλοιπο οφειλής» 0,00 €, no payable row, never a negative figure',
+    '%s: a credit that also pays an earlier month chosen with it: «Υπόλοιπο οφειλής» 0,00 €, no payable row, the credit named, never a negative figure',
     async (template) => {
       buildings = [building([row(NOV, 100), row(DEC, 100, [cash(300)])])];
       const term = `${NOV},${DEC}`;
       expect((await pdfLast(term)).payable).toBe(-100);
       const { data, text, html } = await mail(template, term);
       expect(data.payable).toBe(0);
-      // December's 200 above its worth pays November first (100 left: his credit, not shown)
+      expect(data.credit).toBe(100);
+      // December's 200 above its worth pays November first (100 left: his credit)
       const expected = [
         ['Σύνολο', eur(200)],
         ['Ήδη καταβλημένα', eur(300)],
-        ['Υπόλοιπο οφειλής', eur(0)]
+        ['Υπόλοιπο οφειλής', eur(0)],
+        ['Πιστωτικό υπόλοιπο', eur(100)]
       ];
       expect(summary(textRows(text))).toEqual(expected);
       expect(summary(htmlRows(html))).toEqual(expected);
       expect((await sms(term)).text).toBe(
-        'Ειδοποίηση πληρωμής 11/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (200€) — Υπόλοιπο πληρωτέο: 0€'
+        'Ειδοποίηση πληρωμής 11/2026 - ΔΟΚΙΜΗ ΑΛΦΑ (200€) — Υπόλοιπο πληρωτέο: 0€ — Πιστωτικό υπόλοιπο: 100€'
       );
     }
   );
@@ -770,12 +784,12 @@ describe('OwnerStatement.ownerStatementPage / ownerStatementBalance', () => {
   });
 
   it('the balance of a message is the last page’s payable, and what is left of it after the chosen months’ own outstanding', () => {
-    expect(OwnerStatement.ownerStatementBalance(history, [history[2]])).toEqual(
-      { payable: 275, previous: 200 }
-    );
+    expect(
+      OwnerStatement.ownerStatementBalance(history, [history[2]])
+    ).toMatchObject({ payable: 275, previous: 200, credit: 0 });
     expect(
       OwnerStatement.ownerStatementBalance(history, [history[0], history[2]])
-    ).toEqual({ payable: 275, previous: 100 });
+    ).toMatchObject({ payable: 275, previous: 100, credit: 0 });
   });
 
   it('no chosen charge, no balance', () => {
@@ -988,7 +1002,9 @@ describe('random organisations', () => {
       aboveOwn: 0,
       stale: 0,
       unchosenBetween: 0,
-      settledByUnchosen: 0
+      settledByUnchosen: 0,
+      creditBlock: 0,
+      oppositeSigns: 0
     };
     for (let seed = 1; seed <= 1200; seed++) {
       const org = randomOrg(seed);
@@ -1014,9 +1030,9 @@ describe('random organisations', () => {
             .slice(0, 4);
           term = chosen.length ? chosen.join(',') : String(DEC);
         }
-        let pdf;
+        let blocks;
         try {
-          pdf = await pdfLast(term, ownerKey);
+          blocks = await pdfLastBlocks(term, ownerKey);
         } catch (e) {
           // no charge in the period: neither the PDF nor the e-mail is made, the SMS says so
           expect(String(e.message)).toMatch(/no owner charges|not found/);
@@ -1033,12 +1049,17 @@ describe('random organisations', () => {
           term,
           ownerKey
         );
-        // 1. the e-mail's data: the PDF's figure (never below 0), and the earlier balance as the order defines it
-        const floor = Math.max(0, pdf.payable);
+        // 1. the e-mail's data: what the PDF's last page asks for, building by building (order STB):
+        // the blocks that owe (each floored at 0) and the credit of those that do not, and the earlier
+        // balance as the order defines it
+        const floor = blocks.reduce((s, b) => r2(s + Math.max(0, b)), 0);
+        const credit = blocks.reduce((s, b) => r2(s + Math.max(0, -b)), 0);
+        if (credit > 0.005) seen.creditBlock++;
+        if (blocks.some((b) => b < -0.005) && blocks.some((b) => b > 0.005))
+          seen.oppositeSigns++;
         expect(data.payable).toBe(floor);
-        expect(data.previousBalance).toBe(
-          r2(pdf.payable - data.totals.outstanding)
-        );
+        expect(data.credit).toBe(credit);
+        expect(data.previousBalance).toBe(r2(floor - data.totals.outstanding));
         if (data.totals.paid > data.totals.amount + 0.004) seen.aboveOwn++;
         // 2. the rows: «Προηγούμενο υπόλοιπο» when there is an earlier balance, «Υπόλοιπο πληρωτέο»
         // whenever it differs from the figure the message would otherwise end with
@@ -1052,8 +1073,15 @@ describe('random organisations', () => {
         expect(has('Προηγούμενο υπόλοιπο')).toBe(hasPrev);
         expect(has('Υπόλοιπο πληρωτέο')).toBe(hasPay);
         expect(htmlRows(html)).toEqual(rows);
-        // the e-mail ends with the figure the PDF's last page asks for
-        expect(num(rows[rows.length - 1][1])).toBe(floor);
+        // the e-mail ends with the figure the PDF's last page asks for, then the credit when there is one
+        expect(has('Πιστωτικό υπόλοιπο')).toBe(credit > 0.005);
+        const figureRows = credit > 0.005 ? rows.slice(0, -1) : rows;
+        if (credit > 0.005)
+          expect(rows[rows.length - 1]).toEqual([
+            'Πιστωτικό υπόλοιπο',
+            eur(credit)
+          ]);
+        expect(num(figureRows[figureRows.length - 1][1])).toBe(floor);
         if (hasPrev) {
           seen.rows++;
           expect(
@@ -1082,13 +1110,18 @@ describe('random organisations', () => {
               history.reduce((s, c, i) => (chosen.has(c.term) ? r2(s + walked[i]) : s), 0)
             ).toBe(data.totals.outstanding);
           } else {
-            expect(r2(own + data.previousBalance)).toBe(pdf.payable);
+            expect(r2(own + data.previousBalance)).toBe(floor);
           }
         } else seen.noRows++;
         if (hasPay) {
           seen.payRows++;
-          if (!hasPrev) seen.payRowAlone++;
-          if (pdf.payable < -0.005) seen.creditRow++;
+          if (!hasPrev) {
+            seen.payRowAlone++;
+            // order STB: the earlier balance is never below 0 now (no building nets another), so a
+            // payable row without it is only the chosen months' own face not adding up (no cash)
+            expect(data.totals.paid).toBe(0);
+          }
+          if (credit > 0.005) seen.creditRow++;
           // the payment notice carries the same rows
           if (seen.payRows % 5 === 0) {
             const notice = await mail('owner_rentcall', term, ownerKey);
@@ -1099,8 +1132,14 @@ describe('random organisations', () => {
         } else seen.noPayRow++;
         // 3. the SMS: «— Υπόλοιπο πληρωτέο: N€» whenever the payable (never below 0) differs from the
         // period's amount, also at 0
-        const { text: smsText, error } = await sms(term, ownerKey);
+        const { text: smsAll, error } = await sms(term, ownerKey);
         expect(error).toBeUndefined();
+        // then « — Πιστωτικό υπόλοιπο: Y€» last, when there is a credit
+        const creditClause = ` — Πιστωτικό υπόλοιπο: ${sms0(credit)}`;
+        expect(smsAll.endsWith(creditClause)).toBe(credit > 0.005);
+        const smsText =
+          credit > 0.005 ? smsAll.slice(0, -creditClause.length) : smsAll;
+        expect(smsText).not.toContain('Πιστωτικό');
         const gross = data.totals.amount;
         const clause = Math.abs(floor - gross) > 0.005;
         if (clause) {
@@ -1120,7 +1159,7 @@ describe('random organisations', () => {
         );
         expect(lastSms).not.toBeNull();
         expect(num(lastSms[1])).toBe(floor);
-        if (pdf.payable < -0.005) seen.credit++;
+        if (credit > 0.005) seen.credit++;
         // a vacant row of some month (chosen or not) that the guard drops: a tenant lived there
         const guarded = OwnerStatement.buildOwnerStatement(
           buildings,
@@ -1139,8 +1178,9 @@ describe('random organisations', () => {
     expect(seen.rows).toBeGreaterThan(1000);
     expect(seen.noRows).toBeGreaterThan(300);
     expect(seen.payRows).toBeGreaterThan(1000);
-    // (fewer than before OV2: a chosen month's extra now pays the older chosen months first)
-    expect(seen.payRowAlone).toBeGreaterThan(10);
+    // a payable row without an earlier balance: none in this run since order STB (they came from a
+    // page that netted one building's credit against another's debt); the case left is pinned by
+    // «a chosen month settled by an extra of a month that is not chosen» above
     // a chosen line settled by an extra of a month not chosen: the e-mail's face does not add up
     if (process.env.OV2_COUNTS) console.log(JSON.stringify(seen));
     expect(seen.settledByUnchosen).toBeGreaterThan(0);
@@ -1155,5 +1195,8 @@ describe('random organisations', () => {
     expect(seen.aboveOwn).toBeGreaterThan(50);
     expect(seen.stale).toBeGreaterThan(50);
     expect(seen.unchosenBetween).toBeGreaterThan(300);
+    // order STB: a last page with a building in credit, and one with buildings of opposite signs
+    expect(seen.creditBlock).toBeGreaterThan(15);
+    expect(seen.oppositeSigns).toBeGreaterThan(0);
   }, 300000);
 });

@@ -399,8 +399,32 @@ span.error {
 .page.owner-statement .items tbody.statement-closing {
   break-inside: avoid;
 }
-.page.owner-statement .items tbody.statement-closing tr:nth-last-child(2) td {
+.page.owner-statement .items tbody.statement-closing:last-child tr:nth-last-child(2) td {
   border-bottom: 1pt solid #555;
+}
+/* A page of two or more buildings closes each building on its own: a closing block per building,
+ * each its own unit as above, the signature in the last one only. A block without the signature
+ * ends with its closing line, which carries the bottom rule; the building's name heads the block
+ * and its first line (a heading among the lines is not repeated when they continue). */
+.page.owner-statement .items tbody.statement-closing:not(:last-child) tr:last-child td {
+  border-bottom: 1pt solid #555;
+}
+.page.owner-statement .items tr.statement-building td {
+  border-top: 1pt solid #555;
+  padding-left: 10pt;
+  font-weight: bold;
+}
+.page.owner-statement .items tbody.statement-lines tr.statement-building {
+  break-after: avoid;
+}
+/* A building's name never widens the table (the columns of the auto-layout table are sized from
+ * their cells' contents, and a name is data of any length, an unbroken run of letters included):
+ * the name adds no width to its cell's content (width 0), then takes the whole row and wraps in it,
+ * breaking a long word anywhere. */
+.page.owner-statement .items .statement-building-name {
+  width: 0;
+  min-width: 100%;
+  overflow-wrap: anywhere;
 }
 .page.owner-statement .items td.statement-signature {
   border: none;

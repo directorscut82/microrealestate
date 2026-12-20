@@ -148,6 +148,12 @@ function formatBasis(basis) {
     }
   %>
   <% var basisText = formatBasis(charge.basis); %>
+  <%# the owner statement of two or more buildings: the building's name above its first line %>
+  <% if (charge.buildingHeading !== undefined) { %>
+  <tr class="statement-building">
+    <td colspan="4"><div class="statement-building-name"><%= charge.buildingHeading %></div></td>
+  </tr>
+  <% } %>
   <tr class="item-row">
     <td class="description">
       <%= buildingLabel(charge) %><%= coSuffix %>
