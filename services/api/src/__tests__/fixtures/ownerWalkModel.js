@@ -6,7 +6,11 @@
  *
  * For one owner's lines, building by building: step 1, then month by month up to U, oldest first,
  * what a month's lines hold above their worth after step 1 pays his unpaid lines of that building of
- * that month or an earlier one, oldest month first, then in the order given. Nothing is carried.
+ * that month or an earlier one, oldest month first, then in the order given; what is left is carried
+ * to the building's later months, up to U (never to another building; the lines are one owner's).
+ * Lines after U neither give nor receive; a line of a month ≤ U never keeps a remainder below 0
+ * (what step 1 left below 0 is what it holds above its worth). What is left at U is the building's
+ * leftover.
  */
 import { expect } from '@jest/globals';
 import * as FrozenManager from './ownermanager.ov1.ts';
@@ -18,6 +22,7 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 function walk(lines, U) {
   const out = new Array(lines.length).fill(0);
   let met = false;
+  const leftover = new Map();
   const byBuilding = new Map();
   lines.forEach((c, i) => {
     const b = c.buildingId == null ? '' : String(c.buildingId);
@@ -25,16 +30,24 @@ function walk(lines, U) {
     byBuilding.get(b).push(i);
   });
   const termOf = (i) => Number(lines[i].term);
-  for (const idxs of byBuilding.values()) {
+  for (const [building, idxs] of byBuilding) {
     const netted = FrozenStatement.netOwnerChargeOutstanding(idxs.map((i) => lines[i]));
     idxs.forEach((i, j) => (out[i] = netted.get(j) ?? 0));
     const months = [...new Set(idxs.map(termOf).filter((t) => t <= U))].sort((x, y) => x - y);
+    let extra = 0;
     for (const m of months) {
-      let extra = idxs
+      // a remainder below 0 that step 1 left on a line of the month is what it holds above its worth
+      for (const i of idxs) {
+        if (termOf(i) === m && out[i] < 0) {
+          out[i] = 0;
+          met = true;
+        }
+      }
+      extra = idxs
         .filter((i) => termOf(i) === m)
         .reduce(
           (s, i) => r2(s + out[i] - r2((Number(lines[i].amount) || 0) - (Number(lines[i].paidAmount) || 0))),
-          0
+          extra
         );
       const older = idxs.filter((i) => termOf(i) <= m).sort((x, y) => termOf(x) - termOf(y) || x - y);
       for (const i of older) {
@@ -46,15 +59,20 @@ function walk(lines, U) {
         met = true;
       }
     }
+    leftover.set(building, extra);
   }
-  return { remainders: out, met };
+  return { remainders: out, met, leftover };
 }
 
 /** What is still unpaid of each line, walked up to U (array aligned with `lines`). */
 export const walkModel = (lines, U) => walk(lines, U).remainders;
 
-/** Does an extra meet an unpaid line of the same or an older month in the same building, up to U? */
+/** Does an extra meet an unpaid line of the same building, of its own month or (carried) any other, up to
+ *  U, or does the walk lift a remainder that step 1 left below 0 (either moves a figure of the code before)? */
 export const extraMeetsUnpaid = (lines, U) => walk(lines, U).met;
+
+/** What each building (its id, '' for none) holds above all of its debts at U, walked up to U. */
+export const leftoverModel = (lines, U) => walk(lines, U).leftover;
 
 /** Σ of an owner's lines of months ≤ U, walked up to U: his «Οφειλές» with U as today. */
 export const owedModel = (lines, U) =>

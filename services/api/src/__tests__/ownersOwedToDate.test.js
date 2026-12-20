@@ -698,9 +698,10 @@ describe('random buildings, every clock month across a year turn', () => {
         const upToNow = OwnerManager._aggregateOwners(dueOnly, new Set());
         if (lean.some((b) => b.ownerMonthlyExpenses.some((r) => r.term > nowTerm))) withFutureRows++;
 
-        // what the raw rows say, for units with one owner each: per building of his, month by
-        // month, R = max(0, R before) + Σ (amount − cash); he owes Σ max(0, R) (OV2: a row's cash
-        // above its amount pays his older rows of the building first, and is not carried)
+        // what the raw rows say, for units with one owner each: per building of his, B = Σ (amount −
+        // cash) of its rows that have come; he owes Σ over his buildings of max(0, B) (a row's cash above
+        // its amount pays his other rows of the SAME building, carried to its later months; buildings are
+        // never netted against each other)
         const raw = new Map();
         if (!shared) {
           const byOwnerBuilding = new Map();
@@ -722,9 +723,9 @@ describe('random buildings, every clock month across a year turn', () => {
             }
           }
           for (const { name, months } of byOwnerBuilding.values()) {
-            let R = 0;
-            for (const t of [...months.keys()].sort((x, y) => x - y)) R = r2(Math.max(0, R) + months.get(t));
-            raw.get(name).owed = r2(raw.get(name).owed + Math.max(0, R));
+            let B = 0;
+            for (const t of [...months.keys()].sort((x, y) => x - y)) B = r2(B + months.get(t));
+            raw.get(name).owed = r2(raw.get(name).owed + Math.max(0, B));
           }
         }
 

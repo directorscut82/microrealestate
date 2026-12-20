@@ -214,6 +214,9 @@ const htmlRows = (html) =>
     )
   ].map((m) => [m[1], m[2]]);
 const eur = (n) => `${n.toFixed(2).replace('.', ',')}${NBSP}€`;
+// as the message prints an amount of a thousand or more: «1.119,69 €»
+const eurGrouped = (n) =>
+  `${n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+,)/g, '.')}${NBSP}€`;
 // the rows after the charge lines
 const summary = (rows) => rows.filter(([label]) => label !== 'ΔΟΚΙΜΗ ΕΞΟΔΟ');
 
@@ -1079,7 +1082,7 @@ describe('random organisations', () => {
         if (credit > 0.005)
           expect(rows[rows.length - 1]).toEqual([
             'Πιστωτικό υπόλοιπο',
-            eur(credit)
+            eurGrouped(credit)
           ]);
         expect(num(figureRows[figureRows.length - 1][1])).toBe(floor);
         if (hasPrev) {

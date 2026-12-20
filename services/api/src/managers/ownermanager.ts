@@ -1034,7 +1034,8 @@ export function _aggregateOwners(
   // instead of a phantom debt that also leaked into the collectible owed-lines (double-charge
   // path; Step-7 round-4 reader-disagreement finding). Step 2: what a month's lines then hold
   // above their worth pays HIS unpaid lines of the same building of that month or an earlier
-  // one, oldest first (what is left is not carried: his credit, not shown yet). Each owner's
+  // one, oldest first; what is left stays with the building and pays its later months up to
+  // `settleTerm` (his credit there, not shown yet). Each owner's
   // lines are walked alone, so nothing ever masks another owner's debt. Recompute
   // totalOutstanding from the settled per-charge values.
   const settleTerm = upToTerm ?? orgTerm();

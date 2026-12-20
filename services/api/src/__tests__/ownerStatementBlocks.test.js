@@ -234,10 +234,10 @@ describe('ownerStatementBlocks: one block per building', () => {
     expect([buildingId, buildingName]).toEqual(['bcb', BETA]);
   });
 
-  it('(c) January: ΑΛΦΑ 30 · 0 · 30 · 0 · 30, ΒΗΤΑ 0 · 100 · 100 · 0 · 100 (nothing is carried yet)', () => {
+  it('(c) January: ΑΛΦΑ 30 · −50 · −20 · 0 · −20 (December’s credit carried, order CARRY), ΒΗΤΑ 0 · 100 · 100 · 0 · 100', () => {
     buildings = EXAMPLES.c(true);
     expect(blocksOf(JAN).map(five)).toEqual([
-      [ALFA, 30, 0, 30, 0, 30],
+      [ALFA, 30, -50, -20, 0, -20],
       [BETA, 0, 100, 100, 0, 100]
     ]);
   });
@@ -293,7 +293,7 @@ describe('ownerStatementBlocks: one block per building', () => {
     const blocks = blocksOf(DEC);
     expect(blocks.map(five)).toEqual([
       [ALFA, 50, 100, 150, 20, 130],
-      [BETA, 10, 0, 10, 0, 10], // November's extra 130 stays in November (not carried, this order)
+      [BETA, 10, -130, -120, 0, -120], // November's extra 130 is carried into December (order CARRY)
       [GAMMA, 0, 20, 20, 0, 20]
     ]);
     // the three identities
@@ -726,7 +726,14 @@ const MESSAGES = [
     'Σύνολο 30 · Προηγούμενο υπόλοιπο 100 · Υπόλοιπο πληρωτέο 130',
     smsOf('12/2026', ' (30€) — Υπόλοιπο πληρωτέο: 130€')
   ],
-  ['f', false, DEC, 'Σύνολο 100', smsOf('12/2026', ' (100€)')],
+  // order CARRY: November's extra 50 pays December
+  [
+    'f',
+    false,
+    DEC,
+    'Σύνολο 100 · Υπόλοιπο πληρωτέο 50',
+    smsOf('12/2026', ' (100€) — Υπόλοιπο πληρωτέο: 50€')
+  ],
   [
     'a',
     true,
@@ -734,15 +741,28 @@ const MESSAGES = [
     'Σύνολο 30 · Προηγούμενο υπόλοιπο 50 · Υπόλοιπο πληρωτέο 80',
     smsOf('01/2027', ' (30€) — Υπόλοιπο πληρωτέο: 80€')
   ],
-  ['b', true, JAN, 'Σύνολο 30', smsOf('01/2027', ' (30€)')],
+  // order CARRY: December's extra 50 pays January's 30, 20 is left
+  [
+    'b',
+    true,
+    JAN,
+    'Σύνολο 30 · Υπόλοιπο πληρωτέο 0 · Πιστωτικό υπόλοιπο 20',
+    smsOf('01/2027', ' (30€) — Υπόλοιπο πληρωτέο: 0€ — Πιστωτικό υπόλοιπο: 20€')
+  ],
   [
     'c',
     true,
     JAN,
-    'Σύνολο 30 · Προηγούμενο υπόλοιπο 100 · Υπόλοιπο πληρωτέο 130',
-    smsOf('01/2027', ' (30€) — Υπόλοιπο πληρωτέο: 130€')
+    'Σύνολο 30 · Προηγούμενο υπόλοιπο 100 · Υπόλοιπο πληρωτέο 100 · Πιστωτικό υπόλοιπο 20',
+    smsOf('01/2027', ' (30€) — Υπόλοιπο πληρωτέο: 100€ — Πιστωτικό υπόλοιπο: 20€')
   ],
-  ['g', true, JAN, 'Σύνολο 30', smsOf('01/2027', ' (30€)')]
+  [
+    'g',
+    true,
+    JAN,
+    'Σύνολο 30 · Υπόλοιπο πληρωτέο 0 · Πιστωτικό υπόλοιπο 20',
+    smsOf('01/2027', ' (30€) — Υπόλοιπο πληρωτέο: 0€ — Πιστωτικό υπόλοιπο: 20€')
+  ]
 ];
 
 describe.each(MESSAGES)(
@@ -934,7 +954,6 @@ describe('random organisations', () => {
             page.payable
           );
           for (const b of blocks) {
-            expect(b.previous).toBeGreaterThanOrEqual(0);
             expect(b.total).toBe(r2(b.previous + b.subTotal));
             expect(b.payable).toBe(r2(b.total - b.paid));
             const own = items.filter((c) => c.buildingId === b.buildingId);
@@ -942,7 +961,7 @@ describe('random organisations', () => {
             expect(b.paid).toBe(r2(own.reduce((s, c) => s + c.paidAmount, 0)));
             if (!own.length) {
               seen.carriedOnly++;
-              expect(b.previous).toBeGreaterThan(0.005);
+              expect(Math.abs(b.previous)).toBeGreaterThan(0.005);
             }
           }
           expect(new Set(blocks.map((b) => b.buildingId)).size).toBe(

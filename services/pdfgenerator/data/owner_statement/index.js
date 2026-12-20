@@ -192,8 +192,8 @@ export async function get(params) {
           : {})
       }));
       // the page's five figures over all his buildings, printed when the page has ONE block (then they
-      // are that block's); the previous balance is what is still unpaid for the months before this
-      // one, as the «Ιδιοκτήτες» list nets it. The e-mail and the SMS name the blocks above.
+      // are that block's); the previous balance is where the months before this one left him, as the
+      // «Ιδιοκτήτες» list walks them (below 0 when he is ahead). The e-mail and the SMS name the blocks above.
       const page = OwnerStatement.ownerStatementPage(
         history.charges,
         items,

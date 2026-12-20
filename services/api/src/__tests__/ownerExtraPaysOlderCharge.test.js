@@ -12,14 +12,14 @@
  *   1. own obligation first, exactly as before (the credit-row group of netOwnerChargeOutstanding);
  *   2. what a month's lines then hold above their worth pays his unpaid lines of the same building
  *      of that month or an earlier one, oldest month first;
- *   3. what is left at the end of that month is not carried into a later month (his credit: the
- *      next part);
+ *   3. what is left at the end of that month is carried: it pays his unpaid lines of the same
+ *      building of the later months, up to U (order CARRY);
  *   4. never to another building, never to another owner;
  *   5. lines of a month after U neither give nor receive.
  * U is the organisation's month for the list, the page, the card, the window and the export; for the
  * statement's page of month M the walk stops at M−1; for the rows of requested months, at the last
- * one. Σ of the remainders of his lines of months ≤ M, settled up to M, = max(0, R_b(M)), with
- * R_b(m) = max(0, R_b(m−1)) + Σ over his lines of month m in building b of (amount − cash).
+ * one. Σ of the remainders of his lines of months ≤ M, settled up to M, = max(0, B_b(M)), with
+ * B_b(M) = Σ over his lines of months ≤ M in building b of (amount − cash).
  *
  * Every surface is driven through its real function; only the collections are replaced. The code
  * before this order is in fixtures/ownermanager.ov1.ts / ownerstatement.ov1.ts, verbatim: the walk
@@ -545,14 +545,23 @@ describe('(a) November 100 unpaid, December 50 with 100 paid, January 30', () =>
 });
 
 // ── 2. what does not move ──────────────────────────────────────────────────────────────
-describe('what is as it was: (b), (c), (d), (e), at both clocks', () => {
+// (b) and (c) with January's line carry December's extra into January's page and line (order CARRY,
+// a statement of a month to come already walks up to it): see below; without it they are as they were
+const withoutJanuary = (make) => () =>
+  make().map((b) => {
+    const rows = b.ownerMonthlyExpenses.filter((r) => r.term !== JAN);
+    return building(rows, { id: b._id, name: b.name, units: b.units });
+  });
+const caseBWithoutJanuary = withoutJanuary(caseB);
+const caseCWithoutJanuary = withoutJanuary(caseC);
+describe('what is as it was: (b), (c) without January’s line, (d), (e), at both clocks', () => {
   it.each([
-    ['(b) November paid on November', caseB],
-    ['(c) the extra in ΑΛΦΑ, the debt in ΒΗΤΑ', caseC],
-    ['(d) debts in two buildings', caseD],
-    ['(e) a fixed owner amount lowered after payment', caseE]
-  ])('%s: every answer is the code before this order’s', async (_name, make) => {
-    for (const clock of [atDec, atJan]) {
+    ['(b) November paid on November, without January’s line', caseBWithoutJanuary, [atDec, atJan]],
+    ['(c) the extra in ΑΛΦΑ, the debt in ΒΗΤΑ, without January’s line', caseCWithoutJanuary, [atDec, atJan]],
+    ['(d) debts in two buildings', caseD, [atDec, atJan]],
+    ['(e) a fixed owner amount lowered after payment', caseE, [atDec, atJan]]
+  ])('%s: every answer is the code before this order’s', async (_name, make, clocks) => {
+    for (const clock of clocks) {
       clock();
       docs = make();
       expectAsFrozen(await answersOf(KEY, false), await answersOf(KEY, true));
@@ -572,21 +581,21 @@ describe('what is as it was: (b), (c), (d), (e), at both clocks', () => {
     expect(await pagesOf(String(DEC))).toEqual([[DEC, 50, 100, 150, 100, 50]]);
   });
 
-  it('(b) 15/01/2027: «Οφειλές: 30,00 €», the PDF ends «Υπόλοιπο πληρωτέο 30,00 €»', async () => {
+  it('(b) 15/01/2027: December’s extra pays January: «Εξοφλημένα», the PDF 30 · −50 · −20 · 0 · «Πιστωτικό υπόλοιπο 20,00 €» (order CARRY)', async () => {
     atJan();
     docs = caseB();
-    expect((await listOf())[KEY].owed).toBe(30);
-    expect(await pagesOf(String(JAN))).toEqual([[JAN, 30, 0, 30, 0, 30]]);
+    expect((await listOf())[KEY].owed).toBe(0);
+    expect(await pagesOf(String(JAN))).toEqual([[JAN, 30, -50, -20, 0, -20]]);
   });
 });
 
 // ── 3–7. the rule, case by case ────────────────────────────────────────────────────────
 describe('the walk', () => {
-  it('3. not carried: November 50 paid 100, December 100 → owes 100, at both clocks', async () => {
+  it('3. carried: November 50 paid 100, December 100 → owes 50, at both clocks (order CARRY)', async () => {
     docs = [building([row(NOV, 50, [cash(100)]), row(DEC, 100)])];
-    expect((await listOf())[KEY].owed).toBe(100);
+    expect((await listOf())[KEY].owed).toBe(50);
     atJan();
-    expect((await listOf())[KEY].owed).toBe(100);
+    expect((await listOf())[KEY].owed).toBe(50);
   });
 
   it('4. oldest first: September 40, October 40, December 50 paid 120 → September settled, October 10', async () => {
@@ -638,7 +647,7 @@ describe('the walk', () => {
     expect((await listOf())[KEY].owed).toBe(30);
   });
 
-  it('5d. a credit row pays neither a line of another building nor a line of a later month', async () => {
+  it('5d. a credit row pays a line of a later month of its building (order CARRY), never a line of another building', async () => {
     atJan();
     docs = [
       building([
@@ -654,10 +663,9 @@ describe('the walk', () => {
     expect(lines(await pageOf()).map((l) => [l[0], l[3]])).toEqual([
       [DEC, 0],
       [DEC, 40],
-      [JAN, 40]
+      [JAN, 0]
     ]);
-    expect((await listOf())[KEY].owed).toBe(80);
-    expectAsFrozen(await answersOf(KEY, false), await answersOf(KEY, true));
+    expect((await listOf())[KEY].owed).toBe(40);
   });
 
   it('5b. the repair cut without E’s older line: every figure as before', async () => {
@@ -680,12 +688,12 @@ describe('the walk', () => {
     expect(lines(await pageOf()).map((l) => l[3])).toEqual([60, 0]);
   });
 
-  it('6b. a line of a month to come receives nothing today, nor once it has come (no carry)', async () => {
+  it('6b. a line of a month to come receives nothing today, and the carried extra once it has come (order CARRY)', async () => {
     docs = [building([row(DEC, 100, [cash(150)]), row(JAN, 40)])];
     expect(lines(await pageOf()).map((l) => l[3])).toEqual([0, 40]);
     atJan();
-    expect(lines(await pageOf()).map((l) => l[3])).toEqual([0, 40]);
-    expect((await listOf())[KEY].owed).toBe(40);
+    expect(lines(await pageOf()).map((l) => l[3])).toEqual([0, 0]);
+    expect((await listOf())[KEY].owed).toBe(0);
   });
 
   it('6c. a line whose month cannot be read neither gives nor receives', async () => {
@@ -790,13 +798,13 @@ const byBuilding = (charges) => {
   }
   return m;
 };
-/** R_b(M) of the order, over one building's lines: max(0, R(m−1)) + Σ (amount − cash) by month */
+/** B_b(M) of order CARRY, over one building's lines: Σ (amount − cash) of the months ≤ M */
 function runningBalance(lines, M) {
   const months = [...new Set(lines.map((c) => Number(c.term)).filter((t) => t <= M))].sort((x, y) => x - y);
   let R = 0;
   for (const m of months) {
     R = r2(
-      Math.max(0, R) +
+      R +
         lines
           .filter((c) => Number(c.term) === m)
           .reduce((s, c) => r2(s + r2(c.amount - c.paidAmount)), 0)
@@ -876,11 +884,17 @@ describe('random organisations', () => {
         );
         expect([agg.totalAmount, agg.totalPaid]).toEqual([old.totalAmount, old.totalPaid]);
         // (v) no remainder below 0 or above its line's amount. A few worlds hold a slice below 0
-        // (shares above 100 %): step 1 is what it was there, and the walk never pays such a line.
+        // (shares above 100 %): step 1 is what it was there; a carried extra may pay it, as any unpaid
+        // line, and a month that has come never keeps a remainder below 0 (what step 1 left below 0 is
+        // the line's extra: amendment 1); a month to come keeps step 1's figure.
         agg.charges.forEach((c, i) => {
           if (c.amount < 0) {
             seen.negative++;
-            expect(c.outstanding).toBe(old.charges[i].outstanding);
+            if (!(c.term <= w.now)) expect(c.outstanding).toBe(old.charges[i].outstanding);
+            else {
+              expect(c.outstanding).toBeGreaterThanOrEqual(0);
+              expect(c.outstanding).toBeLessThanOrEqual(Math.max(0, old.charges[i].outstanding));
+            }
             return;
           }
           expect(c.outstanding).toBeGreaterThanOrEqual(0);
@@ -908,7 +922,7 @@ describe('random organisations', () => {
           for (const [key, agg] of a) expect(summaryOf(agg)).toEqual(summaryOf(b.get(key)));
         }
       }
-      // (i) for every owner, building and month M: Σ of his remainders of months ≤ M, settled up to M, = max(0, R_b(M))
+      // (i) for every owner, building and month M: Σ of his remainders of months ≤ M, settled up to M, = max(0, B_b(M))
       // (the walk on the lines of the list, for every month; the list itself at two of them)
       const owedAt = new Map();
       for (const M of TERMS) {
@@ -939,8 +953,8 @@ describe('random organisations', () => {
         if (!history.charges.length) continue;
         const parts = [...byBuilding(history.charges).values()];
         for (const M of TERMS) {
-          // the statement's «Προηγούμενο υπόλοιπο» of M: Σ over his buildings of max(0, R_b(M−1))
-          const previous = parts.reduce((s, lines) => r2(s + Math.max(0, runningBalance(lines, M - 1))), 0);
+          // the statement's «Προηγούμενο υπόλοιπο» of M: Σ over his buildings of B_b(M−1), signed (order CARRY)
+          const previous = parts.reduce((s, lines) => r2(s + runningBalance(lines, M - 1)), 0);
           expect(OwnerStatement.ownerOutstandingBefore(history.charges, M)).toBe(previous);
           // (iv) an owner of ONE building: the list's owed with U = M is max(0, the page's payable of M)
           if (agg.buildingIds.size === 1 && parts.length === 1) {

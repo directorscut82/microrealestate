@@ -314,26 +314,28 @@ export function netOwnerChargeOutstanding(
 // The walk of ONE owner's lines (as _aggregateOwners and buildOwnerStatement make them: one
 // line per owner and stored row), building by building, month by month, oldest first, up to
 // the month `uptoTerm` (YYYYMMDDHH). Returns a Map from a charge's array index to what is
-// still unpaid of it.
+// still unpaid of it, and as `leftover`, per building (its id, '' for none), what is left over
+// there at `uptoTerm`.
 //  1. Own obligation first: netOwnerChargeOutstanding, on the lines of the building alone.
 //  2. What a month's lines then hold above their worth (a line's cash above its amount, a
 //     credit group's cash its obligation did not need) pays his unpaid lines of the SAME
 //     building of that month or an earlier one, oldest month first; inside a month in the
 //     order given (the order the payment window lists them in: month, then as stored).
-//  3. What is left at the end of a month is NOT carried into a later month: it stays in the
-//     lines' paidAmount (nothing stored changes) and is his credit, not shown yet.
+//  3. What is left at the end of a month stays with the building and pays its unpaid lines of
+//     the months that follow, in month order, up to `uptoTerm`; what is left then is `leftover`
+//     (his credit there). Nothing stored changes: the cash stays in the lines' paidAmount.
 //  4. Never to another building; the lines given are one owner's, so never to another owner.
 //  5. A line of a month after `uptoTerm`, or whose month cannot be read, neither gives nor
 //     receives (step 1 only): a payment on a month that has not come stays with that month.
-// So for every building b and month M ≤ uptoTerm, Σ of the remainders of its lines of months
-// ≤ M, walked up to M, = max(0, R_b(M)), R_b(m) = max(0, R_b(m−1)) + Σ of month m's
-// (amount − paidAmount). The cash itself is never moved.
+// So for every building b and month M ≤ uptoTerm, with B_b(M) = Σ of its lines of months ≤ M of
+// (amount − paidAmount): Σ of the remainders of its lines of months ≤ M, walked up to M, =
+// max(0, B_b(M)), and its leftover = max(0, −B_b(M)). The cash itself is never moved.
 export function settleOwnerCharges(
   charges: (Parameters<typeof netOwnerChargeOutstanding>[0][number] & {
     buildingId?: any;
   })[],
   uptoTerm: number
-): Map<number, number> {
+): Map<number, number> & { leftover: Map<string, number> } {
   const _r = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
   const byBuilding = new Map<string, number[]>();
   charges.forEach((c, i) => {
@@ -341,8 +343,10 @@ export function settleOwnerCharges(
     if (!byBuilding.has(b)) byBuilding.set(b, []);
     byBuilding.get(b)!.push(i);
   });
-  const out = new Map<number, number>();
-  for (const idxs of byBuilding.values()) {
+  const out = Object.assign(new Map<number, number>(), {
+    leftover: new Map<string, number>()
+  });
+  for (const [building, idxs] of byBuilding) {
     const netted = netOwnerChargeOutstanding(idxs.map((i) => charges[i]));
     idxs.forEach((i, j) => out.set(i, netted.get(j) ?? 0));
     const termOf = (i: number) => Number(charges[i].term);
@@ -351,17 +355,22 @@ export function settleOwnerCharges(
       .sort((a, b) => termOf(a) - termOf(b) || a - b);
     // every line before `first` is settled
     let first = 0;
+    // what the months walked so far hold above every debt of the building up to them
+    let extra = 0;
     for (let k = 0; k < lines.length; ) {
       const month = termOf(lines[k]);
       let end = k;
-      let extra = 0;
       // Σ (remainder − (amount − cash)) over a month's lines: what they hold above their worth
       // after step 1 (a credit group lies in one month, so it is counted whole)
       for (; end < lines.length && termOf(lines[end]) === month; end++) {
         const c = charges[lines[end]];
+        // a remainder below 0 (a slice below 0 in a credit group) is part of what the line holds
+        // above its worth: it goes into the pool and the line reads settled
+        const remainder = Math.max(0, out.get(lines[end]) ?? 0);
+        out.set(lines[end], remainder);
         extra = _r(
           extra +
-            (out.get(lines[end]) ?? 0) -
+            remainder -
             _r((Number(c.amount) || 0) - (Number(c.paidAmount) || 0))
         );
       }
@@ -375,6 +384,7 @@ export function settleOwnerCharges(
       while (first < end && (out.get(lines[first]) ?? 0) <= 0.005) first++;
       k = end;
     }
+    out.leftover.set(building, extra);
   }
   return out;
 }
@@ -1071,17 +1081,15 @@ export function buildOwnerStatement(
   return { owner: ownerIdentity, charges: kept, totals };
 }
 
-// What the owner still owes for the months BEFORE `term` — the «Προηγούμενο υπόλοιπο» of that
+// Where the owner's account stands BEFORE `term` — the «Προηγούμενο υπόλοιπο» of that
 // month's page of the statement. `charges` are the owner's charges of EVERY term, as
 // buildOwnerStatement returns them with no term filter and the occupancy guard: a month that is
 // not printed counts, and so does one to come. It is the walk of the «Ιδιοκτήτες» list
 // (settleOwnerCharges) up to the month before `term`, re-walked here from amounts and cash: per
-// building, Σ of max(0, R_b(term−1)), so a row's cash above its amount pays his older unpaid rows
-// of the same building first. A sum of max(0, amount − paid) by rows would read a phantom debt
+// building, what is still unpaid there less what is left over there (carried into `term`), i.e.
+// B_b(term−1), summed over his buildings. SIGNED: a building that is ahead carries a negative
+// balance into the month. A sum of max(0, amount − paid) by rows would read a phantom debt
 // beside a cancelled-and-restored obligation's credit.
-// What a month holds above all of its building's debts up to it is NOT carried to later months
-// (only its own month's page nets it, against that page's other rows and the other buildings'
-// carried debts, so it may print «Πιστωτικό υπόλοιπο»): the owner's credit, not shown yet.
 // An owner named twice in a unit is billed the sum of his slices and credited his payments once.
 export function ownerOutstandingBefore(
   charges: Parameters<typeof settleOwnerCharges>[0],
@@ -1094,6 +1102,7 @@ export function ownerOutstandingBefore(
     // an unreadable term is no month before any other
     if (Number(c.term) < term) sum = _round(sum + (settled.get(i) ?? 0));
   });
+  for (const left of settled.leftover.values()) sum = _round(sum - left);
   return sum;
 }
 
@@ -1133,8 +1142,9 @@ export interface OwnerStatementBlock {
 // The page for `term` closed building by building: one account per building, never netted, so an
 // extra paid in one building is that building's credit and never pays another's debt. A block per
 // building that has a line among `items` (in the order of the lines), then per building with only a
-// carried balance (in the order it first appears in `history`); a building with neither has none.
-// `previous` is the building's part of ownerOutstandingBefore (the walk is per building), so to the
+// carried balance of either sign (in the order it first appears in `history`); a building with neither
+// has none. `previous` is the building's part of ownerOutstandingBefore (the walk is per building;
+// below 0 when the building is ahead), so to the
 // cent, for amounts of whole cents, which is what is stored, Σ previous = ownerOutstandingBefore(history,
 // term) and Σ payable = ownerStatementPage's payable;
 // one building gives one block of ownerStatementPage's five figures. `payable` < 0 is a credit.
@@ -1189,7 +1199,7 @@ export function ownerStatementBlocks(
     ...inHistory
       .filter((b) => !withLine.includes(b))
       .map(blockOf)
-      .filter((blk) => blk.previous > 0.005)
+      .filter((blk) => Math.abs(blk.previous) > 0.005)
   ];
 }
 
