@@ -22,6 +22,29 @@ export function ownerKeyOf(owner: any): string {
   return `n:${name}|${taxId}`;
 }
 
+// The earlier keys of the lines of an owner set, by each line's current key: `formerKeys` is what a
+// line was keyed before its details were changed (the unit form, the Ε9 import; buildingmanager
+// carries them). A payment tagged with one of them was made for that line (resolveOwnerTag). The
+// ONE helper every reader and writer builds them with; the api's ownerKeyOf is the same key.
+// THE RULE every user of a former key obeys: a former key gives a line a claim ONLY on payments
+// recorded on rows of ITS OWN apartment. It never makes that line a target for a payment recorded
+// on another apartment, and a payment that belongs to a line through a former key never leaves that
+// apartment. (A current key is the person: he is credited wherever it is a current owner's.)
+export function formerKeysOf(owners: Iterable<any> | null | undefined): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const o of owners || []) {
+    const k = ownerKeyOf(o);
+    if (!k || !Array.isArray(o?.formerKeys)) continue;
+    for (const f of o.formerKeys) {
+      const s = String(f || '');
+      if (!s || s === k) continue;
+      const list = out.get(k) || [];
+      if (!list.includes(s)) list.push(s);
+      out.set(k, list);
+    }
+  }
+  return out;
+}
 const _round = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
 // The ΑΦΜ a key carries: '' for an `m:` key and for a key without one.
@@ -35,18 +58,40 @@ export const taxIdOfOwnerKey = _taxIdOfKey;
 
 // A payment is tagged with the key its payer had the day it was recorded. When his NAME was
 // corrected since (the ΑΦΜ is the person), the tag equals no current key: it is the key of the one
-// owner of the row's owner set (`currentKeys`) who carries the same ΑΦΜ. null = the tag is nobody's
-// (no ΑΦΜ in it, an `m:` tag, the ΑΦΜ carried by none or by two different current keys): the caller
-// treats it as it always did. A tag that IS a current key resolves to itself. Nothing is stored.
-export function resolveOwnerTag(
+// owner of the row's owner set (`currentKeys`) who carries the same ΑΦΜ. A tag that is an EARLIER key
+// of a line of the set (`formerKeys`, see formerKeysOf) is the line's current owner — checked before
+// the ΑΦΜ, and only when exactly one current owner claims it. null = the tag is nobody's (no ΑΦΜ in
+// it, an `m:` tag, the ΑΦΜ carried by none or by two different current keys): the caller treats it
+// as it always did. A tag that IS a current key resolves to itself. Nothing is stored.
+// Not covered: a previous owner added again on the same apartment as a new line has his old key as a
+// current key there again, so what he paid before he sold it reads as his (a tag holds a key, not a line).
+// The ONE order a tag is matched in, by the reader and by every writer that moves a payment: the
+// equal key, then a former key of exactly one current owner, then the same ΑΦΜ. `how` says which:
+// a 'former' match binds the payment to that line's apartment (formerKeysOf); 'equal' and 'taxId'
+// are the person, who may be credited on his other apartments.
+export function matchOwnerTag(
   tag: string | null | undefined,
-  currentKeys: Iterable<string>
-): string | null {
+  currentKeys: Iterable<string>,
+  formerKeys?: Map<string, Iterable<string>> | null
+): { key: string; how: 'equal' | 'former' | 'taxId' } | null {
   const t = String(tag ?? '');
   if (!t) return null;
   const keys = new Set<string>();
   for (const k of currentKeys) if (k) keys.add(String(k));
-  if (keys.has(t)) return t;
+  if (keys.has(t)) return { key: t, how: 'equal' };
+  if (formerKeys) {
+    const claimants: string[] = [];
+    for (const [k, earlier] of formerKeys) {
+      if (!keys.has(k)) continue;
+      for (const f of earlier) {
+        if (f === t) {
+          claimants.push(k);
+          break;
+        }
+      }
+    }
+    if (claimants.length === 1) return { key: claimants[0], how: 'former' };
+  }
   const taxId = _taxIdOfKey(t);
   if (!taxId) return null;
   let found: string | null = null;
@@ -55,7 +100,15 @@ export function resolveOwnerTag(
     if (found !== null) return null;
     found = k;
   }
-  return found;
+  return found === null ? null : { key: found, how: 'taxId' };
+}
+// whose the tag is (matchOwnerTag's key)
+export function resolveOwnerTag(
+  tag: string | null | undefined,
+  currentKeys: Iterable<string>,
+  formerKeys?: Map<string, Iterable<string>> | null
+): string | null {
+  return matchOwnerTag(tag, currentKeys, formerKeys)?.key ?? null;
 }
 
 // What each owner of a row has paid by the tags of its payments, a tag read through resolveOwnerTag
@@ -63,7 +116,8 @@ export function resolveOwnerTag(
 // euro: the callers compare it with what the row holds.
 export function taggedPaymentsByOwner(
   payments: any[],
-  currentKeys: Iterable<string>
+  currentKeys: Iterable<string>,
+  formerKeys?: Map<string, Iterable<string>> | null
 ): { byKey: Map<string, number>; total: number } {
   const keys = Array.from(currentKeys);
   const byKey = new Map<string, number>();
@@ -72,7 +126,7 @@ export function taggedPaymentsByOwner(
     const tag = p && p.ownerKey ? String(p.ownerKey) : '';
     if (!tag) continue;
     const amt = Number(p.amount) || 0;
-    const k = resolveOwnerTag(tag, keys) ?? tag;
+    const k = resolveOwnerTag(tag, keys, formerKeys) ?? tag;
     byKey.set(k, _round((byKey.get(k) || 0) + amt));
     total = _round(total + amt);
   }
@@ -705,6 +759,9 @@ export function buildOwnerStatement(
   // breakdown).
   const propertyOwnerArr = new Map<string, any[]>();
   const buildingOwnerArr = new Map<string, any[]>();
+  // the earlier keys of the lines of each such owner set (resolveOwnerTag)
+  const propertyFormerKeys = new Map<string, Map<string, string[]>>();
+  const buildingFormerKeys = new Map<string, Map<string, string[]>>();
   for (const b of buildings) {
     const bid = String(b._id);
     const bset = new Set<string>();
@@ -751,10 +808,12 @@ export function buildOwnerStatement(
       if (pid && keys.length) {
         propertyOwnerKeys.set(pid, keys);
         propertyOwnerArr.set(pid, u.owners || []);
+        propertyFormerKeys.set(pid, formerKeysOf(u.owners));
       }
     }
     buildingOwnerKeys.set(bid, bset);
     buildingOwnerArr.set(bid, Array.from(bOwnersByKey.values()));
+    buildingFormerKeys.set(bid, formerKeysOf((b.units || []).flatMap((u: any) => u.owners || [])));
   }
 
   const charges: OwnerStatementCharge[] = [];
@@ -860,9 +919,15 @@ export function buildOwnerStatement(
       // contradict the on-screen ledger. Fall back to proportional only for
       // legacy untagged rows.
       // A tag whose payer's name was corrected since is read as the current owner with the same
-      // ΑΦΜ (resolveOwnerTag, against this row's owner set).
+      // ΑΦΜ, and an earlier key of a line as that line's owner (resolveOwnerTag, this row's owner set).
       const { byKey: taggedPaidByKey, total: taggedPaid } =
-        taggedPaymentsByOwner(payments, keys);
+        taggedPaymentsByOwner(
+          payments,
+          keys,
+          pid && propertyOwnerKeys.has(pid)
+            ? propertyFormerKeys.get(pid)
+            : buildingFormerKeys.get(bid)
+        );
       const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
       // Each DISTINCT owner counts once: one named twice holds several slices, but
       // what he paid is the same euros.

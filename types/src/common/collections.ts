@@ -496,6 +496,8 @@ export namespace CollectionTypes {
     iban?: string;
     phone?: string;
     email?: string;
+    // the keys this line had before its details were changed (absent when it never changed)
+    formerKeys?: string[];
   };
 
   export type MonthlyCharge = {

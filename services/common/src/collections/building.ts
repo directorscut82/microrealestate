@@ -19,7 +19,11 @@ const UnitOwnerSchema = new mongoose.Schema(
     taxId: String,
     iban: String,
     phone: String,
-    email: String
+    email: String,
+    // The keys this line had before its details were changed (written by the unit form and the
+    // Ε9 import, buildingmanager._ownersKeepingTheirLines): a payment tagged with one of them was
+    // made for this line. Absent on a line that never changed.
+    formerKeys: { type: [String], default: undefined }
   },
   { _id: false }
 );

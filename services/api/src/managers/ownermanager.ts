@@ -346,6 +346,9 @@ export function _aggregateOwners(
   // buildingId → the building's distinct owners[] (deduped by ownerKey), for
   // slicing building-wide owner charges (propertyId null) across co-owners.
   const buildingOwnerArr = new Map<string, any[]>();
+  // the earlier keys of the lines of each such owner set (OwnerStatement.resolveOwnerTag)
+  const propertyFormerKeys = new Map<string, Map<string, string[]>>();
+  const buildingFormerKeys = new Map<string, Map<string, string[]>>();
 
   for (const b of buildings) {
     const bid = String(b._id);
@@ -401,9 +404,14 @@ export function _aggregateOwners(
       if (pid && keysForUnit.length) {
         propertyOwners.set(pid, keysForUnit);
         propertyOwnerArr.set(pid, u.owners || []);
+        propertyFormerKeys.set(pid, OwnerStatement.formerKeysOf(u.owners));
       }
     }
     buildingOwnerArr.set(bid, Array.from(bOwnersByKey.values()));
+    buildingFormerKeys.set(
+      bid,
+      OwnerStatement.formerKeysOf((b.units || []).flatMap((u: any) => u.owners || []))
+    );
   }
 
   // Second pass: attribute each ownerMonthlyExpenses row to its owner(s).
@@ -651,9 +659,16 @@ export function _aggregateOwners(
       keys = Array.from(new Set(keys)).filter((k) => owners.has(k));
       if (keys.length === 0) continue;
       // Each payment's tag is read against THIS row's owner set: a tag whose payer's name was
-      // corrected since resolves to the current owner with the same ΑΦΜ (resolveOwnerTag).
+      // corrected since resolves to the current owner with the same ΑΦΜ, and an earlier key of a
+      // line to that line's current owner (resolveOwnerTag).
       const { byKey: taggedPaidByKey, total: taggedPaid } =
-        OwnerStatement.taggedPaymentsByOwner(payments, keys);
+        OwnerStatement.taggedPaymentsByOwner(
+          payments,
+          keys,
+          charge.propertyId && propertyOwners.has(charge.propertyId)
+            ? propertyFormerKeys.get(charge.propertyId)
+            : buildingFormerKeys.get(bid)
+        );
       // Use attribution only when the tagged payments account for (essentially)
       // all recorded money — a partially-tagged row would otherwise under-credit.
       const useTaggedPaid = taggedPaid >= paidAmount - 0.005 && taggedPaid > 0;
@@ -1497,20 +1512,33 @@ export function autoSpreadOwnerPayment(
 }
 
 // The owner set a row's payment tags are read against: its apartment's owners, else (a building-wide
-// row, or an apartment without owners) the building's distinct owners — as _aggregateOwners does.
-function rowOwnerSetOf(b: any): (row: any) => string[] {
-  let byUnit: Map<string, string[]> | null = null;
-  let ofBuilding: string[] = [];
+// row, or an apartment without owners) the building's distinct owners — as _aggregateOwners does —
+// with the earlier keys of their lines (OwnerStatement.formerKeysOf).
+function rowOwnerSetOf(
+  b: any
+): (row: any) => { keys: string[]; former: Map<string, string[]> } {
+  type OwnerSet = { keys: string[]; former: Map<string, string[]> };
+  let byUnit: Map<string, OwnerSet> | null = null;
+  let ofBuilding: OwnerSet = { keys: [], former: new Map() };
   return (row: any) => {
     if (!byUnit) {
-      byUnit = new Map<string, string[]>();
+      byUnit = new Map<string, OwnerSet>();
       const all = new Set<string>();
       for (const u of b?.units || []) {
         const ks = (u.owners || []).map((o: any) => ownerKeyOf(o)).filter(Boolean);
         ks.forEach((k: string) => all.add(k));
-        if (u.propertyId && ks.length) byUnit.set(String(u.propertyId), ks);
+        if (u.propertyId && ks.length)
+          byUnit.set(String(u.propertyId), {
+            keys: ks,
+            former: OwnerStatement.formerKeysOf(u.owners)
+          });
       }
-      ofBuilding = Array.from(all);
+      ofBuilding = {
+        keys: Array.from(all),
+        former: OwnerStatement.formerKeysOf(
+          (b?.units || []).flatMap((u: any) => u.owners || [])
+        )
+      };
     }
     return (row?.propertyId && byUnit.get(String(row.propertyId))) || ofBuilding;
   };
@@ -1522,11 +1550,20 @@ function rowOwnerSetOf(b: any): (row: any) => string[] {
 // owners of one apartment who share an ΑΦΜ are two people as far as the app knows. The crediting of
 // payments (resolveOwnerTag, per row) is not this: a person split across apartments by a name
 // corrected in some of them has two keys, and a payment he typed on the page of one is recorded in
-// rows of both.
-function otherKeysOf(buildings: any[], ownerKey: string): Set<string> {
-  const taxId = OwnerStatement.taxIdOfOwnerKey(ownerKey);
+// rows of both. `lines`: the earlier keys of every line whose current key is his (whatever their
+// ΑΦΜ: his details were corrected, or the line was his seller's); a former key claims only what was
+// recorded on its own apartment (formerKeysOf), so committedSlicesForTxn reads such a slice on its row.
+function otherKeysOf(
+  buildings: any[],
+  ownerKey: string
+): { others: Set<string>; lines: Set<string> } {
+  const lines = new Set<string>();
+  for (const b of buildings || [])
+    for (const u of b?.units || [])
+      for (const k of OwnerStatement.formerKeysOf(u.owners).get(ownerKey) || []) lines.add(k);
   const others = new Set<string>();
-  if (!taxId) return others;
+  const taxId = OwnerStatement.taxIdOfOwnerKey(ownerKey);
+  if (!taxId) return { others, lines };
   const seen = new Set<string>();
   const sharesAnApartment = new Set<string>();
   for (const b of buildings || []) {
@@ -1542,7 +1579,7 @@ function otherKeysOf(buildings: any[], ownerKey: string): Set<string> {
   for (const k of seen) {
     if (k !== ownerKey && OwnerStatement.taxIdOfOwnerKey(k) === taxId && !sharesAnApartment.has(k)) others.add(k);
   }
-  return others;
+  return { others, lines };
 }
 
 // Sum the payment slices already recorded under `txnId` across the realm's
@@ -1558,7 +1595,7 @@ function otherKeysOf(buildings: any[], ownerKey: string): Set<string> {
 // `idUnderKey` (given only when `txnId` is the id the landlord app derives for this key and this
 // payload) adds the same payment as it was recorded under another key of the same person (see
 // otherKeysOf): a slice tagged with such a key and stored under the id the app derived for THAT key,
-// wherever it sits.
+// wherever it sits (a former key of his lines: only where the slice's own row reads it as his).
 export function committedSlicesForTxn(
   buildings: any[],
   txnId: string,
@@ -1583,11 +1620,17 @@ export function committedSlicesForTxn(
         if (stored && stored === txnId) {
           counts =
             tag === ownerKey ||
-            OwnerStatement.resolveOwnerTag(p.ownerKey, ownerSetOf(row)) === ownerKey;
-        } else if (stored && idUnderKey && others && others.has(tag)) {
+            OwnerStatement.resolveOwnerTag(p.ownerKey, ownerSetOf(row).keys, ownerSetOf(row).former) ===
+              ownerKey;
+        } else if (stored && idUnderKey && others && (others.others.has(tag) || others.lines.has(tag))) {
           let id = idOfTag.get(tag);
           if (id === undefined) idOfTag.set(tag, (id = idUnderKey(tag)));
-          counts = stored === id;
+          // under a former key of his lines: only a slice whose row reads it as his
+          counts =
+            stored === id &&
+            (others.others.has(tag) ||
+              OwnerStatement.resolveOwnerTag(tag, ownerSetOf(row).keys, ownerSetOf(row).former) ===
+                ownerKey);
         }
         if (counts) {
           const amt = _round(Number(p.amount) || 0);

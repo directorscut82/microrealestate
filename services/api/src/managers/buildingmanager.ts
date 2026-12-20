@@ -23,7 +23,11 @@ import type { ShareOutcome } from './chargecarry.js';
 // Deep path: the barrel of common is replaced wholesale by `unstable_mockModule` in dozens of
 // suites that load this file, and a new export there would break every one (as orgclock does).
 import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
-import { resolveOwnerTag } from '@microrealestate/common/dist/utils/ownerstatement.js';
+import {
+  formerKeysOf,
+  matchOwnerTag,
+  resolveOwnerTag
+} from '@microrealestate/common/dist/utils/ownerstatement.js';
 import type { VariableEstimatePlan } from '@microrealestate/common/dist/utils/buildingprojection.js';
 import {
   carryOwnerPayments,
@@ -2012,7 +2016,7 @@ export async function importFromE9(req: Req, res: Res) {
                   (o: any) => o.taxId && o.taxId === ownerTaxId
                 );
                 if (nameMatches.length === 1 && !taxIdElsewhere) {
-                  existingOwner.taxId = ownerTaxId;
+                  _stampOwnerTaxId(existingOwner, ownerTaxId);
                 }
               }
               // L4: year-on-year re-imports may declare a different
@@ -2077,7 +2081,7 @@ export async function importFromE9(req: Req, res: Res) {
                   (o: any) => o.taxId && o.taxId === ownerTaxId
                 );
                 if (nameMatches.length === 1 && !taxIdElsewhere) {
-                  existingOwner.taxId = ownerTaxId;
+                  _stampOwnerTaxId(existingOwner, ownerTaxId);
                 }
               }
               // L4: see ATAK-match branch above for rationale.
@@ -2429,7 +2433,7 @@ export async function importFromE9(req: Req, res: Res) {
               if (nameMatchesOnUnit.length !== 1 || filerTaxIdOnUnit) continue;
               const target = nameMatchesOnUnit[0];
               if (!target.taxId) {
-                target.taxId = filerTaxId;
+                _stampOwnerTaxId(target, filerTaxId);
                 touched = true;
               }
             }
@@ -2616,6 +2620,66 @@ function _validateUnitOwners(rawOwners: any): any[] | undefined {
     );
   }
   return owners;
+}
+
+// The unit form sends the owner lines without ids and without `formerKeys`. What was paid for a line
+// stays with it when its details change (the landlord's rule of 20/12/2026): each NEW line is matched
+// to an OLD line of the unit, each used once, by (1) the same key, (2) the same non-empty ΑΦΜ, (3) the
+// same non-empty name (as the key writes it), (4) what is left on both sides, in order. A matched line
+// carries the old line's `formerKeys` and, when its key changed, the old key (never its own key, no
+// duplicates); an unmatched one has none, and a removed line's keys go with it. Whatever the request
+// sent for `formerKeys` is not read. Stored payment tags are never rewritten (pay() re-derives an
+// earlier id from the earlier key).
+export function _ownersKeepingTheirLines(oldOwners: any[], newOwners: any[]): any[] {
+  const sides = (o: any) => ({
+    key: ownerKeyOf(o),
+    taxId: String(o?.taxId || '').trim(),
+    name: String(o?.name || '').trim().toLowerCase()
+  });
+  const olds = (oldOwners || []).map((o: any) => ({
+    ...sides(o),
+    former: (Array.isArray(o?.formerKeys) ? o.formerKeys : []).map(String)
+  }));
+  const news = (newOwners || []).map(sides);
+  const pairOf: number[] = news.map(() => -1);
+  const used = new Set<number>();
+  const passes: ((o: any, n: any) => boolean)[] = [
+    (o, n) => !!o.key && o.key === n.key,
+    (o, n) => !!o.taxId && o.taxId === n.taxId,
+    (o, n) => !!o.name && o.name === n.name,
+    () => true
+  ];
+  for (const same of passes)
+    news.forEach((n, j) => {
+      if (pairOf[j] >= 0) return;
+      const i = olds.findIndex((o, x) => !used.has(x) && same(o, n));
+      if (i >= 0) {
+        pairOf[j] = i;
+        used.add(i);
+      }
+    });
+  return (newOwners || []).map((owner: any, j: number) => {
+    const { formerKeys: _sent, ...line } = owner || {};
+    void _sent;
+    const old = pairOf[j] >= 0 ? olds[pairOf[j]] : null;
+    if (!old) return line;
+    const own = news[j].key;
+    const former: string[] = [];
+    for (const k of [...old.former, old.key])
+      if (k && k !== own && !former.includes(k)) former.push(k);
+    return former.length ? { ...line, formerKeys: former } : line;
+  });
+}
+
+// The Ε9 import stamps the filer's ΑΦΜ on an owner entry that had none: the entry keeps the key it had
+// (what was paid under it stays its own, see _ownersKeepingTheirLines).
+export function _stampOwnerTaxId(owner: any, taxId: string): void {
+  const before = ownerKeyOf(owner);
+  owner.taxId = taxId;
+  const after = ownerKeyOf(owner);
+  if (!before || before === after) return;
+  const former = (Array.isArray(owner.formerKeys) ? Array.from(owner.formerKeys) : []).map(String);
+  if (!former.includes(before)) owner.formerKeys = [...former, before];
 }
 
 const THOUSANDTHS_LABEL_EL: Record<string, string> = {
@@ -2868,6 +2932,13 @@ export async function updateUnit(req: Req, res: Res) {
 
   const oldPropertyId = unit.propertyId;
   const oldOccupancyType = unit.occupancyType;
+  if (validatedOwnersUpd !== undefined)
+    req.body.owners = _ownersKeepingTheirLines(
+      ((unit.owners || []) as any[]).map((o: any) =>
+        typeof o?.toObject === 'function' ? o.toObject() : o
+      ),
+      validatedOwnersUpd
+    );
 
   // owner-occupied REQUIRES a linked property (see addUnit). Gate on the
   // EFFECTIVE state after this update, not only on what the body carries:
@@ -4028,10 +4099,12 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
           const orphanRow = priorExpenseSettle.get(k);
           const orphan = carryOwnerPayments(orphanRow);
           if (!orphan.payments.length) continue;
+          // (a payment its own apartment's line holds through a former key never leaves it)
           const flowable = orphan.payments.every(
             (p: any) =>
               !p.ownerKey ||
-              resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
+              (!_heldByFormerKey(String(p.ownerKey), unitByPid.get(pid)?.owners) &&
+                resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null)
           );
           if (flowable) {
             for (const p of orphan.payments) sourceOf.set(p, pid);
@@ -4084,16 +4157,11 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
         const room = Math.round((pu.share - carriedSum) * 100) / 100;
         // A tagged payment only onto an apartment its payer owns (read through
         // resolveOwnerTag: his name may have been corrected since he paid).
-        const puOwnerKeys = (
-          ((units || []).find(
-            (u: any) => String(u.propertyId) === String(pu.propertyId)
-          )?.owners || []) as any[]
-        )
-          .map((o: any) => ownerKeyOf(o))
-          .filter(Boolean);
+        const puOwners = ((units || []).find(
+          (u: any) => String(u.propertyId) === String(pu.propertyId)
+        )?.owners || []) as any[];
         const mayHold = (p: any) =>
-          !p.ownerKey ||
-          resolveOwnerTag(String(p.ownerKey), puOwnerKeys) !== null;
+          !p.ownerKey || _currentOwnersTag(String(p.ownerKey), puOwners);
         if (room > 0.005) payments.push(...legacyQueue.take(room, mayHold));
         arr.push({
           expenseId: entry.expenseId,
@@ -5984,14 +6052,74 @@ function todayDDMMYYYYForRepair(): string {
   return orgNow().format('DD/MM/YYYY');
 }
 
-// The ORPHAN test of a repair's owner payments: a tag that matches none of the building's current
-// owners (his tax number was corrected after he paid, or he left). Such a payment is poured with
-// the untagged cash, as before ORDER OV3A (see _applyRepairPaymentPool, Pass 0).
-function _isOrphanTagOf(building: any): (tag: string) => boolean {
-  const keys = ((building?.units || []) as any[])
-    .flatMap((u: any) => ((u.owners || []) as any[]).map((o) => ownerKeyOf(o)))
-    .filter(Boolean);
-  return (tag: string) => resolveOwnerTag(tag, keys) === null;
+// Whose a repair's tagged payment is, read where it was captured (`bucket`: the apartment's
+// propertyId, or '__owner__' for a building-wide row), and the apartments it may be placed on.
+// 'person': the tag is a CURRENT owner's key (or his under a corrected name) on that apartment, or
+// on another apartment of the building when he is no longer on this one: it may go to every
+// apartment where it is a current owner's key, never to one where it is only a former key.
+// 'line': it matches the apartment's owners only through a FORMER key (formerKeysOf: a former key
+// claims only payments recorded on its own apartment): it stays on that apartment. A building-wide
+// row is matched against the building's owners and former keys, as before. null: an ORPHAN (his
+// tax number was corrected after he paid, or he left, and no line holds the key), poured with the
+// untagged cash as before ORDER OV3A (see _applyRepairPaymentPool, Pass 0).
+export function _repairTagPlaces(building: any) {
+  const units = ((building?.units || []) as any[]).filter((u: any) => u.propertyId);
+  const byPid = new Map<string, { keys: string[]; former: Map<string, string[]> }>();
+  for (const u of units)
+    byPid.set(String(u.propertyId), {
+      keys: ((u.owners || []) as any[]).map((o) => ownerKeyOf(o)).filter(Boolean),
+      former: formerKeysOf(u.owners)
+    });
+  const owners = ((building?.units || []) as any[]).flatMap((u: any) => (u.owners || []) as any[]);
+  const keys = owners.map((o) => ownerKeyOf(o)).filter(Boolean);
+  const former = formerKeysOf(owners);
+  // how the tag matches an owner set, in the reader's order (matchOwnerTag)
+  const howOn = (tag: string, set: { keys: string[]; former?: Map<string, string[]> | null }) =>
+    matchOwnerTag(tag, set.keys, set.former)?.how ?? null;
+  const kindOf = (tag: string, bucket: string): 'person' | 'line' | null => {
+    const own = byPid.get(bucket);
+    const how = own ? howOn(tag, own) : null;
+    if (how) return how === 'former' ? 'line' : 'person';
+    // left this apartment: the person, wherever he is a current owner (another apartment's former
+    // key claims nothing here); a building-wide row reads the building's former keys, as before
+    const there = howOn(tag, { keys, former: own ? null : former });
+    if (there) return there === 'former' ? 'line' : 'person';
+    return null;
+  };
+  const mayLand = (tag: string, bucket: string, pid: string): boolean => {
+    const kind = kindOf(tag, bucket);
+    const target = byPid.get(pid);
+    if (!kind || !target) return false;
+    const how = howOn(tag, target);
+    if (kind === 'person') return how === 'equal' || how === 'taxId';
+    return byPid.has(bucket)
+      ? pid === bucket
+      : how === 'former';
+  };
+  return { kindOf, mayLand };
+}
+// How `tag` matches one apartment's `owners`, in the reader's order (matchOwnerTag).
+const _tagHowOn = (tag: string, owners: any[] | undefined) =>
+  matchOwnerTag(
+    tag,
+    ((owners || []) as any[]).map((o) => ownerKeyOf(o)).filter(Boolean),
+    formerKeysOf(owners)
+  )?.how ?? null;
+// The payment is that apartment's line's (a former key, formerKeysOf): the writers that move a
+// payment between apartments leave it there.
+export function _heldByFormerKey(tag: string, owners: any[] | undefined): boolean {
+  return _tagHowOn(tag, owners) === 'former';
+}
+// The tag is a current owner's of that apartment (the equal key or the same ΑΦΜ): the person's
+// payment may land there.
+function _currentOwnersTag(tag: string, owners: any[] | undefined): boolean {
+  const how = _tagHowOn(tag, owners);
+  return how === 'equal' || how === 'taxId';
+}
+// The ORPHAN test of a repair's owner payments, per bucket (see _repairTagPlaces).
+function _isOrphanTagOf(building: any): (bucket: string) => (tag: string) => boolean {
+  const { kindOf } = _repairTagPlaces(building);
+  return (bucket: string) => (tag: string) => kindOf(tag, bucket) === null;
 }
 
 // Distribute the single recorded-payment pool for a repair across its freshly-
@@ -6054,38 +6182,25 @@ function _applyRepairPaymentPool(
   // orphan: his ΑΦΜ was corrected after he paid, or he left) is not taken here: it
   // is poured with the untagged cash and written as that cash is (no tag, no txnId),
   // as before ORDER OV3A — the reader cannot credit it to anybody, and divides it.
-  const isOrphan = _isOrphanTagOf(building);
+  const isOrphanIn = _isOrphanTagOf(building);
+  const places = _repairTagPlaces(building);
   const _placedByBucket = new Map<string, number>(); // € consumed by Pass-0, per source bucket
   // the rests of tagged parts of a bucket that also holds untagged cash or an orphan, written
   // into that bucket's ONE credit row by the tail (below)
   const _sharedRests = new Map<string, any[]>();
   {
-    // rows a given ownerKey tag owns a slice of: those whose unit's owners include it — exactly
-    // (ownerKeyOf match) or, when the owner's name was corrected since (resolveOwnerTag: the same
-    // ΑΦΜ), as the current owner it resolves to in THAT unit. Building-wide rows (propertyId null)
-    // are never Pass-0 targets — they resolve to no single unit owner.
-    const unitKeysOf = new Map<string, string[]>();
-    for (const row of liveRows) {
-      if (!row.propertyId || unitKeysOf.has(String(row.propertyId))) continue;
-      const unit = (building.units || []).find(
-        (u: any) => String(u.propertyId) === String(row.propertyId)
-      );
-      unitKeysOf.set(
-        String(row.propertyId),
-        ((unit?.owners || []) as any[]).map((o) => ownerKeyOf(o)).filter(Boolean)
-      );
-    }
+    // the rows a tagged payment captured from `bucket` may be placed on (_repairTagPlaces): its
+    // payer's apartments, or only its own apartment when it is a line's through a former key.
+    // Building-wide rows (propertyId null) are never Pass-0 targets — they resolve to no single
+    // unit owner.
     const rowsForTag = new Map<string, any[]>();
-    const rowsOfTag = (tag: string): any[] => {
-      const known = rowsForTag.get(tag);
+    const rowsOfTag = (tag: string, bucket: string = OWNER_KEY): any[] => {
+      const known = rowsForTag.get(`${bucket}|${tag}`);
       if (known) return known;
       const rows: any[] = liveRows.filter(
-        (row: any) =>
-          row.propertyId &&
-          resolveOwnerTag(tag, unitKeysOf.get(String(row.propertyId)) || []) !==
-            null
+        (row: any) => row.propertyId && places.mayLand(tag, bucket, String(row.propertyId))
       );
-      rowsForTag.set(tag, rows);
+      rowsForTag.set(`${bucket}|${tag}`, rows);
       return rows;
     };
     // Each captured TAGGED part (one per row it sat on), in capture order, goes onto its payer's
@@ -6103,10 +6218,12 @@ function _applyRepairPaymentPool(
     // the apartment it was paid on — a part of the building-wide bucket on the apartment of his
     // first row, as before, or building-wide when he has none.
     const parts: { bucket: string; p: any; rest: number }[] = [];
-    for (const [bucket, pays] of paymentsByProp)
+    for (const [bucket, pays] of paymentsByProp) {
+      const isOrphan = isOrphanIn(bucket);
       for (const p of pays)
         if (p.ownerKey && !isOrphan(String(p.ownerKey)))
           parts.push({ bucket, p, rest: _round(p.amount) });
+    }
     // A bucket that holds cash with no known payer (untagged, or an orphan): the reader divides a
     // whole row between the apartment's owners when it holds such cash, and live kept such an
     // apartment's cash together on one row. So the rests of that bucket's tagged parts are written
@@ -6115,7 +6232,7 @@ function _applyRepairPaymentPool(
     // PLUS half of the unknown (the list read 25 / 55 where live reads 40 / 40).
     const holdsUnknown = new Set<string>();
     for (const [bucket, pays] of paymentsByProp)
-      if (pays.some((p: any) => !p.ownerKey || isOrphan(String(p.ownerKey))))
+      if (pays.some((p: any) => !p.ownerKey || isOrphanIn(bucket)(String(p.ownerKey))))
         holdsUnknown.add(bucket);
     const partOf = (p: any, amount: number) => ({
       date: p.date,
@@ -6146,7 +6263,7 @@ function _applyRepairPaymentPool(
       }
     };
     for (const part of parts) {
-      const home = rowsOfTag(String(part.p.ownerKey)).filter(
+      const home = rowsOfTag(String(part.p.ownerKey), part.bucket).filter(
         (row: any) => String(row.propertyId) === part.bucket
       );
       place(part, [
@@ -6154,14 +6271,14 @@ function _applyRepairPaymentPool(
         ...home.filter((row: any) => row.source !== part.p.rowSource)
       ]);
     }
-    for (const part of parts) place(part, rowsOfTag(String(part.p.ownerKey)));
+    for (const part of parts) place(part, rowsOfTag(String(part.p.ownerKey), part.bucket));
     for (const part of parts) {
       if (part.rest > 0.005 && holdsUnknown.has(part.bucket)) {
         const shared = _sharedRests.get(part.bucket) || [];
         shared.push(partOf(part.p, part.rest));
         _sharedRests.set(part.bucket, shared);
       } else if (part.rest > 0.005) {
-        const his = rowsOfTag(String(part.p.ownerKey));
+        const his = rowsOfTag(String(part.p.ownerKey), part.bucket);
         omeArr.push({
           expenseId: repairIdStr,
           term,
@@ -6636,10 +6753,11 @@ export async function _distributeRepairCharge(
   // the per-unit rows on migration (ΟΔΟΣ ΖΗΤΑ €274 across 3 owners) — the
   // '__owner__'→per-unit crossing the old bucket-only Pass-2 could not make.
   const paymentsByProp = new Map<string, any[]>();
-  const isOrphanTag = _isOrphanTagOf(building);
+  const isOrphanTagIn = _isOrphanTagOf(building);
   for (const e of ((building as any).ownerMonthlyExpenses || []) as any[]) {
     if (isRepairOwnerRow(e)) {
       const k = propKeyOf(e);
+      const isOrphanTag = isOrphanTagIn(k);
       let rowPaidSum = 0;
       for (const p of Array.isArray(e.payments) ? e.payments : []) {
         const amt = Number(p && p.amount) || 0;
@@ -7349,10 +7467,12 @@ export async function _recomputeVacantOwnerCharges(
       // credit the wrong owner and erase the real payer's money). Re-attach those
       // as a source:'credit' row on the orphan's OWN propertyId, preserving the
       // payer's ownerKey — mirrors saveMonthlyStatement's reattach-orphans.
+      // (a payment its own apartment's line holds through a former key never leaves it)
       const flowable = orphan.payments.every(
         (p: any) =>
           !p.ownerKey ||
-          resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null
+          (!_heldByFormerKey(String(p.ownerKey), unitByPidFx.get(pid)?.owners) &&
+            resolveOwnerTag(String(p.ownerKey), targetOwnerKeys) !== null)
       );
       if (flowable) {
         for (const p of orphan.payments) sourceOfFx.set(p, pid);
@@ -7395,14 +7515,9 @@ export async function _recomputeVacantOwnerCharges(
       const room = Math.round((pu.share - carriedSum) * 100) / 100;
       // A tagged payment only onto an apartment its payer owns (read through
       // resolveOwnerTag: his name may have been corrected since he paid).
-      const puOwnerKeys = (
-        (unitByPidFx.get(String(pu.propertyId))?.owners || []) as any[]
-      )
-        .map((o: any) => ownerKeyOf(o))
-        .filter(Boolean);
+      const puOwners = (unitByPidFx.get(String(pu.propertyId))?.owners || []) as any[];
       const mayHoldFx = (p: any) =>
-        !p.ownerKey ||
-        resolveOwnerTag(String(p.ownerKey), puOwnerKeys) !== null;
+        !p.ownerKey || _currentOwnersTag(String(p.ownerKey), puOwners);
       if (room > 0.005) payments.push(...legacyQueue.take(room, mayHoldFx));
       arr.push({
         expenseId: String(expense._id),
