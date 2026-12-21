@@ -70,7 +70,29 @@ export default function OwnerList({ owners = [], selected, setSelected }) {
             const paid = Number(owner.totalPaid) || 0;
             const outstanding = Number(owner.totalOutstanding) || 0;
             const settled = outstanding <= 0.005;
-            const hasExpenses = total > 0.005;
+            // his credit (Σ over his buildings): its own pill, beside «Οφειλές» or in place of
+            // «Εξοφλημένα», never netted against the debt
+            const credit = Number(owner.totalCredit) || 0;
+            const hasCredit = credit > 0.005;
+            // «Χωρίς έξοδα ιδιοκτήτη» only when nothing is charged, owed or held: charges can add up
+            // to zero (a slice below 0 in one building) while he owes in another and holds a credit
+            const hasExpenses = total > 0.005 || !settled || hasCredit;
+            const creditPill = hasCredit && (
+              <Badge
+                data-owner-state="credit"
+                variant="paid"
+                className="gap-1.5 whitespace-nowrap"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-pill shrink-0 bg-olive"
+                />
+                {t('Credit balance')}:{' '}
+                <span className="font-mono tabular-nums">
+                  {formatNumber(credit)}
+                </span>
+              </Badge>
+            );
             const showPct =
               Number.isFinite(Number(owner.percentage)) &&
               Number(owner.percentage) < 100;
@@ -171,7 +193,9 @@ export default function OwnerList({ owners = [], selected, setSelected }) {
                   {/* State pills carry a leading glyph, not color alone, so
                       they read for color-blind users and match the card
                       variant (OwnerListItem.js). */}
-                  {!hasExpenses ? (
+                  {hasCredit && settled ? (
+                    creditPill
+                  ) : !hasExpenses ? (
                     <Badge
                       data-owner-state="none"
                       variant="outline"
@@ -196,20 +220,25 @@ export default function OwnerList({ owners = [], selected, setSelected }) {
                       {t('Settled')}
                     </Badge>
                   ) : (
-                    <Badge
-                      data-owner-state="outstanding"
-                      variant="overdue"
-                      className="font-normal gap-1.5"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-pill shrink-0 bg-oxide"
-                      />
-                      {t('Outstanding')}:{' '}
-                      <span className="font-mono tabular-nums">
-                        {formatNumber(outstanding)}
-                      </span>
-                    </Badge>
+                    // «Οφειλές» first; the two pills stack below the wide breakpoint and share a line
+                    // above it whenever the column holds both, so a second pill never widens the table
+                    <div className="flex flex-col items-start gap-1 xl:flex-row xl:flex-wrap">
+                      <Badge
+                        data-owner-state="outstanding"
+                        variant="overdue"
+                        className="font-normal gap-1.5 whitespace-nowrap"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 rounded-pill shrink-0 bg-oxide"
+                        />
+                        {t('Outstanding')}:{' '}
+                        <span className="font-mono tabular-nums">
+                          {formatNumber(outstanding)}
+                        </span>
+                      </Badge>
+                      {creditPill}
+                    </div>
                   )}
                 </TableCell>
               </TableRow>

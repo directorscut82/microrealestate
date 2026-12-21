@@ -390,7 +390,8 @@ describe('the owner bar counts this year’s months; earlier years are apart', (
     expect((await ownerYearOf()).thisYear).toEqual({
       year: 2027,
       owed: 0,
-      earlierYears: 0
+      earlierYears: 0,
+      charged: 0
     });
   });
 
@@ -409,9 +410,10 @@ describe('the owner bar counts this year’s months; earlier years are apart', (
       'shares',
       'owed',
       'paid',
-      'thisYear'
+      'thisYear',
+      'credit'
     ]);
-    expect(Object.keys(oy.thisYear)).toEqual(['year', 'owed', 'earlierYears']);
+    expect(Object.keys(oy.thisYear)).toEqual(['year', 'owed', 'earlierYears', 'charged']);
   });
 });
 

@@ -8793,7 +8793,9 @@ export type OwnerYear = OwnerYearLine & {
   owed: number;
   paid: number;
   // `owed` by the year of the line's month: the card's owner bar counts this year's, earlier years apart
-  thisYear: { year: number; owed: number; earlierYears: number };
+  thisYear: { year: number; owed: number; earlierYears: number; charged: number };
+  // Σ over the building's owners of what the walk leaves over there (each his own credit)
+  credit: number;
 };
 
 // «Έξοδα ιδιοκτήτη» of a building for the ORGANISATION's current year, the figures «Επισκόπηση»
@@ -8935,7 +8937,8 @@ export async function computeOwnerYear(
     },
     owed: bar.owed,
     paid: bar.paid,
-    thisYear: bar.thisYear
+    thisYear: bar.thisYear,
+    credit: bar.credit
   };
 }
 // §5: the per-term GROSS Αχρέωτα (uncollected vacant-unit expense money) for

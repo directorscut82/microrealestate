@@ -433,7 +433,7 @@ describe("the owners' export", () => {
     expect(header[first - 1]).toBe(EARLIER);
     expect(header.slice(1, first)).toEqual(['Name', 'Tax ID', 'Units', 'Buildings', EARLIER]);
     expect(widths[first - 1]).toBe(30);
-    expect(header.slice(-2)).toEqual(['Total payments', 'Total owed']);
+    expect(header.slice(-3)).toEqual(['Total payments', 'Total owed', 'Credit balance']);
   });
 
   it('in Greek the column has the header of the tenants\' file', async () => {

@@ -483,7 +483,17 @@ function nasCase(world, index, K) {
   const [occ, year, upTo] = index % 2 ? [ctx.occ, ctx.year, ctx.upToTerm] : [new Set(), undefined, undefined];
   const mn = CURRENT.aggregate(K, occ, year, undefined, upTo);
   const first = NAS.aggregate(K, occ, year, undefined, upTo);
-  if (!sameMap(mn, first)) note('aggregate', `year ${year} upTo ${upTo}: ${firstDiff(mn, first)}`);
+  // the reference copy is the code before order SHOW: it does not know these two fields of the aggregate
+  const omitShow = (m) =>
+    new Map(
+      [...m].map(([k, a]) => {
+        const rest = { ...a };
+        delete rest.creditByBuilding;
+        delete rest.owedByBuilding;
+        return [k, rest];
+      })
+    );
+  if (!sameMap(omitShow(mn), first)) note('aggregate', `year ${year} upTo ${upTo}: ${firstDiff(omitShow(mn), first)}`);
   const aggKeys = [...first.keys()];
   const tags = [
     ...new Set(B.flatMap((b) => b.ownerMonthlyExpenses.flatMap((r) => r.payments.map((p) => p.ownerKey).filter(Boolean))))

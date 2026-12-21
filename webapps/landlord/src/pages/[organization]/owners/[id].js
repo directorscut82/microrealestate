@@ -141,6 +141,24 @@ function OwnerDetail() {
   const total = Number(owner?.totalAmount) || 0;
   const paid = Number(owner?.totalPaid) || 0;
   const pct = total > 0 ? Math.round((paid / total) * 100) : 0;
+  // his credit (Σ over his buildings), beside «Οφειλές» and never netted against it; what each
+  // building owes or holds only for an owner with a figure in two or more buildings
+  const outstanding = Number(owner?.totalOutstanding) || 0;
+  const credit = Number(owner?.totalCredit) || 0;
+  const hasCredit = credit > 0.005;
+  const buildingBalances =
+    (owner?.buildingBalances || []).length > 1 ? owner.buildingBalances : [];
+  const creditLine = (
+    <span className="text-olive inline-flex items-center gap-1.5">
+      <span
+        aria-hidden="true"
+        className="size-1.5 rounded-pill shrink-0 bg-olive"
+      />
+      <span>
+        {t('Credit balance')}: <NumberFormat value={credit} />
+      </span>
+    </span>
+  );
   const charges = owner?.charges || [];
   const history = owner?.paymentHistory || [];
   // «Λοιποί ιδιοκτήτες» is a read-only placeholder for an un-named co-owner
@@ -247,7 +265,9 @@ function OwnerDetail() {
           )}
 
           {/* Paid vs total — thin two-tone bar (not the fat near-black blob). */}
-          {total > 0 && (
+          {/* Shown too when his charges add up to zero but he owes in one building and holds a
+              credit in another. */}
+          {(total > 0 || outstanding > 0.005 || hasCredit) && (
             <Card className="p-5 space-y-2">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="text-label text-ink-muted uppercase tracking-wide">
@@ -272,11 +292,55 @@ function OwnerDetail() {
                 <span className="text-olive">
                   {t('Payments made')}: <NumberFormat value={paid} showZero />
                 </span>
-                <span className="text-oxide">
-                  {t('Outstanding')}:{' '}
-                  <NumberFormat value={Number(owner.totalOutstanding) || 0} />
-                </span>
+                {hasCredit && outstanding <= 0.005 ? (
+                  creditLine
+                ) : (
+                  <span className="text-oxide">
+                    {t('Outstanding')}: <NumberFormat value={outstanding} />
+                  </span>
+                )}
               </div>
+              {hasCredit && outstanding > 0.005 && (
+                <div className="flex justify-end text-label">{creditLine}</div>
+              )}
+              {buildingBalances.length > 0 && (
+                <div className="space-y-0.5 pt-1 text-label">
+                  {buildingBalances.flatMap((b) => [
+                    Math.abs(Number(b.outstanding) || 0) > 0.005 && (
+                      <div
+                        key={`${b.buildingId}-owed`}
+                        data-owner-building=""
+                        className="flex items-center gap-1.5 text-oxide"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 rounded-pill shrink-0 bg-oxide"
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          {b.buildingName} · {t('Outstanding')}:{' '}
+                          <NumberFormat value={Number(b.outstanding) || 0} />
+                        </span>
+                      </div>
+                    ),
+                    (Number(b.credit) || 0) > 0.005 && (
+                      <div
+                        key={`${b.buildingId}-credit`}
+                        data-owner-building=""
+                        className="flex items-center gap-1.5 text-olive"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 rounded-pill shrink-0 bg-olive"
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          {b.buildingName} · {t('Credit balance')}:{' '}
+                          <NumberFormat value={Number(b.credit) || 0} />
+                        </span>
+                      </div>
+                    )
+                  ])}
+                </div>
+              )}
             </Card>
           )}
 

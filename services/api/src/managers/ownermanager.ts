@@ -270,6 +270,11 @@ type OwnerAgg = {
   totalAmount: number;
   totalPaid: number;
   totalOutstanding: number;
+  // set by the finalisation of _aggregateOwners, per building id: what the walk leaves over there
+  // (his credit) and what totalOutstanding counts there; answered only as totalCredit and
+  // buildingBalances
+  creditByBuilding?: Record<string, number>;
+  owedByBuilding?: Record<string, number>;
   // does this owner ALSO rent a unit (for the occupancy pill)?
   alsoRents: boolean;
   // contact info from units[].owners[] (first non-empty wins across units) —
@@ -1050,7 +1055,7 @@ export function _aggregateOwners(
   // path; Step-7 round-4 reader-disagreement finding). Step 2: what a month's lines then hold
   // above their worth pays HIS unpaid lines of the same building of that month or an earlier
   // one, oldest first; what is left stays with the building and pays its later months up to
-  // `settleTerm` (his credit there, not shown yet). Each owner's
+  // `settleTerm` (his credit there: creditByBuilding). Each owner's
   // lines are walked alone, so nothing ever masks another owner's debt. Recompute
   // totalOutstanding from the settled per-charge values.
   const settleTerm = upToTerm ?? orgTerm();
@@ -1088,6 +1093,17 @@ export function _aggregateOwners(
       agg.totalPaid = sumOf('paidAmount');
       agg.totalOutstanding = sumOf('outstanding');
     }
+    agg.creditByBuilding = whole
+      ? { ...(whole.get(key)?.creditByBuilding ?? {}) }
+      : Object.fromEntries(settled!.leftover);
+    const counted =
+      upToTerm !== undefined ? agg.charges.filter((c) => !(c.term > upToTerm)) : agg.charges;
+    const owed: Record<string, number> = {};
+    for (const c of counted) {
+      const b = c.buildingId == null ? '' : String(c.buildingId);
+      owed[b] = _round((owed[b] ?? 0) + c.outstanding);
+    }
+    agg.owedByBuilding = owed;
   }
 
   return owners;
@@ -1162,7 +1178,9 @@ export async function ownerBarOfBuilding(
 // so the two add up to `owed` to the cent. A line is of an earlier year only when its term is a
 // readable month (YYYYMMDDHH: a four-digit year, a month 01-12) of a year before `year`; a line whose
 // month cannot be read (no term, 0, a month 13, text) is in `owed` as it always was, and stays in
-// `thisYear.owed`, the figure beside the bar.
+// `thisYear.owed`, the figure beside the bar. `thisYear.charged` is Σ of the amounts of the lines
+// `thisYear.owed` counts (the bar's second number); `credit` Σ of what the walk leaves over in the
+// building for each of its owners (his own; never netted against another's debt).
 export async function ownerBarOfBuildingByYear(
   realmId: string,
   realm: any,
@@ -1172,7 +1190,8 @@ export async function ownerBarOfBuildingByYear(
 ): Promise<{
   owed: number;
   paid: number;
-  thisYear: { year: number; owed: number; earlierYears: number };
+  credit: number;
+  thisYear: { year: number; owed: number; earlierYears: number; charged: number };
 }> {
   const occupiedKeys = await _occupiedKeysForBuildings(realmId, [building]);
   const owners = _aggregateOwners(
@@ -1187,8 +1206,11 @@ export async function ownerBarOfBuildingByYear(
   // in cents: every line's outstanding is a whole number of cents
   let thisYearOwed = 0;
   let earlierYears = 0;
+  let charged = 0;
+  let credit = 0;
   for (const agg of owners.values()) {
     owed = _round(owed + agg.totalOutstanding);
+    for (const left of Object.values(agg.creditByBuilding ?? {})) credit = _round(credit + left);
     for (const c of agg.charges) {
       // the lines totalOutstanding counts (_aggregateOwners)
       if (!(c.term > upToTerm)) {
@@ -1202,7 +1224,10 @@ export async function ownerBarOfBuildingByYear(
           lineMonth <= 12;
         if (readable && lineYear < year)
           earlierYears += Math.round(c.outstanding * 100);
-        else thisYearOwed += Math.round(c.outstanding * 100);
+        else {
+          thisYearOwed += Math.round(c.outstanding * 100);
+          charged += Math.round(c.amount * 100);
+        }
       }
       if (c.term > upToTerm || Math.floor(c.term / 1000000) !== year) continue;
       paid = _round(paid + c.paidAmount);
@@ -1211,10 +1236,12 @@ export async function ownerBarOfBuildingByYear(
   return {
     owed,
     paid,
+    credit,
     thisYear: {
       year,
       owed: thisYearOwed / 100,
-      earlierYears: earlierYears / 100
+      earlierYears: earlierYears / 100,
+      charged: charged / 100
     }
   };
 }
@@ -1243,6 +1270,44 @@ export async function _markAlsoRents(
       agg.name && tenantKeys.has(`name:${agg.name.trim().toLowerCase()}`);
     agg.alsoRents = Boolean(byTax || byName);
   }
+}
+
+// Σ over his buildings of what the walk leaves over in each (his credit, «Πιστωτικό υπόλοιπο»):
+// beside totalOutstanding, never netted against it.
+export function _totalCreditOf(agg: OwnerAgg): number {
+  let sum = 0;
+  for (const left of Object.values(agg.creditByBuilding ?? {})) sum = _round(sum + left);
+  return sum;
+}
+
+// One line per building he has a figure in (a debt or a credit), by building name: what
+// totalOutstanding counts there and his credit there (Σ = totalOutstanding, Σ = totalCredit).
+export function _buildingBalancesOf(agg: OwnerAgg): {
+  buildingId: string;
+  buildingName: string;
+  outstanding: number;
+  credit: number;
+}[] {
+  const names = new Map<string, string>();
+  for (const c of agg.charges) {
+    const b = c.buildingId == null ? '' : String(c.buildingId);
+    if (!names.has(b)) names.set(b, c.buildingName || '');
+  }
+  const owed = agg.owedByBuilding ?? {};
+  const credit = agg.creditByBuilding ?? {};
+  return [...new Set([...Object.keys(owed), ...Object.keys(credit)])]
+    .map((b) => ({
+      buildingId: b,
+      buildingName: names.get(b) ?? '',
+      outstanding: _round(owed[b] ?? 0),
+      credit: _round(credit[b] ?? 0)
+    }))
+    .filter((l) => Math.abs(l.outstanding) > 0.005 || l.credit > 0.005)
+    .sort(
+      (a, b) =>
+        a.buildingName.localeCompare(b.buildingName, 'el') ||
+        a.buildingId.localeCompare(b.buildingId)
+    );
 }
 
 export function _serializeOwnerSummary(agg: OwnerAgg) {
@@ -1290,6 +1355,7 @@ export function _serializeOwnerSummary(agg: OwnerAgg) {
     totalAmount: _round(agg.totalAmount),
     totalPaid: _round(agg.totalPaid),
     totalOutstanding: _round(agg.totalOutstanding),
+    totalCredit: _totalCreditOf(agg),
     alsoRents: agg.alsoRents,
     phone: agg.phone || '',
     email: agg.email || '',
@@ -1467,6 +1533,7 @@ export async function one(req: Req, res: Res) {
 
   return res.json({
     ...(_serializeOwnerSummary(agg) as any),
+    buildingBalances: _buildingBalancesOf(agg),
     charges: agg.charges.sort((a, b) => a.term - b.term),
     paymentHistory,
     ownedProperties,

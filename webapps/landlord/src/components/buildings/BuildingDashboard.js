@@ -1074,9 +1074,21 @@ export default function BuildingDashboard({ building }) {
           ? Number(ownerThisYear.owed) || 0
           : (building?.ownerYear?.owed ?? 0);
         const ownerEarlierYears = Number(ownerThisYear?.earlierYears) || 0;
-        const ownerTotal = Math.round((ownerPaid + ownerOwed) * 100) / 100;
+        // The second number is the charges of this year's months that have come (`thisYear.charged`):
+        // what was paid on them may be above it, and the owners' credit there is its own line, never
+        // netted against what another owner owes. An answer without it reads paid + owed, as it did.
+        const ownerCharged =
+          ownerThisYear?.charged != null ? Number(ownerThisYear.charged) || 0 : null;
+        const ownerTotal =
+          ownerCharged ?? Math.round((ownerPaid + ownerOwed) * 100) / 100;
+        const ownerCredit = Number(building?.ownerYear?.credit) || 0;
+        const hasOwnerCredit = ownerCredit > 0.005;
         const hasOwner =
-          ownerPaid > 0 || ownerOwed > 0 || ownerEarlierYears > 0;
+          ownerPaid > 0 ||
+          ownerOwed > 0 ||
+          ownerEarlierYears > 0 ||
+          ownerTotal > 0.005 ||
+          hasOwnerCredit;
         if (!hasRent && !hasOwner) return null;
         return (
           <Card className="p-5">
@@ -1171,6 +1183,20 @@ export default function BuildingDashboard({ building }) {
                       </>
                     }
                   />
+                  {hasOwnerCredit && (
+                    <div
+                      data-owner-credit=""
+                      className="flex justify-end text-label text-olive mt-1.5"
+                    >
+                      <span>
+                        <span className="text-olive" aria-hidden="true">
+                          ●
+                        </span>{' '}
+                        {t('Credit balance')}:{' '}
+                        <NumberFormat value={ownerCredit} showZero />
+                      </span>
+                    </div>
+                  )}
                   {ownerEarlierYears > 0 && (
                     <div className="text-label text-ink-soft mt-1.5">
                       <span className="text-oxide" aria-hidden="true">

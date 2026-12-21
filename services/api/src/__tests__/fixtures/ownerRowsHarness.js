@@ -441,6 +441,13 @@ export function randomOrg(seed) {
 
 // ── list and statements of one organisation ───────────────────────────────────────────────
 const everyOwnerKey = (list) => [...list.keys()];
+// the reference copy is the code before order SHOW: it does not know these two fields of the aggregate
+const omitShow = (agg) => {
+  const rest = { ...agg };
+  delete rest.creditByBuilding;
+  delete rest.owedByBuilding;
+  return rest;
+};
 
 /**
  * Every line of every apartment where nobody is named twice, on the list AND on the statements, against
@@ -491,7 +498,7 @@ export function compareWithD0(bs, nowTerm, { skipRow = () => false } = {}) {
     seen.lines += theirs.length;
     for (const c of theirs) seen.rows.add(c.ownerExpenseId);
     if (theirs.length === ref.charges.length && mine.length === agg.charges.length) {
-      const whole = firstDiff(agg, ref);
+      const whole = firstDiff(omitShow(agg), ref);
       if (whole) diffs.push(`list ${key}: ${whole}`);
       seen.owners++;
     }

@@ -776,7 +776,8 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
         paidByMonth,
         owedByMonth,
         totalPaid,
-        totalOwed
+        totalOwed,
+        totalCredit: OwnerManager._totalCreditOf(agg as any)
       }
     ];
   });
@@ -802,6 +803,8 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
   });
   columns.push({ header: i18n.__('Total payments'), key: 'totalPaid', width: 15 });
   columns.push({ header: i18n.__('Total owed'), key: 'totalOwed', width: 15 });
+  // his credit (Σ over his buildings), beside «Σύνολο οφειλών» and never netted against it
+  columns.push({ header: i18n.__('Credit balance'), key: 'totalCredit', width: 20 });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ws.columns = columns as any;
 
@@ -814,14 +817,15 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
       buildings: r.buildings,
       owedBefore: r.owedBefore > 0 ? r.owedBefore : null,
       totalPaid: r.totalPaid,
-      totalOwed: r.totalOwed
+      totalOwed: r.totalOwed,
+      totalCredit: r.totalCredit
     };
     for (let i = 0; i < 12; i++) {
       rowObj[`p${i}`] = r.paidByMonth[i] > 0 ? r.paidByMonth[i] : null;
       rowObj[`o${i}`] = r.owedByMonth[i] > 0 ? r.owedByMonth[i] : null;
     }
     const added = ws.addRow(rowObj);
-    ['owedBefore', 'totalPaid', 'totalOwed'].forEach((k) => {
+    ['owedBefore', 'totalPaid', 'totalOwed', 'totalCredit'].forEach((k) => {
       const c = added.getCell(k);
       if (typeof c.value === 'number') c.numFmt = moneyFmt;
     });
