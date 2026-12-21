@@ -73,6 +73,71 @@ export function _amountRefusal(
   return null;
 }
 
+// The payment one draft sends, without its id and its building (the id is derived from this; the
+// building is not part of it); null when the draft sends nothing. The owner allocation contract:
+// no allocation for auto; one entry for specific; the filled lines for custom; the typed amount.
+export function _draftBase(d) {
+  const amt = _round(d.amount);
+  if (!(amt > 0)) return null;
+  let allocation;
+  if (d.mode === 'specific') {
+    if (!d.specificId) return null;
+    allocation = [{ ownerExpenseId: d.specificId, amount: amt }];
+  } else if (d.mode === 'custom') {
+    allocation = Object.entries(d.custom || {})
+      .map(([ownerExpenseId, v]) => ({ ownerExpenseId, amount: _round(v) }))
+      .filter((a) => a.amount > 0.005);
+    if (allocation.length === 0) return null;
+  }
+  return {
+    date: d.date,
+    amount: amt,
+    type: d.type,
+    reference: d.reference,
+    description: d.description,
+    ...(allocation ? { allocation } : {})
+  };
+}
+
+// What each draft records above the lines it pays — pay() keeps it as his credit in one building.
+// «Automatic»: above every listed line (months to come included); «Custom»: above the lines filled;
+// no line listed at all: the whole amount; «Specific»: nothing (refused above its line). The drafts
+// are recorded one after the other, so what an earlier draft places is no longer there for a later one;
+// a draft that is the SAME payment as an earlier one (the same id) is recognised by the server and
+// records nothing: it promises nothing and takes nothing.
+// Exported for its test only (src/__tests__/ownerPaymentExtraWindow.test.jsx).
+export function _extrasOf(drafts, charges, ownerKey) {
+  let left = _round(
+    (charges || []).reduce((s, c) => s + (Number(c.outstanding) || 0), 0)
+  );
+  const listed = (charges || []).length > 0;
+  const ids = new Set();
+  return (drafts || []).map((d) => {
+    const amt = _round(d.amount);
+    if (!(amt > 0)) return 0;
+    const base = _draftBase(d);
+    const id = base ? stableOwnerTxnId(ownerKey, base) : null;
+    if (id && ids.has(id)) return 0;
+    if (id) ids.add(id);
+    if (!listed) return amt;
+    if (d.mode === 'specific') {
+      left = Math.max(0, _round(left - amt));
+      return 0;
+    }
+    const placed =
+      d.mode === 'custom'
+        ? _round(
+            Object.values(d.custom || {})
+              .map((v) => _round(v))
+              .filter((v) => v > 0.005)
+              .reduce((s, v) => s + v, 0)
+          )
+        : Math.min(amt, left);
+    left = Math.max(0, _round(left - placed));
+    return Math.max(0, _round(amt - placed));
+  });
+}
+
 // A new-καταβολή draft — the owner twin of PaymentTabs' emptyPayment(). The
 // owner endpoint records ONE payment per call (date/amount/type/reference/
 // description + an allocation across the owner's charges), so each draft is one
@@ -87,6 +152,7 @@ const emptyDraft = () => ({
   description: '',
   mode: 'auto', // auto | specific | custom
   specificId: '',
+  creditBuildingId: '', // the building that keeps an extra, for an owner with two or more
   custom: {} // ownerExpenseId -> amount string
 });
 
@@ -164,6 +230,42 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
   const viewIdx = viewTerm == null ? -1 : monthTerms.indexOf(viewTerm);
   const visibleCharges = viewIdx >= 0 ? chargesByMonth[viewIdx][1] : [];
 
+  // His buildings (where he owns an apartment), by name: an extra lands in one of them, so with two
+  // or more the window asks which. The buildings of his that hold a credit are named at the top.
+  const buildingOptions = useMemo(() => {
+    const byId = new Map();
+    for (const p of owner?.ownedProperties || []) {
+      const id = String(p.buildingId || '');
+      if (id && !byId.has(id)) byId.set(id, p.buildingName || '');
+    }
+    return [...byId.entries()]
+      .map(([buildingId, buildingName]) => ({ buildingId, buildingName }))
+      .sort((a, b) => a.buildingName.localeCompare(b.buildingName, 'el'));
+  }, [owner]);
+  const creditBuildings = (owner?.buildingBalances || []).filter(
+    (b) => (Number(b.credit) || 0) > 0.005
+  );
+  const extras = useMemo(
+    () => _extrasOf(drafts, outstandingCharges, owner?.ownerKey),
+    [drafts, outstandingCharges, owner]
+  );
+  const asksBuilding = (i) =>
+    (extras[i] || 0) > 0.005 && buildingOptions.length > 1;
+  // A building picked for an extra is forgotten as soon as the draft stops asking for one (its extra
+  // is gone, the mode gives none, it became the same payment as an earlier draft): when the select
+  // comes back it asks again, and a choice made for another amount is never sent.
+  useEffect(() => {
+    setDrafts((prev) => {
+      const ex = _extrasOf(prev, outstandingCharges, owner?.ownerKey);
+      const stale = (d, i) =>
+        d.creditBuildingId &&
+        !((ex[i] || 0) > 0.005 && buildingOptions.length > 1);
+      return prev.some(stale)
+        ? prev.map((d, i) => (stale(d, i) ? { ...d, creditBuildingId: '' } : d))
+        : prev;
+    });
+  }, [drafts, outstandingCharges, buildingOptions, owner]);
+
   // Reset on (re)open.
   useEffect(() => {
     if (open) {
@@ -190,7 +292,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
   // contract: omit allocation for auto; one entry for specific; per-charge for
   // custom). Returns null when the draft is empty/invalid.
   const draftToPayload = useCallback(
-    (d) => {
+    (d, asks) => {
       const amt = _round(d.amount);
       if (!(amt > 0)) return null;
       let allocation;
@@ -204,9 +306,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
         if (allocation.length === 0)
           return { error: t('Enter at least one charge amount') };
         const allocSum = _round(allocation.reduce((s, a) => s + a.amount, 0));
-        // Block over-allocation client-side (server would 422). The submitted
-        // amount IS the allocation sum in custom mode, so the toast + the
-        // recorded figure can never disagree.
+        // Block over-allocation client-side (server would 422).
         if (allocSum > amt + 0.005) {
           // R2-M6: org locale/currency, €-free key.
           return {
@@ -216,21 +316,11 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
           };
         }
       }
-      // In custom mode the payment amount IS the allocation sum (so no surplus
-      // is silently dropped and the toast is truthful); auto/specific use the
-      // typed amount.
-      const payloadAmount =
-        d.mode === 'custom'
-          ? _round(allocation.reduce((s, a) => s + a.amount, 0))
-          : amt;
-      const base = {
-        date: d.date,
-        amount: payloadAmount,
-        type: d.type,
-        reference: d.reference,
-        description: d.description,
-        ...(allocation ? { allocation } : {})
-      };
+      // An owner in two or more buildings names the one that keeps the extra: without it
+      // nothing is sent (pay() would refuse the payment whole).
+      if (asks && !d.creditBuildingId) return { error: t('Select a building') };
+      // The typed amount in every mode: what the lines do not take is recorded as his credit.
+      const base = _draftBase(d);
       return {
         payload: {
           ...base,
@@ -238,7 +328,8 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
           // after a dialog close/reopen or refresh) reconciles server-side and
           // records only the not-yet-landed remainder — never double-records a
           // partial multi-building commit (Step-7 round-5).
-          txnId: stableOwnerTxnId(owner.ownerKey, base)
+          txnId: stableOwnerTxnId(owner.ownerKey, base),
+          ...(asks ? { creditBuildingId: d.creditBuildingId } : {})
         }
       };
     },
@@ -286,7 +377,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     }
     const items = [];
     for (const { d, i } of realIdx) {
-      const r = draftToPayload(d);
+      const r = draftToPayload(d, asksBuilding(i));
       if (r?.error) {
         toast.error(r.error);
         return;
@@ -301,9 +392,9 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     let anyReconciled = false;
     try {
       for (const it of items) {
-        // Report the server's ACTUALLY-allocated sum, never the typed amount —
-        // an auto/custom overpayment drops the surplus (no owner carry-forward
-        // ledger), so the typed figure would over-state what landed.
+        // Report the server's ACTUALLY-recorded sum (the lines and the extra kept
+        // as credit), never the typed amount: a payment recorded in part before
+        // (reconciledTotal) or already recorded would make the typed figure untrue.
         const res = await mutation.mutateAsync(it.payload);
         committedDraftIndexes.push(it.draftIndex);
         // The content-derived txnId dedups a retry, but two GENUINELY-separate
@@ -381,6 +472,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
   }, [
     drafts,
     draftToPayload,
+    asksBuilding,
     amountRefusal,
     mutation,
     refreshOwners,
@@ -450,12 +542,13 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
       Object.values(d.custom).reduce((s, v) => s + (Number(v) || 0), 0)
     );
     // Delta between the typed amount and the custom allocation — mirrors the
-    // rent AllocationBlock so the landlord sees an under/over-allocation
-    // BEFORE submit (the owner endpoint silently drops an under-allocated
-    // surplus; an over-allocation is rejected 422). Only meaningful in custom.
+    // rent AllocationBlock so the landlord sees an over-allocation BEFORE submit
+    // (rejected 422); what is left over is the extra below. Only meaningful in custom.
     const draftAmt = _round(d.amount);
     const customDelta = _round(draftAmt - customTotal);
     const refusal = amountRefusal(d);
+    const extra = extras[index] || 0;
+    const asks = asksBuilding(index);
     return (
       <div key={index} className="mb-4 p-3 border rounded-md bg-bone">
         <div className="flex justify-between items-center mb-2">
@@ -646,31 +739,63 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
                     <NumberFormat value={draftAmt} />
                   </span>
                 </div>
-                {/* Under/over-allocation warning (mirrors AllocationBlock).
-                    Over → server rejects; under → the typed surplus is dropped
-                    (no owner carry-forward), so warn the landlord before submit. */}
-                {Math.abs(customDelta) > 0.005 && (
-                  <div
-                    className={
-                      'text-xs ' +
-                      (customDelta < 0 ? 'text-oxide' : 'text-amber-600')
-                    }
-                  >
+                {/* Over-allocation (mirrors AllocationBlock): the server rejects it, so it is
+                    refused before submit. What the lines leave of the amount is the line
+                    «… χωρίς κατανομή σε γραμμή (καταγράφεται ως πίστωση)» below. */}
+                {customDelta < -0.005 && (
+                  <div className="text-xs text-oxide">
                     {/* R2-M6: org locale/currency, €-free keys. */}
-                    {customDelta < 0
-                      ? t('Over-allocated by {{amount}}', {
-                          amount: formatNumber(Math.abs(customDelta))
-                        })
-                      : t(
-                          '{{amount}} of this payment is unallocated and will not be recorded.',
-                          {
-                            amount: formatNumber(customDelta)
-                          }
-                        )}
+                    {t('Over-allocated by {{amount}}', {
+                      amount: formatNumber(Math.abs(customDelta))
+                    })}
                   </div>
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* The extra: kept as his credit in one building — which one, when he has two or more. */}
+        {extra > 0.005 && (
+          <div className="mt-3 space-y-2">
+            {asks && (
+              <div className="space-y-1">
+                <label className="text-sm text-muted-foreground">
+                  {t('Building')}
+                </label>
+                <Select
+                  // always controlled: '' shows the placeholder; `undefined` would let the select
+                  // keep the choice of a deleted draft whose card this one now uses
+                  value={d.creditBuildingId || ''}
+                  onValueChange={(val) =>
+                    setDraft(index, { creditBuildingId: val })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder={t('Select a building')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {buildingOptions.map((b) => (
+                      <SelectItem key={b.buildingId} value={b.buildingId}>
+                        {b.buildingName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <div
+              data-owner-extra=""
+              className="flex items-center gap-1.5 text-xs text-olive"
+            >
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-pill shrink-0 bg-olive"
+              />
+              <span className="min-w-0">
+                {t('{{amount}} unallocated', { amount: formatNumber(extra) })}
+              </span>
+            </div>
           </div>
         )}
 
@@ -709,6 +834,27 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
 
         {/* flex-1 min-h-0 caps the scroll area so the footer stays on screen. */}
         <div className="flex-1 min-h-0 p-4 overflow-y-auto scrollbar-branded mx-auto w-full max-w-screen-lg space-y-4">
+          {/* What each of his buildings holds as credit, drawn as on his page. */}
+          {creditBuildings.length > 0 && (
+            <div className="space-y-0.5 text-label">
+              {creditBuildings.map((b) => (
+                <div
+                  key={b.buildingId}
+                  data-owner-building=""
+                  className="flex items-center gap-1.5 text-olive"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-pill shrink-0 bg-olive"
+                  />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {b.buildingName} · {t('Credit balance')}:{' '}
+                    <NumberFormat value={Number(b.credit) || 0} />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           {/* Per-charge summary — every outstanding eksoda type + επισκευή,
               grouped by month, with Οφειλόμενο / Καταβολή / Υπόλοιπο. */}
           {viewIdx >= 0 ? (
@@ -774,7 +920,6 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
               type="button"
               variant="outline"
               onClick={() => setDrafts((prev) => [...prev, emptyDraft()])}
-              disabled={outstandingCharges.length === 0}
             >
               <LuPlus className="size-4 mr-1" />
               {drafts.length > 0

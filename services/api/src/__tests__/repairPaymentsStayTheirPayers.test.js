@@ -652,21 +652,39 @@ describe('amendment A — an orphan payment is kept and read as live reads it', 
     return pay(A_FIXED, { ...base, txnId: stableOwnerTxnId(keyOf(A_FIXED), base) });
   };
 
-  it('a title edit: the list reads 40 / 40, as live; nothing lost; B recognised, A records 30 as live', async () => {
+  // A's retype under his corrected key is not recognised (another ΑΦΜ): it is a new payment, and since
+  // order WIN what his lines do not take is kept as his credit, one row of source 'credit'
+  const retypedId = (pa) => {
+    const { txnId: _t, ...base } = pa;
+    void _t;
+    return stableOwnerTxnId(keyOf(A_FIXED), base);
+  };
+  const slicesOf = (txnId) =>
+    plain().ownerMonthlyExpenses.flatMap((e) =>
+      (e.payments || [])
+        .filter((x) => x.txnId === txnId)
+        .map((x) => ({ source: e.source, amount: e.amount, hasExpenseId: !!e.expenseId, paid: x.amount, tag: x.ownerKey }))
+    );
+  it('a title edit: the list reads 40 / 40, as live; nothing lost; B recognised; A’s retype (not recognised) records 50: 30 on his line, 20 as his credit', async () => {
     const p = await setup();
     expect(await title()).toBe(200);
     expect(paidAB()).toEqual([40, 40]);
     expect(allCash()).toBe(80);
-    expect(await replays(p)).toMatchObject({ code: 200, allocated: 30 });
+    expect(await replays(p)).toEqual({ code: 200, already: false, allocated: 50 });
+    const credit = slicesOf(retypedId(p.pa)).filter((x) => x.source === 'credit');
+    expect(credit).toEqual([{ source: 'credit', amount: 0, hasExpenseId: true, paid: 20, tag: keyOf(A_FIXED) }]);
+    expect(r2(slicesOf(retypedId(p.pa)).filter((x) => x.source !== 'credit').reduce((s, x) => s + x.paid, 0))).toBe(30);
+    expect(allCash()).toBe(130);
   });
-  it('a tenant moves in: 40 / 40, as live; nothing lost', async () => {
+  it('a tenant moves in: 40 / 40, as live; nothing lost; A’s retype (not recognised, nothing owed) is paid ahead: 50 as his credit', async () => {
     const p = await setup({ chargeableTo: 'tenants', chargeOwnerWhenVacant: true });
     await moveIn();
     expect(paidAB()).toEqual([40, 40]);
     expect(allCash()).toBe(80);
     const a = await replays(p);
-    // live: nothing left to pay → refused, nothing recorded
-    expect(a.code === 422 || (a.code === 200 && !a.allocated)).toBe(true);
+    expect(a).toEqual({ code: 200, already: false, allocated: 50 });
+    expect(slicesOf(retypedId(p.pa))).toEqual([{ source: 'credit', amount: 0, hasExpenseId: true, paid: 50, tag: keyOf(A_FIXED) }]);
+    expect(allCash()).toBe(130);
   });
   it('a title edit, then a tenant moves in: 40 / 40 after each step', async () => {
     const p = await setup({ chargeableTo: 'tenants', chargeOwnerWhenVacant: true });

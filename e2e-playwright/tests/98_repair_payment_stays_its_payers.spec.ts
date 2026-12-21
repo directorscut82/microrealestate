@@ -391,7 +391,9 @@ test('98.4 — ia, «Ιδιοκτήτες» after the repair went to the tenant:
   await expect(a).toContainText(/50,00\s*€\s*\/\s*20,00\s*€/, {
     timeout: 30_000
   });
-  await expect(a).toContainText('Εξοφλημένα');
+  // A's 30 above his 20 is his credit: the list draws the credit pill in place of «Εξοφλημένα»
+  await expect(a).toContainText(/Πιστωτικό υπόλοιπο:\s*30,00\s*€/);
+  await expect(a).not.toContainText('Εξοφλημένα');
   await expect(b).toContainText(/0,00\s*€\s*\/\s*20,00\s*€/);
   await expect(b).toContainText(/Οφειλές:\s*20,00\s*€/);
 });

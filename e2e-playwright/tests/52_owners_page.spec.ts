@@ -76,14 +76,20 @@ test.beforeAll(async () => {
   test.skip(probe === null, 'portainer-token absent');
   if (!TEST_EMAIL || !TEST_PASSWORD) throw new Error('missing TEST creds');
   const raw = seed();
-  const lastLine = String(raw).split('\n').map((l) => l.trim()).filter(Boolean).pop()!;
+  const lastLine = String(raw)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .pop()!;
   expect(lastLine).not.toBe('NO_REALM');
   realmId = (lastLine.match(/[a-f0-9]{24}/i) || [''])[0];
   expect(realmId).toBeTruthy();
 });
 
 test.afterAll(async () => {
-  mongoExec(`db.buildings.deleteOne({_id: ObjectId("${BID}")}); print("cleaned");`);
+  mongoExec(
+    `db.buildings.deleteOne({_id: ObjectId("${BID}")}); print("cleaned");`
+  );
 });
 
 async function signIn(page: Page) {
@@ -96,10 +102,14 @@ async function signIn(page: Page) {
     .toMatch(/\/(firstaccess|dashboard)/);
 }
 
-test('52.1 — Owners page lists the seeded owner with outstanding', async ({ page }) => {
+test('52.1 — Owners page lists the seeded owner with outstanding', async ({
+  page
+}) => {
   await signIn(page);
   await page.goto(`${encodeURIComponent(REALM_NAME)}/owners`);
-  await expect(page.locator('[data-cy=ownersPage]')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-cy=ownersPage]')).toBeVisible({
+    timeout: 20_000
+  });
   // The owner card shows the name + an Outstanding pill (€120).
   const card = page.locator('text=' + OWNER_NAME).first();
   await expect(card, 'owner card present').toBeVisible({ timeout: 15_000 });
@@ -124,14 +134,20 @@ test('52.2 — record a payment via the dialog drops outstanding + readback conf
   expect(before, 'no payments before').toBe(0);
 
   // Open the payment dialog.
-  await page.getByRole('button', { name: /Record an owner payment|Καταχώρηση πληρωμής/ }).click();
+  await page
+    .getByRole('button', {
+      name: /Record an owner payment|Καταχώρηση πληρωμής/
+    })
+    .click();
   // Pre-existing drift (NOT this branch): OwnerPaymentDialog was rebuilt to
   // mirror the tenant payment UI (commits a8e1516f→51eda92a). The dialog opens
   // with NO draft rows — the landlord clicks "Add a payment" to add one, which
   // reveals the amount input (id = RHF field-array path 'ownerPay.0.amount';
   // attribute selector because the id has dots). The old spec used a flat
   // '#ownerPayAmount' that no longer exists and skipped the add-row step.
-  await page.getByRole('button', { name: /Add a payment|Προσθήκη πληρωμής/ }).click();
+  await page
+    .getByRole('button', { name: /Add a payment|Προσθήκη πληρωμής/ })
+    .click();
   const ownerPayAmount = page.locator('[id="ownerPay.0.amount"]');
   await expect(ownerPayAmount).toBeVisible({ timeout: 10_000 });
   // €120 in auto mode (default) → settles the €120 charge.
@@ -148,11 +164,12 @@ test('52.2 — record a payment via the dialog drops outstanding + readback conf
   await expect(page.locator('[data-cy=ownerDetailPage]')).toBeVisible({
     timeout: 20_000
   });
-  // After full settlement the "Record" button is disabled (outstanding<=0).
+  // After full settlement the "Record" button stays enabled: an owner who owes
+  // nothing can be paid ahead, the payment kept as his credit (order WIN).
   const recordBtn = page.getByRole('button', {
     name: /Record an owner payment|Καταχώρηση πληρωμής/
   });
-  await expect(recordBtn, 'record button disabled once settled').toBeDisabled({
+  await expect(recordBtn, 'record button enabled once settled').toBeEnabled({
     timeout: 15_000
   });
 });

@@ -470,10 +470,17 @@ describe('(f) November’s 50 above its worth pays December', () => {
     expect(answer.allocatedTotal).toBe(50);
   });
 
-  it('20/12/2026: «Αυτόματα» 60 records 50 on December (what he owes), as the window always did with the rest', async () => {
+  it('20/12/2026: «Αυτόματα» 60 records 50 on December (what he owes) and keeps the other 10 as ONE credit row in his building (order WIN)', async () => {
     const answer = await pay(60);
-    expect(answer.allocatedTotal).toBe(50);
+    expect(answer.allocatedTotal).toBe(60);
     expect(docs[0].ownerMonthlyExpenses[1].payments.map((p) => p.amount)).toEqual([50]);
+    const credits = docs[0].ownerMonthlyExpenses.filter((r) => r.source === 'credit');
+    expect(credits).toHaveLength(1);
+    expect([credits[0].amount, typeof credits[0].expenseId, !!credits[0].expenseId]).toEqual([0, 'string', true]);
+    expect(credits[0].payments.map((p) => [p.amount, p.ownerKey, p.txnId])).toEqual([[10, KEY, null]]);
+    expect(
+      r2(docs[0].ownerMonthlyExpenses.flatMap((r) => r.payments).reduce((s, p) => s + p.amount, 0))
+    ).toBe(160);
   });
 
   it('20/12/2026: the PDF November unchanged («Πιστωτικό υπόλοιπο 50,00 €»), December 100 · −50 · 50 · 0 · 50; the messages', async () => {

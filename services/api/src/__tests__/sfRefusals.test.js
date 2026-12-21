@@ -293,13 +293,26 @@ describe('owner payment (rows 4, 5 and 42-43)', () => {
     );
   });
 
-  it('an owner with every charge settled: nothing to allocate, 422, marked (row 42)', async () => {
+  it('an owner with every charge settled is paid ahead (order WIN): one building, his credit there; two, without a building, 422 «Επιλέξτε κτίριο», marked', async () => {
     docs = [building({ paid: true })];
-    expectRefusal(
-      await record({}),
-      422,
-      'Ο ιδιοκτήτης δεν έχει οφειλόμενες χρεώσεις, οπότε η καταβολή δεν έχει πού να κατανεμηθεί.'
-    );
+    const realTenants = Collections.Tenant.find;
+    Collections.Tenant.find = () => ({ lean: async () => [] });
+    try {
+      expect(await record({})).toBeNull();
+    } finally {
+      Collections.Tenant.find = realTenants;
+    }
+    expect(
+      docs[0].ownerMonthlyExpenses
+        .filter((r) => r.source === 'credit')
+        .map((r) => r.payments.map((p) => p.amount))
+    ).toEqual([[40]]);
+    const first = building({ paid: true });
+    const second = { ...building({ paid: true }), _id: 'b2' };
+    second.toObject = () => ({ ...first.toObject(), _id: 'b2' });
+    docs = [first, second];
+    expectRefusal(await record({}), 422, 'Επιλέξτε κτίριο');
+    expect(first.ownerMonthlyExpenses.filter((r) => r.source === 'credit')).toEqual([]);
   });
 
   it('a charge that is gone or not this owner’s: 422, marked, one sentence (4 β)', async () => {

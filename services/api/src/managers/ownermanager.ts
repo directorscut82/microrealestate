@@ -1,12 +1,13 @@
 import {
   Collections,
-  logger,
   ServiceError,
   OwnerStatement
 } from '@microrealestate/common';
 import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import { validateFiniteNumber, validateStringField } from '../validators.js';
+import i18n from 'i18n';
 import moment from 'moment';
+import { Types as MongooseTypes } from 'mongoose';
 import { orgTerm, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
 import { stableOwnerTxnId } from '../utils/ownerpaymenttxn.js';
@@ -1560,8 +1561,8 @@ function _ownerOwedLines(agg: OwnerAgg): {
 
 // Auto-spread a payment amount across owed lines OLDEST-FIRST (the lines are
 // pre-sorted by term). Returns allocation entries [{ownerExpenseId, amount}]
-// summing to min(amount, Σ owed). Surplus (over the total owed) is left
-// unallocated by the caller. Pure + exported for unit testing.
+// summing to min(amount, Σ owed). Surplus (over the total owed) is left to the
+// caller (pay() keeps it as the owner's credit). Pure + exported for unit testing.
 export function autoSpreadOwnerPayment(
   amount: number,
   owedLines: { ownerExpenseId: string; amount: number }[]
@@ -1712,6 +1713,54 @@ export function committedSlicesForTxn(
   return { byCharge, total };
 }
 
+// What the SAME PERSON already holds under this very id string with ANOTHER key of his that
+// committedSlicesForTxn did not count: his keys of the same ΑΦΜ that share no apartment with him
+// (otherKeysOf; an earlier key of his lines that its row reads as his is counted there already).
+// pay() takes it off the extra only — the lines are served as they always were — so an id reused
+// across a half-corrected person (an API caller's explicit id) never records his money twice. A
+// slice of another person under the same id is not his: it is never taken off.
+export function heldUnderHisOtherKeys(
+  buildings: any[],
+  txnId: string | null,
+  ownerKey: string
+): number {
+  if (!txnId) return 0;
+  const { others } = otherKeysOf(buildings, ownerKey);
+  let total = 0;
+  for (const b of buildings || []) {
+    const ownerSetOf = rowOwnerSetOf(b);
+    for (const row of b?.ownerMonthlyExpenses || []) {
+      for (const p of row?.payments || []) {
+        if (!p?.txnId || String(p.txnId) !== txnId) continue;
+        const tag = String(p?.ownerKey || '');
+        const set = ownerSetOf(row);
+        const resolved = OwnerStatement.resolveOwnerTag(p.ownerKey, set.keys, set.former);
+        // already counted as committed
+        if (tag === ownerKey || resolved === ownerKey) continue;
+        if (!others.has(tag)) continue;
+        const amt = _round(Number(p.amount) || 0);
+        if (amt > 0.005) total = _round(total + amt);
+      }
+    }
+  }
+  return total;
+}
+
+// The name of the credit line pay() writes, in the language the organisation is answered in (as the
+// Excel's headers); the approved Greek text when the api's translations are not loaded, so that a
+// payment never fails for the name of its line.
+function _creditLineName(locale: string | undefined): string {
+  try {
+    if ((i18n.getLocales?.() || []).length) {
+      const text = i18n.__({ phrase: 'Credit from a payment', locale });
+      if (typeof text === 'string' && text) return text;
+    }
+  } catch {
+    // not loaded
+  }
+  return 'Πίστωση από καταβολή';
+}
+
 // Reduce a caller-supplied allocation by the slices a prior partial commit
 // already landed (per charge). Fully-committed entries drop out; partially
 // committed entries shrink to the remainder. Pure + exported for unit testing.
@@ -1737,7 +1786,29 @@ const OWNER_CHARGES_CHANGED =
 // When allocation omitted → auto-spread oldest-term-first across the owner's
 // outstanding charges. The payment is fanned onto the matched rows'
 // payments[]; derived paid recomputed per row; the touched buildings saved.
+// ONE request at a time per (organisation, payment id): a second request with the same txnId starts
+// only when the first has ended, so it reads what the first stored. The search for what this id
+// already holds (committedSlicesForTxn) runs before anything is written, and two requests for the
+// same payment that chose different buildings save different documents, so no version check could
+// stop the second (the same 50 was recorded in both). In-process: it holds for ONE api process,
+// which is what the NAS runs. A request without a txnId is not chained; a request that throws
+// releases the next; the key goes when its last request ends.
+const _payChains = new Map<string, Promise<unknown>>();
 export async function pay(req: Req, res: Res) {
+  const txnId = req.body?.payment?.txnId;
+  if (typeof txnId !== 'string' || !txnId) return _payNow(req, res);
+  const key = `${String(req.realm?._id ?? '')}|${txnId}`;
+  const run = (_payChains.get(key) || Promise.resolve()).then(() => _payNow(req, res));
+  const settled = run.catch(() => undefined);
+  _payChains.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (_payChains.get(key) === settled) _payChains.delete(key);
+  }
+}
+
+async function _payNow(req: Req, res: Res) {
   const realm = req.realm;
   // Express already decodes the path param once — no second decode (URIError
   // on '%'-names). Verbatim.
@@ -1891,43 +1962,56 @@ export async function pay(req: Req, res: Res) {
       remainderAmount > 0.005
         ? autoSpreadOwnerPayment(remainderAmount, owed)
         : [];
-    const allocatedSum = _round(
-      allocation.reduce((s, a) => s + a.amount, 0)
-    );
-    const surplus = _round(remainderAmount - allocatedSum);
-    // surplus (overpayment) is dropped here — owner has no carry-forward
-    // ledger across terms the way rent does; a future feature could credit it.
-    if (surplus > 0.005) {
-      logger.info(
-        `owner payment surplus €${surplus} for ${ownerKey} not allocated (no outstanding charge left)`
-      );
-    }
   }
 
-  if (allocation.length === 0) {
-    // A retry whose txnId already landed slices is FULLY recorded — answer
+  // THE EXTRA: what is left of the amount once the lines are served and what this payment's id already
+  // holds is counted (its lines and its credit alike, committedSlicesForTxn), so a payment typed again
+  // or completing a half-failed one writes it once — and less what the SAME PERSON already holds
+  // under this very id with another key of his (heldUnderHisOtherKeys): a replay never writes money
+  // twice. It is kept as his credit in ONE building where he owns an apartment: his only one, or,
+  // with two or more, the one the window asks him to pick — without a valid pick nothing at all is
+  // written. A credit never pays another building.
+  const extra = Math.max(
+    0,
+    _round(
+      _round(amount) -
+        committed.total -
+        allocation.reduce((s, a) => s + a.amount, 0) -
+        heldUnderHisOtherKeys(lean as any[], txnId, ownerKey)
+    )
+  );
+  let creditBuilding: any = null;
+  let creditName = '';
+  if (extra > 0.005) {
+    const his = Array.from(agg.buildingIds);
+    const picked = String(payment.creditBuildingId ?? '');
+    const chosen =
+      his.length === 1 ? his[0] : his.includes(picked) ? picked : null;
+    creditBuilding = chosen
+      ? buildings.find((b: any) => String(b._id) === chosen)
+      : null;
+    if (!creditBuilding) throw refusal('Επιλέξτε κτίριο', 422);
+    creditName = _creditLineName(realm!.locale);
+  }
+
+  if (allocation.length === 0 && !creditBuilding) {
+    // A retry whose txnId already landed every slice is FULLY recorded — answer
     // success idempotently (nothing more to write), never 422. The response
     // reports what actually landed (the committed total), same as a first
-    // submit would have.
-    if (committed.total > 0.005) {
-      const freshLean = lean;
-      const freshOccupied = occupiedKeys;
-      const freshOwners = _aggregateOwners(freshLean as any[], freshOccupied);
-      await _markAlsoRents(String(realm!._id), freshOwners);
-      const updated = freshOwners.get(ownerKey);
-      return res.json(
-        updated
-          ? {
-              ..._serializeOwnerSummary(updated),
-              allocatedTotal: committed.total,
-              alreadyRecorded: true
-            }
-          : { ownerKey, allocatedTotal: committed.total, alreadyRecorded: true }
-      );
-    }
-    throw refusal(
-      'Ο ιδιοκτήτης δεν έχει οφειλόμενες χρεώσεις, οπότε η καταβολή δεν έχει πού να κατανεμηθεί.',
-      422
+    // submit would have. (Otherwise there is an extra: an amount is at least 0,01.)
+    const freshLean = lean;
+    const freshOccupied = occupiedKeys;
+    const freshOwners = _aggregateOwners(freshLean as any[], freshOccupied);
+    await _markAlsoRents(String(realm!._id), freshOwners);
+    const updated = freshOwners.get(ownerKey);
+    return res.json(
+      updated
+        ? {
+            ..._serializeOwnerSummary(updated),
+            allocatedTotal: committed.total,
+            alreadyRecorded: true
+          }
+        : { ownerKey, allocatedTotal: committed.total, alreadyRecorded: true }
     );
   }
 
@@ -2003,6 +2087,46 @@ export async function pay(req: Req, res: Res) {
     recomputeOwnerExpensePaid(t.row);
     touchedBuildings.add(String(t.building._id));
   }
+  if (creditBuilding) {
+    // A fresh expense id that no expense, repair or row of the building has: a row without one makes
+    // its building impossible to save again (the schema requires it), and an existing one would tie
+    // the credit to that obligation.
+    const taken = new Set<string>([
+      ...(creditBuilding.expenses || []).map((e: any) => String(e._id)),
+      ...(creditBuilding.repairs || []).map((r: any) => String(r._id)),
+      ...(creditBuilding.ownerMonthlyExpenses || []).map((r: any) => String(r.expenseId))
+    ]);
+    let expenseId = new MongooseTypes.ObjectId().toString();
+    while (taken.has(expenseId)) expenseId = new MongooseTypes.ObjectId().toString();
+    // his first unit there that is linked to an apartment (a credit on no apartment does not follow
+    // one at a sale); none linked: on no apartment
+    const unit = (creditBuilding.units || [])
+      .filter((u: any) => (u.owners || []).some((o: any) => ownerKeyOf(o) === ownerKey))
+      .find((u: any) => u.propertyId);
+    creditBuilding.ownerMonthlyExpenses.push({
+      // its own id, as every stored row has (the readers and committedSlicesForTxn key a slice by it)
+      _id: new MongooseTypes.ObjectId(),
+      expenseId,
+      term: orgTerm(),
+      amount: 0,
+      description: creditName,
+      propertyId: unit?.propertyId ? String(unit.propertyId) : null,
+      source: 'credit',
+      paid: false,
+      payments: [
+        {
+          date: pDate,
+          amount: extra,
+          type,
+          reference: payment.reference || '',
+          description: payment.description || '',
+          ownerKey,
+          txnId
+        }
+      ]
+    });
+    touchedBuildings.add(String(creditBuilding._id));
+  }
 
   for (const b of buildings as any[]) {
     if (!touchedBuildings.has(String(b._id))) continue;
@@ -2020,16 +2144,16 @@ export async function pay(req: Req, res: Res) {
     }
   }
 
-  // The amount ACTUALLY allocated to charges (≤ payment.amount). For an
-  // auto-spread overpayment the surplus is dropped (owner has no carry-forward
-  // ledger), so this can be < payment.amount — the client must report THIS,
-  // not the typed amount, or it would tell the landlord more money was
-  // recorded than actually landed on the ledger (adversarial finding).
+  // The amount recorded now (≤ payment.amount): the lines plus the extra kept
+  // as credit — the client reports THIS, not the typed amount, so it never
+  // tells the landlord more money was recorded than actually landed on the
+  // ledger (adversarial finding).
   // On an idempotent retry this write covered only the REMAINDER; add the
   // slices the prior partial commit already landed so the reported total is
   // what the whole submit recorded, matching what a clean first submit reports.
   const allocatedTotal = _round(
     targets.reduce((s, tgt) => s + (Number(tgt.amount) || 0), 0) +
+      (creditBuilding ? extra : 0) +
       committed.total
   );
 

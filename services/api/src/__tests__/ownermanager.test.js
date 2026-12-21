@@ -163,7 +163,7 @@ describe('autoSpreadOwnerPayment — oldest-first allocation', () => {
       { ownerExpenseId: 'c', amount: 20 }
     ]);
   });
-  it('surplus beyond total owed is left unallocated (caller drops it)', () => {
+  it('surplus beyond total owed is left to the caller (pay() keeps it as credit)', () => {
     const alloc = autoSpreadOwnerPayment(130, owed);
     const sum = alloc.reduce((s, a) => s + a.amount, 0);
     expect(sum).toBe(100); // only 100 owed; 30 surplus not allocated

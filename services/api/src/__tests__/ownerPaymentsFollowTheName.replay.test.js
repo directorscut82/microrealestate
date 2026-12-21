@@ -158,15 +158,19 @@ describe('a person on two apartments, corrected in the first only, replays his p
     expect(stored()).toBe(100);
   });
 
-  it('from his new-name page the browser hashes the key: another txnId. Now he owes nothing there; on nas he owed 25 and it was written', async () => {
+  it('from his new-name page another txnId: a new payment. He owes nothing there (on nas he owed 25 and it was written), so it is paid ahead: 100 as his credit (order WIN)', async () => {
     await paidInTwo();
     correctInFirst();
     // nas: the stale tag on the first apartment divides its cash 25 / 25: he "owes" 25 under his new name
     expect(nasWould(K_NEW, 100, 'RKTXN-REPLAY-2')).toEqual({ recognised: 0, writes: 25 });
     const other = await record(K_NEW, 100, 'RKTXN-REPLAY-2');
-    expect(other.answer).toBeUndefined();
-    expect(other.error.statusCode ?? other.error.status).toBe(422);
-    expect(stored()).toBe(100);
+    expect(other.error).toBeUndefined();
+    expect(other.answer.allocatedTotal).toBe(100);
+    expect(other.answer.alreadyRecorded).toBeUndefined();
+    const credits = state.rows.filter((r) => r.source === 'credit');
+    expect(credits.map((r) => [r.amount, typeof r.expenseId, !!r.expenseId])).toEqual([[0, 'string', true]]);
+    expect(credits[0].payments.map((p) => [p.amount, p.ownerKey, p.txnId])).toEqual([[100, K_NEW, 'RKTXN-REPLAY-2']]);
+    expect(stored()).toBe(200);
   });
 
   it('with no correction at all the replay is what it always was', async () => {

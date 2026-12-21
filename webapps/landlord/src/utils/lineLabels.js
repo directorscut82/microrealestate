@@ -118,7 +118,10 @@ const _SOURCE_LABEL_KEY = {
   vacant: 'Vacant-unit share',
   'owner-resident': 'Owner-resident share',
   repair: 'Repair',
-  'repair-vacant': 'Repair'
+  'repair-vacant': 'Repair',
+  // a credit with no live expense (a payment's extra, a deleted expense or repair): «Λοιπά», as the
+  // statement prints it (invoicebody.ejs falls back to 'Other')
+  credit: 'Other'
 };
 export function ownerChargeLabel(t, charge) {
   const typeKey = charge?.expenseType
