@@ -1121,9 +1121,20 @@ Ready to build now, no new inputs required:
 
 1. **ΕΥΔΑΠ parser** — real ground truth in hand; **column-pair extraction, not label regex**;
    no-RF path; decide current-period vs total-payable per 17.5.2.
-2. **NOVA parser + `detectProvider` marker** (`/NOVA/i`, `/nova\.gr/i`) — 3 of 7 sample bills.
-   Has an RF code, so it fits the existing QR/matching machinery. **Blocked only on the
-   product question in 17.3.2** (which expense `type`, or whether telecoms belongs here).
+2. **NOVA parser — BUILT 2026-12-22 (order NOVA, amendment 1).** `billparser/nova.ts`. A
+   document is a NOVA bill by its bill structure (the legal name «NOVA TELECOMMUNICATIONS»
+   with the contract number's label and the total's label), not by a name on the page, so
+   a ΔΕΗ or ΕΥΔΑΠ bill with a NOVA advert stays ΔΕΗ / ΕΥΔΑΠ. Every value is read under its
+   own label or the field is missing: the key = «Αριθμός Σύμβασης», eight digits (the
+   account number changes every bill); the RF under «Κωδικός Πληρωμής και Ανάθεσης Πάγιας
+   Εντολής»; the period under the bill's title; the issue date (required: it decides the
+   month) and the due date under theirs; a value printed twice with two different values
+   is missing. To pay = this month + previous balance, signs read (a credit's minus may
+   stand after the figure), to the cent; only this month is charged (`chargeableAmount`).
+   The card draws a Code 39 of the RF, as the bill prints it; never the IRIS QR. Tests:
+   `novaParser.test.js`, `novaChargeBridge.test.js`, landlord `billAmountEdited.test.js`,
+   e2e `103_nova_bill.spec.ts`; real samples: `e2e-playwright/tools/check-real-bills.mjs`
+   (verdicts only; its own test `check-real-bills.test.mjs`).
 3. **Fixture-backed jest suites** — copy the page texts into
    `services/api/src/__tests__/fixtures/` so the suites don't depend on the untracked scratch
    dir. (`billparser.test.js` has 34 tests; its only ΕΥΔΑΠ coverage is a `detectProvider`

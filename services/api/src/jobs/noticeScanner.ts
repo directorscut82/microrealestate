@@ -51,7 +51,8 @@ export const INBOX_TTL_WARN_AGE_DAYS = 25;
 const PROVIDER_LABEL: Record<string, string> = {
   deh: 'ΔΕΗ',
   eydap: 'ΕΥΔΑΠ',
-  epa: 'ΕΠΑ'
+  epa: 'ΕΠΑ',
+  nova: 'NOVA'
 };
 
 // GENITIVE Greek months — «Απλήρωτα ενοίκια Ιουλίου 2026». The noun phrase

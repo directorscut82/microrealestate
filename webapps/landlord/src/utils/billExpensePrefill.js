@@ -36,6 +36,7 @@
  *   supply while every other unit paid zero.
  * · Neither → an equal split, the honest default for an unidentified bill.
  */
+import { parseGreekMoney } from './numberformat';
 
 /**
  * Provider → expense `type`, and it depends on WHOSE meter it is.
@@ -80,6 +81,26 @@ const PROVIDER_LABEL = {
   nova: 'NOVA',
   telecom: 'Τηλεπικοινωνίες'
 };
+
+/**
+ * Has the landlord changed «Ποσό» on an import card from the amount the app read?
+ *
+ * The window's ONE rule for a bill that states what is to be paid apart from what this bill
+ * charges (a previous balance, ΕΥΔΑΠ and NOVA): while «Ποσό» is the amount read, this bill's
+ * amount is divided and the note says so; once it is another figure, that typed figure is
+ * divided and the note is not true any more. The note and the figure sent both ask this, so
+ * they cannot disagree. Compared in cents, so «50», «50,00» and «50.00» typed back are the
+ * amount read, and so is an emptied field (the confirm sends the read amount); an unreadable
+ * one is a change (the confirm refuses it). `override` undefined = untouched.
+ */
+export function amountEdited(override, readAmount) {
+  if (override === undefined) return false;
+  // Emptied is «as read», not a change: the confirm then sends the amount read.
+  if (!String(override).trim()) return false;
+  const typed = parseGreekMoney(override);
+  if (!Number.isFinite(typed)) return true;
+  return Math.round(typed * 100) !== Math.round(Number(readAmount) * 100);
+}
 
 /** The Greek display name for a provider code, or '' when unknown. */
 export function providerLabel(provider) {

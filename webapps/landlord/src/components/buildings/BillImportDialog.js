@@ -22,6 +22,7 @@ import {
 } from '../ui/select';
 import { Badge } from '../ui/badge';
 import {
+  amountEdited,
   buildExpensePrefill,
   providerLabel
 } from '../../utils/billExpensePrefill';
@@ -90,7 +91,9 @@ const keyOf = (result) => result._uid;
 const MISSING_FIELD_LABEL = {
   billingId: 'Billing ID',
   totalAmount: 'Amount',
-  period: 'Period'
+  period: 'Period',
+  issueDate: 'Issue date',
+  dueDate: 'Due Date'
 };
 
 function ResultCard({
@@ -415,7 +418,10 @@ function ResultCard({
    * derivation, in the one place that has the evidence.
    */
   const priorBalance = Number(parsed?.priorBalance) || 0;
-  const hasArrears = priorBalance > 0.005;
+  // Once «Ποσό» is not the amount read, the typed figure is what is divided, so the note
+  // that only this period's amount is charged would be false (billExpensePrefill).
+  const edited = amountEdited(amountOverride, parsed.totalAmount);
+  const hasArrears = priorBalance > 0.005 && !edited;
   /**
    * The parser's own observations, which reached no surface on THIS lane.
    *
@@ -1254,14 +1260,16 @@ export default function BillImportDialog({ open, setOpen, building }) {
           billingId: r.parsed.billingId,
           totalAmount: effectiveAmount(r),
           // What tenants may be charged, when the document states it apart from what is
-          // OWED. Sent only while the operator has NOT overridden the amount: once they
-          // type a figure it is their answer to both questions, and inventing a second
-          // one from the parse would silently disagree with what they typed.
-          chargeableAmount:
-            amountOverrides[r._uid] !== undefined &&
-            String(amountOverrides[r._uid]).trim() !== ''
-              ? undefined
-              : r.parsed.chargeableAmount,
+          // OWED. Sent only while «Ποσό» is the amount read (the same rule as the card's
+          // note): once the operator types another figure it is their answer to both
+          // questions, and inventing a second one from the parse would silently disagree
+          // with what they typed. Typing the read amount back restores it.
+          chargeableAmount: amountEdited(
+            amountOverrides[r._uid],
+            r.parsed.totalAmount
+          )
+            ? undefined
+            : r.parsed.chargeableAmount,
           periodStart: r.parsed.periodStart,
           periodEnd: r.parsed.periodEnd,
           issueDate: r.parsed.issueDate,

@@ -4,6 +4,7 @@ import type { BillParseResult, PartialBillFields } from './types.js';
 import { isValidRF } from './matching.js';
 import { parseDehBill } from './deh.js';
 import { parseEydapBill } from './eydap.js';
+import { looksLikeNovaBill, parseNovaBill } from './nova.js';
 
 export { normalizeBillingId } from './types.js';
 export type {
@@ -12,7 +13,7 @@ export type {
   PartialBillFields
 } from './types.js';
 
-type Provider = 'deh' | 'eydap' | 'epa' | 'other';
+type Provider = 'deh' | 'eydap' | 'epa' | 'nova' | 'other';
 
 const PROVIDER_MARKERS: { provider: Provider; patterns: RegExp[] }[] = [
   {
@@ -33,13 +34,40 @@ const PROVIDER_MARKERS: { provider: Provider; patterns: RegExp[] }[] = [
 // unit-testable without a real PDF fixture (Step-7 follow-up). Returns the
 // recognized provider marker, or null when the text carries none (a receipt or
 // single-code zoom — NOT a full bill).
+//
+// NOVA is recognised by its BILL, not by its name. A ΔΕΗ or ΕΥΔΑΠ bill can carry a page
+// advertising NOVA under its legal name, and a NOVA bill can name ΔΕΗ in passing, so a
+// name alone decides nothing between them: the document is the provider's whose own bill
+// structure it shows. With no NOVA bill structure on the page the answer is exactly the
+// one the name markers always gave.
 export function detectProvider(text: string): Provider | null {
+  let named: Provider | null = null;
   for (const { provider, patterns } of PROVIDER_MARKERS) {
     if (patterns.some((p) => p.test(text))) {
-      return provider;
+      named = provider;
+      break;
     }
   }
-  return null;
+  if (named && showsBillOf(named, text)) return named;
+  if (looksLikeNovaBill(text)) return 'nova';
+  return named;
+}
+
+/** Does the text show that provider's own bill: its key's label and its total's label? */
+function showsBillOf(provider: Provider, text: string): boolean {
+  switch (provider) {
+    case 'deh':
+      return (
+        /Αριθμ[όο]ς[ \t]+παροχ[ήη]ς|Αρ\.?[ \t]*παροχ[ήη]ς/i.test(text) &&
+        /Συνολικ[όο]\s+ποσ[όο]\s+πληρωμ[ήη]ς|ΠΟΣΟ\s+ΠΛΗΡΩΜΗΣ|\*\s*[\d.,]+\s*€/i.test(
+          text
+        )
+      );
+    case 'eydap':
+      return /ΠΛΗΡΩΤΕΟ|ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i.test(text);
+    default:
+      return false;
+  }
 }
 
 // Provider-AGNOSTIC "this OCR text is a whole document, not a single-code zoom"
@@ -116,9 +144,14 @@ export async function extractTextFromPdf(buffer: Buffer): Promise<string> {
  * Code 128 because the string is 41 digits: both Interleaved 2 of 5 and Code 128
  * subset C encode digits in PAIRS, so neither can hold an odd count on its own;
  * bwip-js switches subsets as needed.
+ *
+ * `symbology` is the bill's OWN: a NOVA bill prints its RF as a Code 39 (decoded on the
+ * landlord's real bills), and a terminal set up for the provider's barcode must be able
+ * to read the one the card draws. Code 39 with no check character, as printed.
  */
 export async function generatePaymentBarcode(
-  paymentString: string | undefined
+  paymentString: string | undefined,
+  symbology: 'code128' | 'code39' = 'code128'
 ): Promise<Buffer | null> {
   if (!paymentString) {
     return null;
@@ -126,7 +159,7 @@ export async function generatePaymentBarcode(
   try {
     const bwipjs = (await import('bwip-js')).default;
     return await bwipjs.toBuffer({
-      bcid: 'code128',
+      bcid: symbology,
       text: paymentString,
       scale: 3,
       height: 12,
@@ -404,6 +437,12 @@ export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
       // one flat, or split one flat's water across the building.
       const parsed = parseEydapBill(text);
       return { ...parsed, rawText: text, textSource, detectedProvider: 'eydap' };
+    }
+    case 'nova': {
+      // A NOVA bill states what is to be PAID (`totalAmount`) apart from what THIS bill
+      // charges (`chargeableAmount`), so a previous balance is never split; see nova.ts.
+      const parsed = parseNovaBill(text);
+      return { ...parsed, rawText: text, textSource, detectedProvider: 'nova' };
     }
     case 'epa':
       return {

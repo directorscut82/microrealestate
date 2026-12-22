@@ -125,7 +125,7 @@ export type BillParseResult = {
   // parseable (EYDAP/EPA → success:false), so a caller can tell "this photo IS a
   // utility bill" from "no bill markers found" (a receipt / single-code zoom).
   // Absent when no provider marker matched.
-  detectedProvider?: 'deh' | 'eydap' | 'epa';
+  detectedProvider?: 'deh' | 'eydap' | 'epa' | 'nova';
   /**
    * WHICH route produced the text: a PDF's own text layer, a rasterised+OCR'd scanned
    * PDF, or an OCR'd image. The card's provenance label needs it, and it is NOT

@@ -170,7 +170,7 @@ describe('item 9 (2, 6): every text a parser returns is a Greek text of the api'
       return found;
     });
 
-  it('the check sees the nine returns of the order', () => {
+  it('the check sees the ten returns of the order', () => {
     expect(failures.map(({ file }) => file).sort()).toEqual(
       [
         'deh.ts',
@@ -181,7 +181,8 @@ describe('item 9 (2, 6): every text a parser returns is a Greek text of the api'
         'eydap.ts',
         'index.ts',
         'index.ts',
-        'index.ts'
+        'index.ts',
+        'nova.ts'
       ]
     );
   });

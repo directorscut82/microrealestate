@@ -28,7 +28,7 @@ const OUT = process.argv[2] || '.fixtures-bills';
 fs.mkdirSync(OUT, { recursive: true });
 
 // CUSTOM MODE: `node tools/make-bill-fixtures.mjs <outDir> --custom '<json>'`, where <json> is
-// [{ name, kind: 'deh' | 'eydap', params }]. Renders ONLY those documents, through the same
+// [{ name, kind: 'deh' | 'eydap' | 'nova', params }]. Renders ONLY those documents, through the same
 // templates as the fixed set below. For specs whose bill must be dated relative to the day
 // the spec runs (issued last month / this month): a fixed-date fixture ages out of the
 // seeded tenant's lease, and then the spec is testing a different thing than it says.
@@ -234,10 +234,121 @@ function eydap({
 </div></body></html>`;
 }
 
+/**
+ * NOVA (telephone) — laid out like the real bill: a header of «label:» / value pairs set
+ * far apart (so the OCR emits each label and then its value on the next line), the line's
+ * number, «Ο μηνιαίος λογαριασμός μου» with the period in dot dates, the charge lines on the
+ * left and the two payment figures on the right, the due date under its two-line label and
+ * the RF in spaced groups. `previous` adds the «Προηγούμενο υπόλοιπο» box, which the real
+ * bill prints only when an earlier bill was left unpaid. The template does the bill's own
+ * arithmetic, so every invented bill adds up: fixed (+ extras) = net; net + fees + VAT =
+ * this month; this month + previous balance = to pay.
+ */
+function nova({
+  contract,
+  account,
+  customerCode,
+  line,
+  rf,
+  invoiced,
+  issue,
+  periodFrom,
+  periodTo,
+  due,
+  fixed,
+  extras,
+  fees,
+  vat,
+  previous,
+  previousDue
+}) {
+  const n = (s) => Number(String(s).replace(',', '.'));
+  const eur = (v) => v.toFixed(2).replace('.', ',');
+  const net = n(fixed) + (extras ? n(extras) : 0);
+  const month = net + n(fees) + n(vat);
+  const total = month + (previous ? n(previous) : 0);
+  const row = (label, value, bold = false) =>
+    `<div class="kv" style="width:560px"><span${bold ? ' style="font-weight:700"' : ''}>${label}</span><span${bold ? ' style="font-weight:700"' : ''}>${value} €</span></div>`;
+  const head = (label, value) =>
+    `<div style="display:flex;font-size:15px;padding:3px 0"><span style="width:260px">${label}</span><span>${value}</span></div>`;
+  return `<!doctype html><html lang="el"><head><meta charset="utf-8"><style>${CSS}</style></head>
+<body><div class="pad" style="padding-left:70px">
+  <div class="brand" style="font-size:40px">NOVA</div>
+  <div class="sub" style="font-weight:700">NOVA TELECOMMUNICATIONS<br/>&amp; MEDIA ΜΟΝΟΠΡΟΣΩΠΗ Α.Ε.</div>
+  <div class="sub">Τηλ.: 13800 | Website: nova.gr</div>
+
+  <div style="display:flex;justify-content:space-between;margin-top:40px">
+    <div>
+      ${head('Ημερομηνία Τιμολόγησης:', invoiced)}
+      ${head('Ημερομηνία Έκδοσης:', issue)}
+      ${head('Αριθμός Λογαριασμού:', account)}
+      ${head('Κωδικός Πελάτη:', customerCode)}
+      ${head('Αριθμός Σύμβασης:', contract)}
+    </div>
+    <div class="addr" style="margin-right:120px">ΔΟΚΙΜΗ ΑΛΦΑ<br/>ΟΔΟΣ ΑΛΦΑ 1<br/>11111 ΔΟΚΙΜΑΙ</div>
+  </div>
+
+  <div style="display:flex;justify-content:space-between;margin-top:50px">
+    <div>
+      <div style="font-size:30px;font-weight:700">${line}</div>
+      <div style="font-size:28px;margin-top:6px">Ο μηνιαίος λογαριασμός μου</div>
+      <div style="font-size:15px">Από <b>${periodFrom}</b> έως <b>${periodTo}</b></div>
+    </div>
+    ${
+      previous
+        ? `<div style="text-align:right;margin-right:120px">
+      <div style="font-size:13px">Έληγε στις<br/>${previousDue}<br/>Τον πλήρωσα;</div>
+      <div style="font-size:18px;margin-top:6px">Προηγούμενο<br/>υπόλοιπο</div>
+      <div style="font-size:26px;font-weight:700">${eur(n(previous))} €</div>
+    </div>`
+        : ''
+    }
+  </div>
+
+  <div style="display:flex;justify-content:space-between;margin-top:40px">
+    <div>
+      ${row('Χρέωση Παγίου', eur(n(fixed)))}
+      ${extras ? row('Χρεώσεις εκτός των παγίων', eur(n(extras))) : ''}
+      ${row('Σύνολο παρόντος λογαριασμού (χωρίς τέλη και ΦΠΑ)', eur(net), true)}
+      ${row('Τέλη συνδρομητών', eur(n(fees)))}
+      ${row('ΦΠΑ', eur(n(vat)))}
+      ${row('Σύνολο παρόντος λογαριασμού (με τέλη και ΦΠΑ)', eur(month), true)}
+    </div>
+    <div style="text-align:right;margin-right:120px;margin-top:60px">
+      <div style="font-size:18px">Ποσό πληρωμής<br/>γι' αυτόν τον μήνα</div>
+      <div style="font-size:34px;font-weight:700">${eur(month)} €</div>
+    </div>
+  </div>
+
+  <div style="display:flex;justify-content:space-between;margin-top:110px">
+    <div style="margin-top:60px">
+      <div style="font-size:16px">Να θυμηθώ να τον<br/>εξοφλήσω έως</div>
+      <div style="font-size:28px;font-weight:700">${due}</div>
+    </div>
+    <div style="text-align:right;margin-right:120px">
+      <div style="font-size:18px">Συνολικό ποσό<br/>πληρωμής</div>
+      <div style="font-size:34px;font-weight:700">${eur(total)} €</div>
+      <div style="font-size:12px">περιλαμβάνονται τέλη και ΦΠΑ</div>
+      <div style="font-size:15px;margin-top:14px">Κωδικός Πληρωμής και Ανάθεσης Πάγιας Εντολής</div>
+      <div class="ident" style="font-size:17px;padding-right:0">${rf}</div>
+    </div>
+  </div>
+</div></body></html>`;
+}
 // ── the four documents ───────────────────────────────────────────────────────────
 // The ΔΕΗ παροχή is shared between deh-1 and deh-2 on purpose: that is scenario 2.
 const DEH_SUPPLY = '9 99977001-016';
 const EYDAP_ACCOUNT = '99900022233 003';
+// nova-1 and nova-2 are two months of ONE connection: the same contract number (the key),
+// a different account number each month (as the real bills print it).
+const NOVA_CONTRACT = '99900027';
+const NOVA_LINE = {
+  contract: NOVA_CONTRACT,
+  customerCode: '1.99900052',
+  line: '2100000000',
+  // Varied digits: the OCR drops digits from long runs of one digit.
+  rf: 'RF34 9990 3141 5926 5358 9793 2'
+};
 
 const FIXED_DOCS = [
   {
@@ -347,6 +458,42 @@ const FIXED_DOCS = [
       payable: '89,94', // no arrears this time
       paymentString: '2026000999000202' + '000008994' + '20261202' + '09990002'
     })
+  },
+  {
+    // A first NOVA bill: no previous balance, so to pay = this month = 40,00.
+    name: 'nova-1',
+    html: nova({
+      ...NOVA_LINE,
+      account: '9990002001',
+      invoiced: '10/05/2026',
+      issue: '11/05/2026',
+      periodFrom: '01.04.2026',
+      periodTo: '30.04.2026',
+      due: '10.06.2026',
+      fixed: '30,00',
+      fees: '2,00',
+      vat: '8,00'
+    })
+  },
+  {
+    // The next month, with 10,00 € of the first one left unpaid: to pay 50,00, of which
+    // only this month's 40,00 is divided between the tenants and the owner.
+    name: 'nova-2',
+    html: nova({
+      ...NOVA_LINE,
+      account: '9990002002',
+      invoiced: '10/06/2026',
+      issue: '11/06/2026',
+      periodFrom: '01.05.2026',
+      periodTo: '31.05.2026',
+      due: '10.07.2026',
+      fixed: '30,00',
+      extras: '5,00',
+      fees: '2,00',
+      vat: '3,00',
+      previous: '10,00',
+      previousDue: '10.06.2026'
+    })
   }
 ];
 
@@ -356,7 +503,9 @@ const DOCS = CUSTOM
       html:
         d.kind === 'eydap'
           ? eydap(d.params)
-          : deh({ issueLabel: 'Ημ/νία Έκδοσης', ...d.params })
+          : d.kind === 'nova'
+            ? nova({ ...NOVA_LINE, ...d.params })
+            : deh({ issueLabel: 'Ημ/νία Έκδοσης', ...d.params })
     }))
   : FIXED_DOCS;
 
@@ -381,7 +530,11 @@ await browser.close();
 if (!CUSTOM) {
   fs.writeFileSync(
     path.join(OUT, 'ids.json'),
-    JSON.stringify({ dehSupply: DEH_SUPPLY, eydapAccount: EYDAP_ACCOUNT }, null, 2)
+    JSON.stringify(
+      { dehSupply: DEH_SUPPLY, eydapAccount: EYDAP_ACCOUNT, novaContract: NOVA_CONTRACT },
+      null,
+      2
+    )
   );
   console.log('\nshared ids:', DEH_SUPPLY, '|', EYDAP_ACCOUNT);
 }

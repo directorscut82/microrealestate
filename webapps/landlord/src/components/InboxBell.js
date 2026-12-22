@@ -76,7 +76,8 @@ import useTranslation from 'next-translate/useTranslation';
 const PROVIDER_LABEL = {
   deh: 'ΔΕΗ',
   eydap: 'ΕΥΔΑΠ',
-  epa: 'ΕΠΑ'
+  epa: 'ΕΠΑ',
+  nova: 'NOVA'
 };
 
 // Icon per server notice code — falls back to the bell for unknown codes so a
