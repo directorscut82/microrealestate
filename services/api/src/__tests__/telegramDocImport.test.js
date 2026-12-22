@@ -232,7 +232,7 @@ describe('telegram document orchestrator — routing at receipt', () => {
   it('a PDF that is a BILL falls through to the bill lane unchanged', async () => {
     const { deps, state } = makeDeps({
       updates: [pdfMsg(1, 104, 'deh.pdf')],
-      pdfText: 'ΔΕΗ ΛΟΓΑΡΙΑΣΜΟΣ ΡΕΥΜΑΤΟΣ ΠΛΗΡΩΤΕΟ ΠΟΣΟ 186,21'
+      pdfText: 'ΔΕΗ ΛΟΓΑΡΙΑΣΜΟΣ ΡΕΥΜΑΤΟΣ ΠΛΗΡΩΤΕΟ ΠΟΣΟ 173,48'
     });
     await scanTelegramInbox(deps);
     await _awaitParseQueue();

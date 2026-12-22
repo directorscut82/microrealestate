@@ -19,7 +19,7 @@ dei.gr
 199 47 ΔΟΚΙΜΑΙ
 Κωδικός ηλεκτρονικής πληρωμής
 RF33999000000000000000001
-000000186,21 3
+000000173,48 3
 Εκκαθαριστικός λογαριασμός
 Τιμολόγιο: Γ21 Επαγγελματικό
 Διεύθυνση ακινήτου: ΟΔΟΣ ΗΤΑ 24 199 47 ΔΟΚΙΜΑΙ
@@ -28,8 +28,8 @@ RF33999000000000000000001
 Ρυθμιζόμενες χρεώσεις 41,06€
 Διάφορα - Δήμος - ΕΡΤ 19,71€
 ΦΠΑ 9,63€
-Συνολικό ποσό πληρωμής *186,21€
-ΠΟΣΟ ΠΛΗΡΩΜΗΣ *186,21€
+Συνολικό ποσό πληρωμής *173,48€
+ΠΟΣΟ ΠΛΗΡΩΜΗΣ *173,48€
 ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
 Κατανάλωση Ηλεκτρικής Ενέργειας 720 kWh
 Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
@@ -40,7 +40,7 @@ RF33999000000000000000001
 const DEH_BILL_TEXT_ABBREVIATED = `ΔΕΗ A.E.
 dei.gr
 Αρ. παροχής: 9 99935585-03 2
-Συνολικό ποσό πληρωμής *1.186,21€
+Συνολικό ποσό πληρωμής *1.173,48€
 ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
 Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
 Ημ/νία Έκδοσης 27/03/2026
@@ -56,7 +56,7 @@ dei.gr
 const DEH_BILL_TEXT_SPACED_AMOUNTS = `ΔΕΗ A.E.
 dei.gr
 Αριθμός παροχής 9 99935585-03 2
-Συνολικό ποσό πληρωμής * 186 , 21€
+Συνολικό ποσό πληρωμής * 173 , 48€
 ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
 Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
 Ημ/νία Έκδοσης 27/03/2026
@@ -77,13 +77,13 @@ describe('DEH Bill Parser', () => {
 
     it('should extract total amount', () => {
       const result = parseDehBill(DEH_BILL_TEXT);
-      expect(result.bill?.totalAmount).toBe(186.21);
+      expect(result.bill?.totalAmount).toBe(173.48);
     });
 
-    it('should handle spaced amounts (186 , 21)', () => {
+    it('should handle spaced amounts (173 , 48)', () => {
       const result = parseDehBill(DEH_BILL_TEXT_SPACED_AMOUNTS);
       expect(result.success).toBe(true);
-      expect(result.bill?.totalAmount).toBe(186.21);
+      expect(result.bill?.totalAmount).toBe(173.48);
     });
 
     it('should handle abbreviated billing ID format (Αρ. παροχής:)', () => {
@@ -95,7 +95,7 @@ describe('DEH Bill Parser', () => {
     it('should parse amounts >= 1000 with dot as thousands separator', () => {
       const result = parseDehBill(DEH_BILL_TEXT_ABBREVIATED);
       expect(result.success).toBe(true);
-      expect(result.bill?.totalAmount).toBe(1186.21);
+      expect(result.bill?.totalAmount).toBe(1173.48);
     });
 
     it('should parse large amounts with multiple dots (12.345,67)', () => {
@@ -140,7 +140,7 @@ describe('DEH Bill Parser', () => {
 
     it('should extract payment code', () => {
       const result = parseDehBill(DEH_BILL_TEXT);
-      expect(result.bill?.paymentCode).toBe('000000186213');
+      expect(result.bill?.paymentCode).toBe('000000173483');
     });
 
     // O5 — a checksum-invalid RF (OCR digit swap) must NOT be accepted; it
@@ -184,7 +184,7 @@ describe('DEH Bill Parser', () => {
     it('should fail if no period found', () => {
       const text = `ΔΕΗ A.E.
 Αριθμός παροχής 9 99935585-03 2
-Συνολικό ποσό πληρωμής *186,21€`;
+Συνολικό ποσό πληρωμής *173,48€`;
       const result = parseDehBill(text);
       expect(result.success).toBe(false);
       expect(result.error).toContain('περίοδος');
@@ -207,7 +207,7 @@ describe('DEH Bill Parser', () => {
       const text = `ΔΕΗ A.E.
 Αριθμός παροχής 9 99935585-03 2
 123 45678
-Συνολικό ποσό πληρωμής *186,21€
+Συνολικό ποσό πληρωμής *173,48€
 Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026`;
       const result = parseDehBill(text);
       expect(result.success).toBe(true);
@@ -266,7 +266,7 @@ describe('DEH Bill Parser', () => {
       // A receipt or an RF-line zoom carries no provider marker → not a bill →
       // the gate must let it through as a possible re-shot.
       expect(
-        detectProvider('ΑΠΟΔΕΙΞΗ ΠΛΗΡΩΜΗΣ\nRF33999000000000000000001\n186,21€')
+        detectProvider('ΑΠΟΔΕΙΞΗ ΠΛΗΡΩΜΗΣ\nRF33999000000000000000001\n173,48€')
       ).toBeNull();
       expect(detectProvider('RF33999000000000000000001')).toBeNull();
     });

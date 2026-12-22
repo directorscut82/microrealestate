@@ -5,8 +5,8 @@
  * carried from an earlier period included) and ΜΕΡΙΚΟ ΣΥΝΟΛΟ (this period's own
  * charges). The parser has separated them since Slice 3 and its docstring says why.
  * Everything downstream then read only `totalAmount`: `confirmBills` bridged ΠΛΗΡΩΤΕΟ
- * into the monthly statement, so on a bill of ΜΕΡΙΚΟ ΣΥΝΟΛΟ 89,94 / ΠΛΗΡΩΤΕΟ 289,94 a
- * 100‰ tenant was billed 28,99 instead of 8,99 — the landlord's €200 of arrears
+ * into the monthly statement, so on a bill of ΜΕΡΙΚΟ ΣΥΝΟΛΟ 75,87 / ΠΛΗΡΩΤΕΟ 275,87 a
+ * 100‰ tenant was billed 27,59 instead of 7,59 — the landlord's €200 of arrears
  * distributed across the payers, every quarter.
  *
  * WHY THE EXISTING TEST DID NOT CATCH IT — the lesson worth keeping. There IS a test
@@ -34,11 +34,11 @@ const amountToCharge = (chargeableAmount, totalAmount) =>
 describe('which figure reaches the tenants', () => {
   it('charges ΜΕΡΙΚΟ ΣΥΝΟΛΟ when the bill carries arrears', () => {
     // The reported shape. €200 of arrears must not reach a single tenant.
-    expect(amountToCharge(89.94, 289.94)).toBe(89.94);
+    expect(amountToCharge(75.87, 275.87)).toBe(75.87);
   });
 
   it('is unchanged when the two figures agree', () => {
-    expect(amountToCharge(89.94, 89.94)).toBe(89.94);
+    expect(amountToCharge(75.87, 75.87)).toBe(75.87);
   });
 
   it('is unchanged for a bill that states ONE figure — every ΔΕΗ bill', () => {
@@ -57,7 +57,7 @@ describe('which figure reaches the tenants', () => {
   it('treats 0 as a real figure, not as absent', () => {
     // `|| totalAmount` instead of a null check would turn a genuine zero-charge period
     // into a full charge — the classic falsy-zero money bug.
-    expect(amountToCharge(0, 289.94)).toBe(0);
+    expect(amountToCharge(0, 275.87)).toBe(0);
   });
 });
 
@@ -107,10 +107,10 @@ describe('the CONSUMERS, so the value cannot be computed and dropped again', () 
      * THIS ASSERTION IS WHY THE BUG SURVIVED. The test above greps the scanner for the
      * write and passes — it proves the code assigns the field. It cannot see that
      * `parsed.chargeableAmount` was not a declared sub-path, so mongoose strict mode
-     * deleted it on the way to disk: parser computed 89,94, scanner wrote it, mongoose
+     * deleted it on the way to disk: parser computed 75,87, scanner wrote it, mongoose
      * dropped it, inboxmanager read undefined, and the bridge charged ΠΛΗΡΩΤΕΟ. A 100‰
-     * tenant was billed 28,99 instead of 8,99 while the bell displayed «οι ενοικιαστές
-     * χρεώνονται μόνο τα 89,94 €», because `warnings` IS declared.
+     * tenant was billed 27,59 instead of 7,59 while the bell displayed «οι ενοικιαστές
+     * χρεώνονται μόνο τα 75,87 €», because `warnings` IS declared.
      *
      * The e2e spec could not catch it either: it seeds InboxItems with a direct mongo
      * insert, which bypasses casting, so the field survived in the seed. A seeded fixture

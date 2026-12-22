@@ -69,13 +69,20 @@ test('settings Αρχεία loads COUNTS only, and a folder fetches only when op
     if (/\/api\/v2\/documents(\?|$)/.test(u)) docRequests.push(u);
   });
 
-  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/settings/files`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/settings/files`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: path.join(OUT, 'today_files_closed.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'today_files_closed.png'),
+    fullPage: true
+  });
 
   // The tree call carries no document bodies; the LIST endpoint must not have been
   // hit at all while every folder is shut.
-  const listCallsBeforeOpening = docRequests.filter((u) => !/\/documents\/tree/.test(u));
+  const listCallsBeforeOpening = docRequests.filter(
+    (u) => !/\/documents\/tree/.test(u)
+  );
   expect(
     { listCallsBeforeOpening },
     'a closed folder must issue no /documents request'
@@ -106,7 +113,10 @@ test('settings Αρχεία loads COUNTS only, and a folder fetches only when op
 
   await folders.first().click();
   await page.waitForTimeout(2500);
-  await page.screenshot({ path: path.join(OUT, 'today_files_open.png'), fullPage: true });
+  await page.screenshot({
+    path: path.join(OUT, 'today_files_open.png'),
+    fullPage: true
+  });
 
   // Opening a leaf must produce exactly the fetch it needs. A container folder
   // reveals sub-folders and still issues nothing, which is also correct — so accept
@@ -119,10 +129,14 @@ test('settings Αρχεία loads COUNTS only, and a folder fetches only when op
   ).not.toEqual({ expandedRows: 0, grew: false });
 });
 
-test('an apartment has an Έγγραφα tab wired to ITS OWN documents', async ({ page }) => {
+test('an apartment has an Έγγραφα tab wired to ITS OWN documents', async ({
+  page
+}) => {
   // Before today the property page had no tabs at all, and `Document` had no
   // propertyId — an apartment's papers had nowhere to live.
-  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/properties/${PROPERTY}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/properties/${PROPERTY}`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.waitForTimeout(2500);
   const tab = page.locator('[data-cy=documentsTab]');
   await expect(tab).toBeVisible();
@@ -157,8 +171,13 @@ test('an apartment has an Έγγραφα tab wired to ITS OWN documents', async 
   await expect(page.locator('input[name=name]').first()).toBeVisible();
 });
 
-test('«ΔΕΗ» is an electricity expense and my test row is gone', async ({ page }) => {
-  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/buildings/${BUILDING}?tab=expenses`, { waitUntil: 'domcontentloaded' });
+test('«ΔΕΗ» is an electricity expense and my test row is gone', async ({
+  page
+}) => {
+  await page.goto(
+    `${BASE}/${encodeURIComponent(ORG)}/buildings/${BUILDING}?tab=expenses`,
+    { waitUntil: 'domcontentloaded' }
+  );
   await page.waitForTimeout(3000);
   // Same guard: a 404 page contains neither string, so both assertions below would
   // "pass" the not-contains and fail the contains for the wrong reason.
@@ -179,10 +198,16 @@ test('«ΔΕΗ» is an electricity expense and my test row is gone', async ({ pa
 test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box', async ({
   page
 }) => {
-  test.skip(!fs.existsSync(EYDAP_IMG), 'real ΕΥΔΑΠ image not present (gitignored)');
+  test.skip(
+    !fs.existsSync(EYDAP_IMG),
+    'real ΕΥΔΑΠ image not present (gitignored)'
+  );
   test.setTimeout(300000); // OCR is ~60s on the NAS
 
-  await page.goto(`${BASE}/${encodeURIComponent(ORG)}/buildings/${BUILDING}?tab=expenses`, { waitUntil: 'domcontentloaded' });
+  await page.goto(
+    `${BASE}/${encodeURIComponent(ORG)}/buildings/${BUILDING}?tab=expenses`,
+    { waitUntil: 'domcontentloaded' }
+  );
   await page.waitForTimeout(2500);
 
   // Drive the real import dialog rather than the API, so the CARD is what gets
@@ -192,7 +217,9 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
   // ΕΥΔΑΠ card, the barcode and the source label would report itself as skipped and the
   // suite would stay green. A skip may only ever be about absent test INPUT, never about
   // absent application behaviour.
-  const importBtn = page.getByRole('button', { name: /Εισαγωγή|λογαριασμ/i }).first();
+  const importBtn = page
+    .getByRole('button', { name: /Εισαγωγή|λογαριασμ/i })
+    .first();
   await expect(importBtn).toBeVisible({ timeout: 20000 });
   await importBtn.click();
   await page.waitForTimeout(1200);
@@ -208,7 +235,9 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
   // Wait for the OCR to land. The amount is an editable INPUT, so getByText never
   // matches it — the first version of this assertion waited 4 minutes for text that
   // by design does not exist. Assert the input's VALUE.
-  const amount = page.locator('input').filter({ hasNot: page.locator('[type=file]') });
+  const amount = page
+    .locator('input')
+    .filter({ hasNot: page.locator('[type=file]') });
   await expect
     .poll(
       async () => {
@@ -219,8 +248,11 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
       },
       { timeout: 240000, intervals: [2000] }
     )
-    .toContain('89,94');
-  await page.screenshot({ path: path.join(OUT, 'today_eydap_card.png'), fullPage: true });
+    .toContain('75,87');
+  await page.screenshot({
+    path: path.join(OUT, 'today_eydap_card.png'),
+    fullPage: true
+  });
 
   // The barcode must be rendered — an <img> with a base64 payload. Before today a
   // ΕΥΔΑΠ card showed no payment code at all, because the IRIS generator needs an RF
@@ -251,9 +283,9 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
       'utf8'
     )
   )[0]?.ocrText?.match(/\b([A-Z]\d{2}[A-Z]\d{5})\b/)?.[1];
-  expect(
-    typeof expectedMeter === 'string' && expectedMeter.length === 9
-  ).toBe(true);
+  expect(typeof expectedMeter === 'string' && expectedMeter.length === 9).toBe(
+    true
+  );
   expect(text).toContain(expectedMeter);
   // And the source label must say OCR for a photograph, not PDF.
   expect(text).toMatch(/OCR|εικόν/i);
@@ -268,7 +300,7 @@ test('a bill carrying ARREARS says so on the card, and names both figures', asyn
    * Bill row, but never LOOKED AT. That is exactly the class of defect this repo keeps
    * shipping: the money was right and the screen said nothing.
    *
-   * The generated eydap-1 fixture states ΜΕΡΙΚΟ ΣΥΝΟΛΟ 89,94 with ΠΛΗΡΩΤΕΟ 289,94 — €200
+   * The generated eydap-1 fixture states ΜΕΡΙΚΟ ΣΥΝΟΛΟ 75,87 with ΠΛΗΡΩΤΕΟ 275,87 — €200
    * carried from an earlier period. The card must show the PAYABLE in the amount field
    * (that is what the landlord owes and pays) while stating plainly that tenants are
    * charged only this period's figure. Showing one number without the sentence is how the
@@ -285,7 +317,9 @@ test('a bill carrying ARREARS says so on the card, and names both figures', asyn
     `${BASE}/${encodeURIComponent(ORG)}/buildings/${BUILDING}?tab=expenses`,
     { waitUntil: 'domcontentloaded' }
   );
-  const importBtn = page.getByRole('button', { name: /Εισαγωγή|λογαριασμ/i }).first();
+  const importBtn = page
+    .getByRole('button', { name: /Εισαγωγή|λογαριασμ/i })
+    .first();
   await expect(importBtn).toBeVisible({ timeout: 20000 });
   await importBtn.click();
   await page.locator('input[type=file]').first().setInputFiles(FIX);
@@ -304,7 +338,7 @@ test('a bill carrying ARREARS says so on the card, and names both figures', asyn
       timeout: 240000,
       intervals: [2000]
     })
-    .toMatch(/289,94|89,94/);
+    .toMatch(/275,87|75,87/);
   await page.screenshot({
     path: path.join(OUT, 'today_eydap_arrears.png'),
     fullPage: true
@@ -320,12 +354,12 @@ test('a bill carrying ARREARS says so on the card, and names both figures', asyn
     .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
 
   // BOTH figures must reach the landlord: what is OWED (the editable amount) and what
-  // tenants are CHARGED (the warning). One without the other is the defect — 289,94 alone
-  // hides that tenants pay less; 89,94 alone hides that the landlord owes more.
+  // tenants are CHARGED (the warning). One without the other is the defect — 275,87 alone
+  // hides that tenants pay less; 75,87 alone hides that the landlord owes more.
   expect(
     {
-      owedInAmountField: amountValues.some((v) => v.includes('289,94')),
-      chargeableStated: /89,94/.test(text)
+      owedInAmountField: amountValues.some((v) => v.includes('275,87')),
+      chargeableStated: /75,87/.test(text)
     },
     `card text:\n${text.slice(0, 700)}\ninputs: ${JSON.stringify(amountValues)}`
   ).toEqual({ owedInAmountField: true, chargeableStated: true });

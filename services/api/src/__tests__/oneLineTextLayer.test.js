@@ -77,9 +77,9 @@ describe('ΕΥΔΑΠ — both renderings, including the arrears case', () => {
   const OCR = fixture('eydap-ocr.synthetic.txt');
   // The fixture prints the same figure for ΜΕΡΙΚΟ ΣΥΝΟΛΟ and ΠΛΗΡΩΤΕΟ, so on it a wrong
   // pick is indistinguishable from a right one. The arrears variant separates them.
-  const ARREARS = OCR.replace(/(ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n)89,94/, '$1289,94').replace(
-    /(ΠΛΗΡΩΤΕΟ\n)89,94€/,
-    '$1289,94€'
+  const ARREARS = OCR.replace(/(ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n)75,87/, '$1275,87').replace(
+    /(ΠΛΗΡΩΤΕΟ\n)75,87€/,
+    '$1275,87€'
   );
 
   it('the arrears variant really differs — a non-matching replace is silent', () => {
@@ -103,7 +103,7 @@ describe('ΕΥΔΑΠ — both renderings, including the arrears case', () => {
       expect({
         total: r.bill?.totalAmount,
         chargeable: r.bill?.chargeableAmount
-      }).toEqual({ total: 289.94, chargeable: 89.94 });
+      }).toEqual({ total: 275.87, chargeable: 75.87 });
     }
   });
 });

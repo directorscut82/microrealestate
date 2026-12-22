@@ -298,7 +298,7 @@ export function parseDehBill(text: string): BillParseResult {
   } else {
     // Scan layout: the label is followed by its two dates on the NEXT TWO lines
     // and there is no "-" between them:
-    //   "Περίοδος Κατανάλωσης" / "28/05/2026" / "22/06/2026"
+    //   "Περίοδος Κατανάλωσης" / "22/03/2025" / "15/04/2025"
     // Require BOTH to be immediately consecutive date lines. Taking only the
     // first and hunting further for a second would risk pairing the period start
     // with «Ημ/νία Εκδοσης» or «Επόμενη καταμέτρηση» — a fabricated period.
@@ -327,7 +327,7 @@ export function parseDehBill(text: string): BillParseResult {
       // WRONG-MONTH BUG, caught by adversarial review of this very fix: an
       // earlier version SKIPPED interleaved label lines while hunting for the
       // second date. On the layout
-      //     «Περίοδος Κατανάλωσης 25/02/2026» / «Επόμενη καταμέτρηση:» / «24/04/2026»
+      //     «Περίοδος Κατανάλωσης 25/02/2026» / «Επόμενη καταμέτρηση:» / «21/04/2026»
       // it skipped the label and took the NEXT METER READING's date as periodEnd
       // → computeDefaultTerm charged every tenant in the building for April
       // instead of March. A label after the label line means the period's own
@@ -401,7 +401,7 @@ export function parseDehBill(text: string): BillParseResult {
   const rfMatch = text.match(/(RF\d{15,30})/);
   const rfCode = rfMatch && isValidRF(rfMatch[1]) ? rfMatch[1] : undefined;
 
-  // Extract payment amount code (e.g., "000000186,21 3" → "000000186213")
+  // Extract payment amount code (e.g., "000000173,48 3" → "000000173483")
   // This is combined with RF code to form the IRIS QR content
   const paymentCodeMatch = text.match(/(\d{6,12}),(\d{2})\s+(\d)/);
   const paymentCode = paymentCodeMatch

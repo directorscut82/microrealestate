@@ -86,7 +86,7 @@ function makeDeps({
               provider: 'deh',
               billingId: '9 99935585-03 2',
               billingIdNormalized: '999935585032',
-              totalAmount: 186.21,
+              totalAmount: 173.48,
               periodStart: new Date('2026-02-25'),
               periodEnd: new Date('2026-03-23'),
               rfCode: 'RF33999000000000000000001'
@@ -165,7 +165,7 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     expect(item.status).toBe('pending');
     expect(item.telegramMessageId).toBe(1001);
     expect(item.parsed.billingIdNormalized).toBe('999935585032');
-    expect(item.parsed.totalAmount).toBe(186.21);
+    expect(item.parsed.totalAmount).toBe(173.48);
     // proposedTerm derived from periodEnd (2026-03) → 2026030100
     expect(item.parsed.proposedTerm).toBe(2026030100);
     expect(state.offsets['realm-1']).toBe(42);

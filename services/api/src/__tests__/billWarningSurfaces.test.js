@@ -64,7 +64,7 @@ describe('the codes the parser emits and the codes a surface explains', () => {
     const { _parserWarningMessage } = await import(
       '../jobs/telegramInboxScanner.js'
     );
-    const bill = { totalAmount: 289.94, chargeableAmount: 89.94 };
+    const bill = { totalAmount: 275.87, chargeableAmount: 75.87 };
     // 'consumption-from-tiers-only' is excluded on purpose: it reports that the stub
     // reading was missing and the consumption came from the tier lines instead. It says
     // nothing about the AMOUNT, so surfacing it would be noise — and noise is what trains
@@ -239,7 +239,7 @@ describe('a message that says the figure was SUBSTITUTED must name the figure', 
    * FOUND ON THE RENDERED GREEK CARD, after the phantom-arrears row was correctly removed.
    *
    * The card then read «το τυπωμένο μερικό σύνολο διαφωνεί … χρησιμοποιήθηκε το άθροισμα
-   * των γραμμών» and 89,94 appeared NOWHERE on it — the arrears row had been the only
+   * των γραμμών» and 75,87 appeared NOWHERE on it — the arrears row had been the only
    * place stating what the tenants are charged. So the landlord was told a substitution had
    * happened and left unable to see WHAT was substituted: the fact present, the number
    * absent. Removing a false row exposed a missing one.
@@ -287,10 +287,10 @@ describe('a message that says the figure was SUBSTITUTED must name the figure', 
     const { _parserWarningMessage } = await import(
       '../jobs/telegramInboxScanner.js'
     );
-    const bill = { totalAmount: 109.94, chargeableAmount: 89.94 };
+    const bill = { totalAmount: 95.87, chargeableAmount: 75.87 };
     for (const code of SUBSTITUTION_CODES) {
       const msg = _parserWarningMessage(code, bill);
-      expect({ code, namesFigure: /89[.,]94/.test(msg) }).toEqual({
+      expect({ code, namesFigure: /75[.,]87/.test(msg) }).toEqual({
         code,
         namesFigure: true
       });
@@ -304,8 +304,8 @@ describe('a message that says the figure was SUBSTITUTED must name the figure', 
     // A real balance alongside an override: the document says 200,00 and subtracting the
     // two amounts says 220,00. The message must say what the document says.
     const msg = _parserWarningMessage('prior-balance-included-in-payable', {
-      totalAmount: 289.94,
-      chargeableAmount: 69.94,
+      totalAmount: 275.87,
+      chargeableAmount: 55.87,
       priorBalance: 200
     });
     expect(msg).toContain('200,00');

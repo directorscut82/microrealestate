@@ -66,9 +66,12 @@ let realmName = '';
 async function api() {
   const ctx = await request.newContext();
   if (!token) {
-    const r = await ctx.post(`${GATEWAY}/api/v2/authenticator/landlord/signin`, {
-      data: { email: EMAIL, password: PASSWORD }
-    });
+    const r = await ctx.post(
+      `${GATEWAY}/api/v2/authenticator/landlord/signin`,
+      {
+        data: { email: EMAIL, password: PASSWORD }
+      }
+    );
     expect(r.status(), 'signin').toBe(200);
     token = (await r.json()).accessToken;
     const realms = await (
@@ -212,7 +215,10 @@ async function createExpense(
       chargeOwnerWhenVacant: true
     }
   });
-  expect(r.status(), `create δαπάνη ${name} (${await r.text().catch(() => '')})`).toBe(200);
+  expect(
+    r.status(),
+    `create δαπάνη ${name} (${await r.text().catch(() => '')})`
+  ).toBe(200);
   const created = (await expensesOf(ctx)).find((e) => e.name === name);
   expect(created, `δαπάνη ${name} must exist after create`).toBeTruthy();
   return String((created as Record<string, unknown>)._id);
@@ -248,7 +254,9 @@ test.afterAll(async () => {
   }
   for (const id of createdExpenseIds) {
     await ctx
-      .delete(`${GATEWAY}/api/v2/buildings/${BUILDING}/expenses/${id}`, { headers: H() })
+      .delete(`${GATEWAY}/api/v2/buildings/${BUILDING}/expenses/${id}`, {
+        headers: H()
+      })
       .catch(() => {});
   }
   const left = (await expensesOf(ctx)).filter((e) =>
@@ -263,7 +271,7 @@ test.afterAll(async () => {
 // ── 1 & 3: a FIRST bill of each provider creates a correctly-charged δαπάνη ──────
 for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
   ['ΔΕΗ', 'deh-1.png', 'deh', 84.5, 84.5, 2026060100],
-  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap', 289.94, 89.94, 2026080100]
+  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap', 275.87, 75.87, 2026080100]
 ] as const) {
   test(`${label} · a first bill becomes a δαπάνη with the right amount and month`, async () => {
     const ctx = await api();
@@ -287,7 +295,10 @@ for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
     createdExpenseIds.push(expenseId);
 
     const res = await confirmOnto(ctx, parsed, expenseId);
-    expect(res.status(), `confirm ${file} (${await res.text().catch(() => '')})`).toBe(200);
+    expect(
+      res.status(),
+      `confirm ${file} (${await res.text().catch(() => '')})`
+    ).toBe(200);
     // 200 IS NOT ENOUGH. bridgeChargeToStatement is best-effort: confirmBills catches its
     // failure, attaches `chargeError` and still answers 200, so asserting the status alone
     // reports a silently-failed charge as success. Read the flag.
@@ -376,8 +387,10 @@ for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
     const ownerTotal = bySide('owner');
     // The landlord-entered statement figure is the tell: every row for this expense+term
     // carries `inputAmount`, and it is the number the operator's bill contributed. A
-    // regression to the payable shows up here as 289,94 on the arrears bill.
-    const entered = [...new Set(charged.map((c) => c.input).filter((v) => v != null))];
+    // regression to the payable shows up here as 275,87 on the arrears bill.
+    const entered = [
+      ...new Set(charged.map((c) => c.input).filter((v) => v != null))
+    ];
     expect(
       { file, entered, tenantTotal, ownerTotal },
       'the statement figure must be ΜΕΡΙΚΟ ΣΥΝΟΛΟ, not ΠΛΗΡΩΤΕΟ'
@@ -388,7 +401,7 @@ for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
 // ── 2 & 4: the SAME identifier again must find the same δαπάνη ───────────────────
 for (const [label, first, second, provider, secondTerm, secondTotal] of [
   ['ΔΕΗ', 'deh-1.png', 'deh-2.png', 'deh', 2026070100, 91.2],
-  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap-2.png', 'eydap', 2026110100, 89.94]
+  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap-2.png', 'eydap', 2026110100, 75.87]
 ] as const) {
   test(`${label} · a second bill on the SAME id resolves to the same δαπάνη, its own month`, async () => {
     const ctx = await api();
@@ -415,7 +428,10 @@ for (const [label, first, second, provider, secondTerm, secondTotal] of [
 
     expect((await confirmOnto(ctx, p1, expenseId)).status()).toBe(200);
     const r2 = await confirmOnto(ctx, p2, expenseId);
-    expect(r2.status(), `second confirm (${await r2.text().catch(() => '')})`).toBe(200);
+    expect(
+      r2.status(),
+      `second confirm (${await r2.text().catch(() => '')})`
+    ).toBe(200);
 
     // TWO bills on ONE δαπάνη, one per month — not a duplicate, not an overwrite.
     const rows = JSON.parse(
@@ -519,7 +535,7 @@ let seedCounter = 1;
 
 for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
   ['ΔΕΗ', 'deh-1.png', 'deh', 84.5, 84.5, 2026060100],
-  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap', 289.94, 89.94, 2026080100]
+  ['ΕΥΔΑΠ', 'eydap-1.png', 'eydap', 275.87, 75.87, 2026080100]
 ] as const) {
   test(`TELEGRAM · ${label} · a first bill from the bell becomes a correctly-charged δαπάνη`, async () => {
     const ctx = await api();
@@ -541,7 +557,10 @@ for (const [label, file, provider, expectTotal, expectCharge, expectTerm] of [
       data: { buildingId: BUILDING, expenseId, chargeThisMonth: true },
       timeout: 180_000
     });
-    expect(r.status(), `inbox confirm (${await r.text().catch(() => '')})`).toBe(200);
+    expect(
+      r.status(),
+      `inbox confirm (${await r.text().catch(() => '')})`
+    ).toBe(200);
 
     const bill = JSON.parse(
       mongoExec(
@@ -579,9 +598,12 @@ for (const [label, first, second, provider, secondTerm] of [
     const p1 = (await parseFixture(ctx, first)).parsed;
     const p2 = (await parseFixture(ctx, second)).parsed;
     const name = `E2E8-tg-${provider}-same-id`;
-    const expenseId = await createExpense(ctx, name,
+    const expenseId = await createExpense(
+      ctx,
+      name,
       provider === 'deh' ? 'electricity_common' : 'water_common',
-      Number(p1.proposedTerm));
+      Number(p1.proposedTerm)
+    );
     createdExpenseIds.push(expenseId);
 
     for (const p of [p1, p2]) {
@@ -592,7 +614,10 @@ for (const [label, first, second, provider, secondTerm] of [
         data: { buildingId: BUILDING, expenseId, chargeThisMonth: true },
         timeout: 180_000
       });
-      expect(r.status(), `confirm ${p.proposedTerm} (${await r.text().catch(() => '')})`).toBe(200);
+      expect(
+        r.status(),
+        `confirm ${p.proposedTerm} (${await r.text().catch(() => '')})`
+      ).toBe(200);
     }
 
     const terms = JSON.parse(

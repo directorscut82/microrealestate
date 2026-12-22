@@ -56,9 +56,9 @@ const PROPOSED_TERM = 2026060100;
 const JULY_BILL = {
   rfCode: 'RF12345678901234567',
   // Per-BILL discriminator (encodes the amount): zero-padded cents + a check
-  // digit, so 186,21 € → 000000186212. Three bills for one provision therefore
+  // digit, so 173,48 € → 000000173482. Three bills for one provision therefore
   // yield three DISTINCT codes, which is what makes it a usable identity key.
-  paymentCode: '000000186212',
+  paymentCode: '000000173482',
   billingId: '1 234567 89',
   periodStart: new Date('2026-06-09T00:00:00Z'),
   periodEnd: new Date('2026-07-09T00:00:00Z')
@@ -66,7 +66,7 @@ const JULY_BILL = {
 
 const storedBill = (over = {}) => ({
   term: 2026070100,
-  totalAmount: 186.21,
+  totalAmount: 173.48,
   ...over
 });
 
@@ -84,7 +84,7 @@ describe('findDuplicateBillByIdentity — rfCode arm', () => {
     const out = await call();
     expect(out).toEqual({
       term: 2026070100,
-      totalAmount: 186.21,
+      totalAmount: 173.48,
       matchedOn: 'rfCode'
     });
   });
@@ -125,7 +125,7 @@ describe('findDuplicateBillByIdentity — rfCode arm', () => {
 
   // REGRESSION (2026-07 review): rfCode ALONE must never key this arm. The ΔΕΗ
   // «Κωδικός ηλεκτρονικής πληρωμής» is per-ΠΑΡΟΧΗ, not per-bill — real bills for
-  // a single provision (three months, €265,00 / €153,00 / €120,00, three
+  // a single provision (three months, €242,00 / €141,00 / €110,00, three
   // different Α/Α serials) ALL print the SAME RF code. Keying on it alone
   // flagged every routine next-month import as a duplicate.
   it('requires paymentCode TOO — never queries rfCode on its own', async () => {
@@ -135,7 +135,7 @@ describe('findDuplicateBillByIdentity — rfCode arm', () => {
     expect(arm1.length).toBeGreaterThan(0);
     for (const q of arm1) {
       // rfCode arm must be paired with the per-bill paymentCode.
-      expect(q.paymentCode).toBe('000000186212');
+      expect(q.paymentCode).toBe('000000173482');
     }
   });
 
@@ -164,13 +164,13 @@ describe('findDuplicateBillByIdentity — rfCode arm', () => {
     state.responder = (q) => {
       if (q.rfCode) {
         // Stored June bill: same RF, its OWN paymentCode.
-        return q.paymentCode === '000000186212' ? null : storedBill();
+        return q.paymentCode === '000000173482' ? null : storedBill();
       }
       return null;
     };
     const out = await call({
       ...JULY_BILL,
-      paymentCode: '000000186212'
+      paymentCode: '000000173482'
     });
     // A genuine new month must NOT be reported as a duplicate.
     expect(out).toBeUndefined();

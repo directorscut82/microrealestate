@@ -593,7 +593,7 @@ describe('the sweep must not reap work that is still alive', () => {
     // The row finishes AFTER the sweep has already selected it.
     afterFind = () => {
       inboxDocs[0].status = 'pending';
-      inboxDocs[0].parsed = { totalAmount: 89.94 };
+      inboxDocs[0].parsed = { totalAmount: 75.87 };
     };
     const released = await sweepStalledProcessing(FIXED_NOW);
     expect({
@@ -605,7 +605,7 @@ describe('the sweep must not reap work that is still alive', () => {
       released: 0,
       status: 'pending',
       parseError: undefined,
-      total: 89.94
+      total: 75.87
     });
   });
 });

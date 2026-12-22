@@ -66,7 +66,7 @@ const ALLOCATION_METHOD_LABEL = {
 };
 
 /**
- * The amount as the landlord would write it — «120,00», not «120».
+ * The amount as the landlord would write it — «110,00», not «110».
  *
  * Safe to seed in Greek form because the confirm path parses it back with
  * parseGreekMoney, which handles both «1.234,56» and «1234.56». Untouched values
@@ -405,8 +405,8 @@ function ResultCard({
    * THE PRIOR BALANCE THE DOCUMENT STATES — reported by the parser, not derived here.
    *
    * This used to be `chargeableAmount < totalAmount`, which answers a different question.
-   * Measured on the deployed Greek card: a bill printing ΜΕΡΙΚΟ ΣΥΝΟΛΟ 109,94 / ΠΛΗΡΩΤΕΟ
-   * 109,94 whose itemised lines sum to 89,94 carries NO prior balance — its own
+   * Measured on the deployed Greek card: a bill printing ΜΕΡΙΚΟ ΣΥΝΟΛΟ 95,87 / ΠΛΗΡΩΤΕΟ
+   * 95,87 whose itemised lines sum to 75,87 carries NO prior balance — its own
    * ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ box is zero — but the two figures differ by 20,00 because the
    * parser lowered the chargeable amount, so the card announced «περιλαμβάνει 20,00 € από
    * προηγούμενη περίοδο» directly above the row that correctly explained the same 20,00 as
@@ -608,9 +608,9 @@ function ResultCard({
                     'This bill carries {{arrears}} from an earlier period. Tenants are charged only this period’s {{current}}.',
                     {
                       // The stated balance, not a subtraction: the two disagree exactly
-                      // when the subtotal was ALSO overridden (printed 89,94 / payable
-                      // 289,94 / lines 70,00 → the bill says 200,00, subtracting says
-                      // 219,94). Printing an equation that does not add up is the defect
+                      // when the subtotal was ALSO overridden (printed 75,87 / payable
+                      // 275,87 / lines 70,00 → the bill says 200,00, subtracting says
+                      // 205,87). Printing an equation that does not add up is the defect
                       // the owner-statement PDF already taught this repo.
                       arrears: formatNumber(priorBalance),
                       current: formatNumber(
@@ -795,7 +795,7 @@ function ResultCard({
             <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm">
               <dt className="text-muted-foreground">{t('Amount')}</dt>
               <dd className="min-w-0">
-                {/* Editable: an OCR misread of the total («186,21» as «18621»)
+                {/* Editable: an OCR misread of the total («173,48» as «17348»)
                     would otherwise flow verbatim into the bill and, via «Χρέωση
                     ενοικιαστών», into every tenant's rent. */}
                 <span className="flex items-center gap-1.5">

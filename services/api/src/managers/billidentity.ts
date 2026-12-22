@@ -94,7 +94,7 @@ export async function findDuplicateBillByIdentity(
   // documentation/BILL_OCR_INBOX_PLAN.md for how to obtain samples; the actual
   // scans are personal data and must never be committed): three DISTINCT bills
   // for one provision, with three different Α/Α serials and three different
-  // amounts (€265,00 / €153,00 / €120,00), ALL print the SAME RF code — and that
+  // amounts (€242,00 / €141,00 / €110,00), ALL print the SAME RF code — and that
   // RF is mod-97 valid so deh.ts emits it and confirmBills persists it. Matching
   // on it alone made the duplicate banner fire on the routine next-month import
   // of a genuine new bill, telling the landlord to deselect real money. Worse,
@@ -103,7 +103,7 @@ export async function findDuplicateBillByIdentity(
   //
   // `paymentCode` IS per-bill: it encodes the amount (deh.ts builds it from the
   // «…,… <check>» triple), so the same three samples yield three DISTINCT codes
-  // — zero-padded amount + check digit, e.g. 265,00 € → `000000265` + check.
+  // — zero-padded amount + check digit, e.g. 242,00 € → `000000242` + check.
   // Requiring BOTH keeps the arm's precision for a true re-import while letting
   // consecutive months through to ARM 2.
   //

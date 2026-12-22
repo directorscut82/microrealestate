@@ -168,9 +168,9 @@ describe('every field the scanner writes into `parsed` is a DECLARED schema path
    * both the document path and the updateOne path. So `parsed.chargeableAmount` was
    * computed by the ΕΥΔΑΠ parser, written by the scanner, deleted by mongoose, read back as
    * undefined, and the tenant-charge bridge fell through to ΠΛΗΡΩΤΕΟ. A 100‰ tenant was
-   * billed 28,99 instead of 8,99 — €20 of the landlord's €200 arrears, per tenant, on every
+   * billed 27,59 instead of 7,59 — €20 of the landlord's €200 arrears, per tenant, on every
    * bell-confirmed bill. Meanwhile the bell rendered «οι ενοικιαστές χρεώνονται μόνο τα
-   * 89,94 €» perfectly, because `warnings` IS declared: the screen asserted the opposite of
+   * 75,87 €» perfectly, because `warnings` IS declared: the screen asserted the opposite of
    * what the confirm did.
    *
    * WHY NEITHER EXISTING TEST CAUGHT IT, and this is the part worth keeping:

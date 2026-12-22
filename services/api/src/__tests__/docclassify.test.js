@@ -38,11 +38,11 @@ describe('classifyDocumentText — the orchestrator routing decision', () => {
     expect(classifyDocumentText(e9)).toBe('e9');
   });
 
-  it('routes real bill OCR texts to the bill lane (ΔΕΗ ×3, ΕΥΔΑΠ, ΔΕΥΑ)', () => {
+  it('routes bill OCR texts to the bill lane (ΔΕΗ ×3, ΕΥΔΑΠ, ΔΕΥΑ)', () => {
     for (const f of [
-      'deh-scan-2026-04.txt',
-      'deh-scan-2026-05.txt',
-      'deh-scan-2026-06.txt',
+      'deh-scan-a.txt',
+      'deh-scan-b.txt',
+      'deh-scan-c.txt',
       'eydap-ocr.synthetic.txt',
       'deuaTinou-ocr-sample.txt'
     ]) {

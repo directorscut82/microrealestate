@@ -133,8 +133,8 @@ describe('scoreTokens — soft-TF-IDF, no hard categories', () => {
     { amount: 749.99, billingIds: ['999935585032'] }
   );
   const power = extractElements(
-    'ΔΕΗ Ρεύμα RF33999000000000000000001 Ποσό 186,21 € 22/04/2026',
-    { amount: 186.21, billingIds: ['RF33999000000000000000001'] }
+    'ΔΕΗ Ρεύμα RF33999000000000000000001 Ποσό 173,48 € 22/04/2026',
+    { amount: 173.48, billingIds: ['RF33999000000000000000001'] }
   );
   const misc = extractElements('ΟΤΕ Τηλεφωνία Ποσό 45,00 € 10/03/2026', {
     amount: 45
@@ -163,9 +163,9 @@ describe('scoreTokens — soft-TF-IDF, no hard categories', () => {
   // billingId (παροχή) are strong. Before the fix, `n:` was a strong prefix so
   // any shared 3+ digit token mis-flagged an unrelated bill as "certain".
   it('a plain shared NUMBER (not a billingId/RF/IBAN) does NOT set strong', () => {
-    // The receipt shares only "2026" (a year) and "186" digits with `power`,
+    // The receipt shares only "2026" (a year) and "173" digits with `power`,
     // and shares NO stored billingId/RF/IBAN.
-    const receipt = extractElements('Καταθεση 2026 κωδικος 186 τραπεζα');
+    const receipt = extractElements('Καταθεση 2026 κωδικος 173 τραπεζα');
     const r = scoreTokens(power, receipt, idf);
     expect(r.strong).toBe(false); // was true before the pn: split
   });
@@ -254,7 +254,7 @@ describe('scoreTokens — NAME carries a match with no RF/IBAN (επισκευέ
         taxId: '999888777'
       }
     );
-    const otherBill = extractElements('ΔΕΗ Ρεύμα 186,21 €', { amount: 186.21 });
+    const otherBill = extractElements('ΔΕΗ Ρεύμα 173,48 €', { amount: 173.48 });
     const idf = computeIdf([repairKeys, otherBill]);
     // receipt: a POS/handwritten slip — no RF, no IBAN, just the firm (in Latin)
     const receipt = extractElements('BETA TEXNIKI ΠΛΗΡΩΜΗ 450,00 EUR');

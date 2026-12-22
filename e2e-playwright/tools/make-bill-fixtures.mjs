@@ -63,8 +63,8 @@ const CSS = `
 
 /** ΔΕΗ — the layout the deh parser is written against. */
 // `issueLabel`: a real ΔΕΗ bill prints «Ημ/νία Έκδοσης», abbreviated, and that is what
-// the parser's issue-date pattern is written against (billparser/deh.ts; the three real
-// scans under services/api/src/__tests__/fixtures/deh-scan-*.txt). The FIXED set below has
+// the parser's issue-date pattern is written against (billparser/deh.ts; the three
+// scan fixtures under services/api/src/__tests__/fixtures/deh-scan-*.txt). The FIXED set below has
 // always said «Ημερομηνία έκδοσης», which that pattern does not match: those bills are
 // read with NO issue date and their charge month falls back to the end of their period.
 // The fixed set is left exactly as it was (three specs were written against it); a
@@ -88,7 +88,7 @@ function deh({
   <div class="sub">Α.Φ.Μ. 090000045, Δ.Ο.Υ. ΦΑΕ ΑΘΗΝΩΝ &nbsp; dei.gr</div>
 
   <div class="addr">
-    ΔΟΚΙΜΗ ΚΑΠΠΑ<br/>ΟΔΟΣ ΑΛΦΑ 24<br/>199 47 ΔΟΚΙΜΑΙ
+    ΔΟΚΙΜΗ ΚΑΠΠΑ<br/>ΟΔΟΣ ΑΛΦΑ 9<br/>199 47 ΔΟΚΙΜΑΙ
   </div>
 
   <div class="box">
@@ -104,7 +104,7 @@ function deh({
     </tr>
     <tr>
       <!-- The ASTERISK is load-bearing, not decoration: the real ΔΕΗ bill prints its
-           payable as «*120,00€» and the parser's second amount pattern requires that
+           payable as «*110,00€» and the parser's second amount pattern requires that
            leading asterisk before the digits.
            Rendered without it, the amount was not found at all. -->
       <td class="big">*${total}€</td>
@@ -115,7 +115,7 @@ function deh({
 
   <div class="box">
     <div class="lbl">Διεύθυνση ακινήτου:</div>
-    <div>ΟΔΟΣ ΑΛΦΑ 24, 199 47 ΔΟΚΙΜΑΙ</div>
+    <div>ΟΔΟΣ ΑΛΦΑ 9, 199 47 ΔΟΚΙΜΑΙ</div>
     <div class="lbl" style="margin-top:6px">Επόμενη καταμέτρηση:</div>
     <div>${nextRead}</div>
   </div>
@@ -133,8 +133,8 @@ function deh({
   </div>
 
   <div class="box">
-    <div class="kv"><span>Χρεώσεις προμήθειας ΔΕΗ</span><span>59,62€</span></div>
-    <div class="kv"><span>Ρυθμιζόμενες χρεώσεις</span><span>25,76€</span></div>
+    <div class="kv"><span>Χρεώσεις προμήθειας ΔΕΗ</span><span>54,29€</span></div>
+    <div class="kv"><span>Ρυθμιζόμενες χρεώσεις</span><span>23,58€</span></div>
     <div class="kv"><span><b>Συνολικό ποσό πληρωμής</b></span><span><b>*${total}€</b></span></div>
   </div>
 </div></body></html>`;
@@ -149,9 +149,9 @@ function eydap({
   issue, due, periodFrom, periodTo, docNumber, subtotal, payable, paymentString
 }) {
   const tiers = [
-    ['14,50', '0,35', '5,08'],
-    ['43,50', '0,64', '27,84'],
-    ['3,00', '1,83', '5,49']
+    ['12,40', '0,35', '4,34'],
+    ['37,60', '0,64', '24,06'],
+    ['2,00', '1,83', '3,66']
   ];
   return `<!doctype html><html lang="el"><head><meta charset="utf-8"><style>${CSS}</style></head>
 <body><div class="pad">
@@ -201,12 +201,12 @@ function eydap({
   <div class="row">
     <div class="col box">
       <div class="lbl">ΤΡΕΧΩΝ ΛΟΓΑΡΙΑΣΜΟΣ (ΕΥΡΩ)</div>
-      <div class="kv"><span>ΣΥΝΟΛΟ ΤΙΜΗΜΑΤΟΣ</span><span>38,41</span></div>
-      <div class="kv"><span>ΠΑΓΙΟ ΤΕΛΟΣ</span><span>8,70</span></div>
-      <div class="kv"><span>ΠΕΡΙΒΑΛΛ. ΤΕΛΟΣ</span><span>0,03</span></div>
-      <div class="kv"><span>ΑΠΟΧΕΤΕΥΣΗ 75%</span><span>28,81</span></div>
-      <div class="kv"><span>ΦΠΑ ΕΠΙ ΤΙΜΗΜΑΤΟΣ 13%</span><span>4,99</span></div>
-      <div class="kv"><span>ΦΠΑ ΕΠΙ ΛΟΙΠΩΝ 24%</span><span>9,00</span></div>
+      <div class="kv"><span>ΣΥΝΟΛΟ ΤΙΜΗΜΑΤΟΣ</span><span>32,06</span></div>
+      <div class="kv"><span>ΠΑΓΙΟ ΤΕΛΟΣ</span><span>7,90</span></div>
+      <div class="kv"><span>ΠΕΡΙΒΑΛΛ. ΤΕΛΟΣ</span><span>0,02</span></div>
+      <div class="kv"><span>ΑΠΟΧΕΤΕΥΣΗ 75%</span><span>24,05</span></div>
+      <div class="kv"><span>ΦΠΑ ΕΠΙ ΤΙΜΗΜΑΤΟΣ 13%</span><span>4,17</span></div>
+      <div class="kv"><span>ΦΠΑ ΕΠΙ ΛΟΙΠΩΝ 24%</span><span>7,67</span></div>
       <div class="kv"><span><b>ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :</b></span><span><b>${subtotal}</b></span></div>
     </div>
     <div class="col box">
@@ -360,9 +360,9 @@ const FIXED_DOCS = [
       periodFrom: '09/05/2026',
       periodTo: '09/06/2026',
       issue: '12/06/2026',
-      due: '16/07/2026',
-      kwh: '379',
-      nextRead: '24/07/2026'
+      due: '15/07/2026',
+      kwh: '356',
+      nextRead: '21/07/2026'
     })
   },
   {
@@ -385,22 +385,22 @@ const FIXED_DOCS = [
       account: EYDAP_ACCOUNT,
       registry: '9990002-33',
       meter: 'A99E77001',
-      route: '28',
+      route: '17',
       tariff: 'B1',
-      prevRead: '6000',
-      currRead: '6061',
-      usage: '61',
-      days: '87',
-      issue: '04/08/2026',
-      due: '01/09/2026',
-      periodFrom: '28/04/2026',
-      periodTo: '23/07/2026',
+      prevRead: '5127',
+      currRead: '5179',
+      usage: '52',
+      days: '89',
+      issue: '07/08/2026',
+      due: '04/09/2026',
+      periodFrom: '30/04/2026',
+      periodTo: '27/07/2026',
       docNumber: '2026 0009 9900 0101 05',
-      subtotal: '89,94',
+      subtotal: '75,87',
       // PRIOR BALANCE: payable exceeds the subtotal by 200,00 — the arrears case, so the
-      // tenant charge must be 89,94 and not 289,94.
-      payable: '289,94',
-      paymentString: '2026000999000101' + '000028994' + '20260901' + '09990002'
+      // tenant charge must be 75,87 and not 275,87.
+      payable: '275,87',
+      paymentString: '2026000999000101' + '000027587' + '20260904' + '09990002'
     })
   },
   {
@@ -412,7 +412,7 @@ const FIXED_DOCS = [
      * the amber rows those codes drive could not be LOOKED AT on the real screen at all. A
      * surface no fixture can reach is a surface nobody has reviewed.
      *
-     * The six lines are untouched and sum to 89,94; the printed subtotal is 20,00 higher,
+     * The six lines are untouched and sum to 75,87; the printed subtotal is 20,00 higher,
      * which is what an unknown seventh levy looks like. The parser must charge the LOWER
      * figure and say on the card that it did.
      */
@@ -421,20 +421,20 @@ const FIXED_DOCS = [
       account: '99900022244 004',
       registry: '9990002-44',
       meter: 'A99E77002',
-      route: '28',
+      route: '17',
       tariff: 'B1',
       prevRead: '7000',
-      currRead: '7061',
-      usage: '61',
-      days: '87',
-      issue: '04/08/2026',
-      due: '01/09/2026',
-      periodFrom: '28/04/2026',
-      periodTo: '23/07/2026',
+      currRead: '7052',
+      usage: '52',
+      days: '89',
+      issue: '07/08/2026',
+      due: '04/09/2026',
+      periodFrom: '30/04/2026',
+      periodTo: '27/07/2026',
       docNumber: '2026 0009 9900 0303 05',
-      subtotal: '109,94',
-      payable: '109,94',
-      paymentString: '2026000999000303' + '000010994' + '20260901' + '09990002'
+      subtotal: '95,87',
+      payable: '95,87',
+      paymentString: '2026000999000303' + '000009587' + '20260904' + '09990002'
     })
   },
   {
@@ -443,20 +443,20 @@ const FIXED_DOCS = [
       account: EYDAP_ACCOUNT, // SAME account — scenario 4
       registry: '9990002-33',
       meter: 'A99E77001',
-      route: '28',
+      route: '17',
       tariff: 'B1',
-      prevRead: '6061',
-      currRead: '6135',
+      prevRead: '5179',
+      currRead: '5253',
       usage: '74',
       days: '91',
       issue: '05/11/2026',
       due: '02/12/2026',
-      periodFrom: '24/07/2026',
-      periodTo: '22/10/2026',
+      periodFrom: '28/07/2026',
+      periodTo: '26/10/2026',
       docNumber: '2026 0009 9900 0202 05',
-      subtotal: '89,94',
-      payable: '89,94', // no arrears this time
-      paymentString: '2026000999000202' + '000008994' + '20261202' + '09990002'
+      subtotal: '75,87',
+      payable: '75,87', // no arrears this time
+      paymentString: '2026000999000202' + '000007587' + '20261202' + '09990002'
     })
   },
   {

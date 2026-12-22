@@ -7,7 +7,8 @@
  * These assertions are the GUARD RAILS, not the happy path: salvage feeds a
  * screen the landlord reads to decide what to type into the ledger, so reporting
  * a WRONG figure is worse than reporting none. Every case below was derived from
- * the real 7-bill corpus (3 ΔΕΗ, 3 NOVA, 1 ΕΥΔΑΠ) captured 2026-08-09.
+ * the layouts of the real 7-bill corpus (3 ΔΕΗ, 3 NOVA, 1 ΕΥΔΑΠ) captured 2026-08-09; the
+ * figures in them are invented.
  */
 import { salvageGenericFields } from '../managers/billparser/index.js';
 
@@ -15,24 +16,24 @@ const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : undefined);
 
 describe('salvageGenericFields', () => {
   it('reads the total from an explicit total label (NOVA layout)', () => {
-    const text = ['Συνολικό ποσό πληρωμής', '33,98 €'].join('\n');
-    expect(salvageGenericFields(text).totalAmount).toBe(33.98);
+    const text = ['Συνολικό ποσό πληρωμής', '41,73 €'].join('\n');
+    expect(salvageGenericFields(text).totalAmount).toBe(41.73);
   });
 
   it('reads the total from the ΕΥΔΑΠ ΠΛΗΡΩΤΕΟ stub', () => {
-    const text = ['ΠΛΗΡΩΤΕΟ', '72,11€'].join('\n');
-    expect(salvageGenericFields(text).totalAmount).toBe(72.11);
+    const text = ['ΠΛΗΡΩΤΕΟ', '63,48€'].join('\n');
+    expect(salvageGenericFields(text).totalAmount).toBe(63.48);
   });
 
   it('never reports a DOT-FORMATTED DATE as the amount', () => {
-    // Self-probe finding: the amount pattern matched "23.06.2026" as 23.06 and
+    // Self-probe finding: the amount pattern matched "14.09.2025" as 14.09 and
     // "1.4.2026" as 4.2. Both ΔΕΗ and ΕΥΔΑΠ print dot-dates, and a total label
     // above one would show a DATE in the amount field.
     for (const dateLine of [
-      '23.06.2026',
+      '14.09.2025',
       '1.4.2026',
-      '24.07.2026',
-      'Από 25.05.2026 έως 24.06.2026'
+      '27.10.2025',
+      'Από 08.03.2025 έως 07.04.2025'
     ]) {
       const text = ['Συνολικό ποσό πληρωμής', dateLine].join('\n');
       const got = salvageGenericFields(text).totalAmount;
@@ -50,16 +51,16 @@ describe('salvageGenericFields', () => {
       'ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ (ΕΥΡΩ)',
       '48,00',
       'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :',
-      '72,11',
+      '63,48',
       'ΠΛΗΡΩΤΕΟ (ΕΥΡΩ) :',
-      '120,11'
+      '111,48'
     ].join('\n');
-    expect(salvageGenericFields(text).totalAmount).toBe(120.11);
+    expect(salvageGenericFields(text).totalAmount).toBe(111.48);
   });
 
   it('falls back to the subtotal only when no payable label exists', () => {
-    const text = ['ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :', '72,11'].join('\n');
-    expect(salvageGenericFields(text).totalAmount).toBe(72.11);
+    const text = ['ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :', '63,48'].join('\n');
+    expect(salvageGenericFields(text).totalAmount).toBe(63.48);
   });
 
   it('reports NO amount when there is no total label (never guesses)', () => {
@@ -68,11 +69,11 @@ describe('salvageGenericFields', () => {
     // (BILL_OCR_INBOX_PLAN §17.5.2), so with no label there must be no amount.
     const text = [
       'Χρεώσεις προμήθειας ΔΕΗ',
-      '59,62€',
+      '54,29€',
       'Ρυθμιζόμενες χρεώσεις',
-      '25,76€',
+      '23,58€',
       'ΦΠΑ',
-      '5,18€'
+      '4,22€'
     ].join('\n');
     expect(salvageGenericFields(text).totalAmount).toBeUndefined();
   });
@@ -84,32 +85,32 @@ describe('salvageGenericFields', () => {
 
   it('reads a labelled issue date, including the tonos-less OCR spelling', () => {
     expect(
-      iso(salvageGenericFields('Ημ/νία Εκδοσης\n25/06/2026').issueDate)
-    ).toBe('2026-06-25');
+      iso(salvageGenericFields('Ημ/νία Εκδοσης\n18/04/2025').issueDate)
+    ).toBe('2025-04-18');
     expect(
-      iso(salvageGenericFields('ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ\n07/05/2026').issueDate)
-    ).toBe('2026-05-07');
+      iso(salvageGenericFields('ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ\n12/03/2026').issueDate)
+    ).toBe('2026-03-12');
   });
 
   it('reads the right dates when the whole ΕΥΔΑΠ page is ONE line', () => {
     // extractTextFromPdf joins a whole page with spaces, so the digital path
     // delivers one line. Matching the label then scanning the WHOLE line returned
     // the first date on the page: on the real ΕΥΔΑΠ bill that reported the ISSUE
-    // date (07/05) as the payment DEADLINE — a month early, on the card the
+    // date (12/03) as the payment DEADLINE — a month early, on the card the
     // operator reads to decide what to pay.
     const forward =
-      'ΕΥΔΑΠ ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ 07/05/2026 ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ 05/06/2026 ΠΛΗΡΩΤΕΟ (ΕΥΡΩ) : 72,11';
+      'ΕΥΔΑΠ ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ 12/03/2026 ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ 09/04/2026 ΠΛΗΡΩΤΕΟ (ΕΥΡΩ) : 63,48';
     const a = salvageGenericFields(forward);
-    expect(iso(a.issueDate)).toBe('2026-05-07');
-    expect(iso(a.dueDate)).toBe('2026-06-05');
-    expect(a.totalAmount).toBe(72.11);
+    expect(iso(a.issueDate)).toBe('2026-03-12');
+    expect(iso(a.dueDate)).toBe('2026-04-09');
+    expect(a.totalAmount).toBe(63.48);
 
     // Order-independent: the bug reported wrong values in BOTH label orders.
     const reversed =
-      'ΕΥΔΑΠ ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ 05/06/2026 ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ 07/05/2026 ΠΛΗΡΩΤΕΟ (ΕΥΡΩ) : 72,11';
+      'ΕΥΔΑΠ ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ 09/04/2026 ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ 12/03/2026 ΠΛΗΡΩΤΕΟ (ΕΥΡΩ) : 63,48';
     const b = salvageGenericFields(reversed);
-    expect(iso(b.issueDate)).toBe('2026-05-07');
-    expect(iso(b.dueDate)).toBe('2026-06-05');
+    expect(iso(b.issueDate)).toBe('2026-03-12');
+    expect(iso(b.dueDate)).toBe('2026-04-09');
   });
 
   it('reports no date for a fully COLUMNAR layout it cannot pair (ΕΥΔΑΠ)', () => {
@@ -121,7 +122,7 @@ describe('salvageGenericFields', () => {
       'ΠΟΣΟ ΠΛΗΡΩΜΗΣ (ΕΥΡΩ)',
       'ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ',
       'ΑΡΙΘΜΟΣ ΠΑΡΑΣΤΑΤΙΚΟΥ',
-      '05/06/2026'
+      '09/04/2026'
     ].join('\n');
     expect(salvageGenericFields(text).dueDate).toBeUndefined();
   });

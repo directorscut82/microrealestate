@@ -21,7 +21,10 @@ const acct = fs.existsSync(ACCT_FILE)
         .readFileSync(ACCT_FILE, 'utf8')
         .split('\n')
         .filter((l) => l.includes('='))
-        .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()])
+        .map((l) => [
+          l.slice(0, l.indexOf('=')).trim(),
+          l.slice(l.indexOf('=') + 1).trim()
+        ])
     )
   : {};
 const EMAIL = acct.EMAIL ?? '';
@@ -38,11 +41,15 @@ test.beforeEach(async ({ page }) => {
     await page.locator('input[name=email]').fill(EMAIL);
     await page.locator('input[name=password]').fill(PASSWORD);
     await page.getByRole('button', { name: /Σύνδεση|Sign in/i }).click();
-    await page.waitForURL((u) => !u.toString().includes('signin'), { timeout: 30000 });
+    await page.waitForURL((u) => !u.toString().includes('signin'), {
+      timeout: 30000
+    });
   }
 });
 
-test('the disagreement rows render in GREEK on the import card', async ({ page }) => {
+test('the disagreement rows render in GREEK on the import card', async ({
+  page
+}) => {
   test.skip(!fs.existsSync(FIX), 'run tools/make-bill-fixtures.mjs');
   test.setTimeout(300000);
 
@@ -56,7 +63,9 @@ test('the disagreement rows render in GREEK on the import card', async ({ page }
   await expect(importBtn).toBeVisible({ timeout: 20000 });
   await importBtn.click();
   await page.locator('input[type=file]').first().setInputFiles(FIX);
-  await expect(page.getByText('eydap-mismatch.png')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('eydap-mismatch.png')).toBeVisible({
+    timeout: 15000
+  });
   await page.getByRole('button', { name: /Συνέχεια/ }).click();
 
   // The OCR takes ~50s per page on the NAS.
@@ -65,7 +74,7 @@ test('the disagreement rows render in GREEK on the import card', async ({ page }
       timeout: 240000,
       intervals: [3000]
     })
-    .toMatch(/89,94|109,94/);
+    .toMatch(/75,87|95,87/);
 
   await page.screenshot({
     path: path.join(OUT, 'warning_rows_mismatch.png'),
@@ -85,14 +94,14 @@ test('the disagreement rows render in GREEK on the import card', async ({ page }
       // NOT the raw i18n key — a missing el translation renders the English key.
       noRawKey: !/itemised lines|subtotal disagrees/.test(text),
       /**
-       * The amount FIELD carries what the landlord OWES (109,94) — my first version
+       * The amount FIELD carries what the landlord OWES (95,87) — my first version
        * asserted the lower figure here and was simply wrong about the contract: the
        * editable amount is the payable, and the tenants' figure lives in the warning. Same
        * split the arrears card has always used, and reading the screenshot is what
        * corrected me.
        */
-      amountIsPayable: inputs.some((v) => v.includes('109,94')),
-      tenantFigureStated: /89,94/.test(text),
+      amountIsPayable: inputs.some((v) => v.includes('95,87')),
+      tenantFigureStated: /75,87/.test(text),
       /**
        * AND THE DEFECT THIS REVIEW FOUND: the card used to ALSO say «περιλαμβάνει 20,00 €
        * από προηγούμενη περίοδο», explaining the same 20,00 a second time with a cause the

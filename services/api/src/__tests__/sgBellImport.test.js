@@ -550,24 +550,24 @@ describe('the scanner: the month warnings, the parser warnings, the documents', 
     const f = scanner._parserWarningMessage;
     expect(
       f('prior-balance-included-in-payable', {
-        totalAmount: 289.94,
-        chargeableAmount: 89.94,
+        totalAmount: 275.87,
+        chargeableAmount: 75.87,
         priorBalance: 200
       })
     ).toBe(
-      `Ο λογαριασμός περιλαμβάνει 200,00${NBSP}€ από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα 89,94${NBSP}€ της τρέχουσας.`
+      `Ο λογαριασμός περιλαμβάνει 200,00${NBSP}€ από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα 75,87${NBSP}€ της τρέχουσας.`
     );
     expect(
-      f('subtotal-label-overridden-by-breakdown-sum', { totalAmount: 109.94, chargeableAmount: 89.94 })
+      f('subtotal-label-overridden-by-breakdown-sum', { totalAmount: 95.87, chargeableAmount: 75.87 })
     ).toBe(
-      `Το τυπωμένο μερικό σύνολο διαφωνεί με τις αναλυτικές γραμμές, οπότε οι ενοικιαστές χρεώνονται το άθροισμα των γραμμών, 89,94${NBSP}€. Ελέγξτε το στο έντυπο.`
+      `Το τυπωμένο μερικό σύνολο διαφωνεί με τις αναλυτικές γραμμές, οπότε οι ενοικιαστές χρεώνονται το άθροισμα των γραμμών, 75,87${NBSP}€. Ελέγξτε το στο έντυπο.`
     );
     expect(
-      f('subtotal-derived-from-breakdown', { totalAmount: 109.94, chargeableAmount: 89.94 })
+      f('subtotal-derived-from-breakdown', { totalAmount: 95.87, chargeableAmount: 75.87 })
     ).toBe(
-      `Ο λογαριασμός δεν αναγράφει μερικό σύνολο για την περίοδο, οπότε οι ενοικιαστές χρεώνονται 89,94${NBSP}€, από το άθροισμα των αναλυτικών γραμμών.`
+      `Ο λογαριασμός δεν αναγράφει μερικό σύνολο για την περίοδο, οπότε οι ενοικιαστές χρεώνονται 75,87${NBSP}€, από το άθροισμα των αναλυτικών γραμμών.`
     );
-    expect(euro(89.94)).toBe(`89,94${NBSP}€`);
+    expect(euro(75.87)).toBe(`75,87${NBSP}€`);
   });
 
   it('item 13: the other parser sentences are untouched (an em dash stays)', () => {

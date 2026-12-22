@@ -9,7 +9,7 @@
  *
  *      3| T.T.                     11| Α
  *      4| ΑΡΙΘΜΟΙ ΛΟΓΑΠΙΑΣΜΟΥ      12| 99900011122 003
- *      5| ΔΙΑΔΠΟΜΗ                 13| 28
+ *      5| ΔΙΑΔΠΟΜΗ                 13| 17
  *      6| ΤΙΜΟΛ.                   14| Β1
  *      7| ΕΙΔ. ΚΑΤ.                15| A99E90001
  *      8| ΑΠΙΟΜΟΙ ΜΕΤΠΗΤΗ          16| 9990001-33
@@ -37,7 +37,7 @@
  * where the layout IS label-adjacent:
  *
  *    103| ΑΡΙΘΜΟΣ ΜΗΤΡΩΟΥ      105| ΚΑΤΑΝΑΛΩΣΗ     108| ΗΜ/ΝΙΑ ΕΚΔΟΣΗΣ
- *    104| 9990001-33           106| 61 M3          109| 04/08/2026
+ *    104| 9990001-33           106| 52 M3          109| 06/05/2026
  *
  * The stub is therefore the RELIABLE source and the header the cross-check. When the
  * two disagree the parse reports it rather than picking one, because a disagreement
@@ -53,10 +53,10 @@
  *   reads as correct everywhere. But the two answer DIFFERENT questions, and
  *   splitting ΠΛΗΡΩΤΕΟ among tenants would bill them the landlord's arrears. So this
  *   parser returns `totalAmount` = ΠΛΗΡΩΤΕΟ and `chargeableAmount` = ΜΕΡΙΚΟ ΣΥΝΟΛΟ,
- *   and warns when they differ. On the sample they are both 89,94 and nothing changes.
+ *   and warns when they differ. On the sample they are both 75,87 and nothing changes.
  *
  * · THE PERIOD IS ~3 MONTHS, AND THAT IS NORMAL. ΕΥΔΑΠ reads meters quarterly, so
- *   every Greek water bill covers about three months (87 ΗΜΕΡΕΣ ΚΑΤΑΝΑΛΩΣΗΣ on the
+ *   every Greek water bill covers about three months (88 ΗΜΕΡΕΣ ΚΑΤΑΝΑΛΩΣΗΣ on the
  *   sample). The landlord pays it once and charges it once. An earlier version
  *   warned about the span, which would have fired on EVERY water bill — the trap
  *   described above, where a warning on everything trains the operator to dismiss
@@ -68,8 +68,8 @@
  * here. Three identities are checked against the document's own arithmetic:
  *   Σ(τίμημα, πάγιο, περιβαλλοντικό, αποχέτευση, ΦΠΑ 13%, ΦΠΑ 24%) = ΜΕΡΙΚΟ ΣΥΝΟΛΟ
  *   Σ(tiered m³) = ΚΑΤΑΝΑΛΩΣΗ = ΤΕΛ. ΕΝΔΕΙΞΗ − ΠΡΟΗΓ. ΕΝΔΕΙΞΗ
- * On the sample: 38,41+8,70+0,03+28,81+4,99+9,00 = 89,94 ✓ and
- * 14,50+43,50+3,00 = 61 = 6061−6000 ✓. A failure is a warning, not a refusal — the
+ * On the sample: 32,06+7,90+0,02+24,05+4,17+7,67 = 75,87 ✓ and
+ * 12,40+37,60+2,00 = 52 = 4370−4318 ✓. A failure is a warning, not a refusal — the
  * operator can still read the figure off the document — but it names which identity
  * broke so they know which number to distrust.
  */
@@ -88,7 +88,7 @@ import {
 // providers' quirks, which is how a shared money helper starts lying to both. If a
 // third parser needs them, extract then — with a case table.
 
-/** «89,94» / «1.234,56» → number. Rightmost separator is the decimal one. */
+/** «75,87» / «1.234,56» → number. Rightmost separator is the decimal one. */
 function parseAmount(raw: string): number | null {
   const s = String(raw).replace(/[^\d.,]/g, '');
   if (!s) return null;
@@ -107,7 +107,7 @@ function parseAmount(raw: string): number | null {
 }
 
 /**
- * «04/08/2026» → UTC Date.
+ * «06/05/2026» → UTC Date.
  *
  * UTC is mandatory, not stylistic: `computeDefaultTerm` reads `getUTCMonth()`, so a
  * local-time Date built in Athens summer (UTC+3) turns a period ending 01/08 into
@@ -144,10 +144,10 @@ const ACCOUNT_NUMBER = /\b(\d{11})\s+(\d{3})\b/;
 const REGISTRY_NUMBER = /\b(\d{7})-(\d{2})\b/;
 /** ΑΡΙΘΜΟΣ ΜΕΤΡΗΤΗ: letter, 2 digits, letter, 5 digits (e.g. A99E90001). */
 const METER_SERIAL = /\b([A-ZΑ-Ω]\d{2}[A-ZΑ-Ω]\d{5})\b/;
-/** ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ: «28/04/2026-23/07/2026». Printed twice. */
+/** ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ: «19/01/2026-16/04/2026». Printed twice. */
 const PERIOD = /(\d{2}\/\d{2}\/\d{4})\s*[-–—]\s*(\d{2}\/\d{2}\/\d{4})/;
 /**
- * «ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 18/10/2026-24/10/2026» — the NEXT meter reading, which is a date
+ * «ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 13/07/2026-17/07/2026» — the NEXT meter reading, which is a date
  * range that is NOT the billing period. It has to be excluded before any positional
  * period search, or a bill measured in July gets charged to October: the amount and the
  * παροχή would both be right, so there would be no symptom.
@@ -157,7 +157,7 @@ const PERIOD = /(\d{2}\/\d{2}\/\d{4})\s*[-–—]\s*(\d{2}\/\d{2}\/\d{4})/;
  */
 const NEXT_READING =
   /ΕΠΟΜΕΝΗ\s+ΚΑΤΑΜΕΤΡΗΣΗ\s*:?\s*(?:\d{1,2}\/\d{1,2}\/\d{2,4}\s*[-–—]\s*\d{1,2}\/\d{1,2}\/\d{2,4})?/gi;
-/** ΑΡ. ΠΑΡΑΣΤΑΤΙΚΟΥ: «2026 0007 2757 0091 05». Printed twice. */
+/** ΑΡ. ΠΑΡΑΣΤΑΤΙΚΟΥ: «2026 9990 0001 0002 03». Printed twice. */
 const DOCUMENT_NUMBER = /\b(\d{4}\s+\d{4}\s+\d{4}\s+\d{4}\s+\d{2})\b/;
 /**
  * THE PAYMENT STRING — the 41-digit run printed under the barcode to the RIGHT of the
@@ -176,7 +176,7 @@ const DOCUMENT_NUMBER = /\b(\d{4}\s+\d{4}\s+\d{4}\s+\d{4}\s+\d{2})\b/;
  * wrong code that scans is far worse than no code.
  */
 const PAYMENT_STRING = /^\s*(\d{41})\s*$/;
-/** A tiered consumption line: «14,50M3 x 0,35 € 5,08» — split across OCR lines. */
+/** A tiered consumption line: «12,40M3 x 0,35 € 4,34» — split across OCR lines. */
 const TIER_VOLUME = /^(\d+[.,]\d{2})\s*M3\s*[xX×]?$/i;
 const TIER_PRICE = /^(\d+[.,]\d{2})\s*€?$/;
 /** MARK (the AADE e-invoicing mark) and the e-invoicing provider. */
@@ -208,12 +208,12 @@ const POSTCODE_AREA = /^(\d{5})\s+(.+)$/;
  * a PDF TEXT LAYER produces (OCR gives one line per row; pdf text extraction does not). The
  * label then matched and the search returned the FIRST amount on the entire page.
  *
- * Measured: the same ΕΥΔΑΠ bill parsed as an image gave chargeableAmount 89,94 and as a PDF
- * gave 289,94 — the payable — so the tenant-charge bridge would have split the landlord's
+ * Measured: the same ΕΥΔΑΠ bill parsed as an image gave chargeableAmount 75,87 and as a PDF
+ * gave 275,87 — the payable — so the tenant-charge bridge would have split the landlord's
  * arrears. 698eb3da treated that by preferring the itemised sum when the label disagreed;
  * this is the actual cause, upstream of it.
  *
- * 48 characters is generous for «ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :   89,94» while far too short to
+ * 48 characters is generous for «ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :   75,87» while far too short to
  * reach the next box on a one-line blob.
  */
 const SAME_LINE_REACH = 48;
@@ -224,14 +224,14 @@ function amountAfterLabel(
   maxLookahead = 2,
   // Look BACKWARDS as well. Measured on the real bill: the two money boxes are
   // printed side by side and the OCR interleaves their rows, which puts
-  // ΑΠΟΧΕΤΕΥΣΗ's «28,81» three lines ABOVE its own label:
+  // ΑΠΟΧΕΤΕΥΣΗ's «24,05» three lines ABOVE its own label:
   //     76| 758           (= 75%, the sewerage rate)
-  //     77| 28,81         <- the value
+  //     77| 24,05         <- the value
   //     78| ΠΙΣΤΩΤΙΚΟ     (the OTHER box's label)
   //     80| ΑΠΟΧΕΤΕΥΣΗ    <- the label
   // Forward-only search returned null for it, which made `haveWholeBreakdown`
   // false and SILENTLY SKIPPED the sum-to-subtotal identity — the one check that
-  // would have caught the missing €28,81. A consistency check that quietly
+  // would have caught the missing €24,05. A consistency check that quietly
   // declines to run is worse than not having one, because its silence reads as a
   // pass. Backward reach is opt-in per field so it is never used where forward
   // order is reliable.
@@ -245,7 +245,7 @@ function amountAfterLabel(
   };
   for (let i = 0; i < lines.length; i++) {
     if (!label.test(lines[i])) continue;
-    // Same line first: «ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) : 89,94» is one line on some scans.
+    // Same line first: «ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) : 75,87» is one line on some scans.
     // Search only AFTER the label's own position, and only as far as SAME_LINE_REACH.
     const lm = lines[i].match(label);
     const after =
@@ -346,7 +346,7 @@ function allMatches(text: string, shape: RegExp): string[] {
 }
 
 /**
- * The consumption tiers: «14,50M3 x» / «0,35 €» / «5,08» on three consecutive
+ * The consumption tiers: «12,40M3 x» / «0,35 €» / «4,34» on three consecutive
  * lines. Read as triples so a tier whose price OCR'd badly is dropped rather than
  * paired with the next tier's number.
  */
@@ -387,7 +387,7 @@ function parseTiers(
 function parseRecipient(
   lines: string[]
 ): { name?: string; street?: string; postCode?: string; area?: string } {
-  // A STREET carries a number («ΟΔΟΣ ΑΛΦΑ 24»); a NAME does not. The first version
+  // A STREET carries a number («ΟΔΟΣ ΑΛΦΑ 9»); a NAME does not. The first version
   // used one digit-free pattern for both, so the street line never matched and the
   // NAME was returned as the street — the address would have been wrong on screen
   // and useless for locating a building.
@@ -472,9 +472,9 @@ export function parseEydapBill(text: string): BillParseResult {
 
   // ─── period ────────────────────────────────────────────────────────────────
   // TWO date RANGES are printed, and only one of them is the billing period:
-  //     40| 28/04/2026-23/07/2026                          <- ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ
-  //     42| ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 18/10/2026-24/10/2026     <- the NEXT meter read
-  //    100| 28/04/2026-23/07/2026                          <- the stub's copy
+  //     40| 19/01/2026-16/04/2026                          <- ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ
+  //     42| ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 13/07/2026-17/07/2026     <- the NEXT meter read
+  //    100| 19/01/2026-16/04/2026                          <- the stub's copy
   // Taking "the first range on the page" got the right answer here only by
   // document order. If the next-reading line ever printed first, the parser would
   // charge the bill to OCTOBER — a wrong month with no symptom, because the amount
@@ -562,9 +562,9 @@ export function parseEydapBill(text: string): BillParseResult {
    * It is not enough that a number was found next to the label. On a source whose text
    * arrives as one long line — which is what a PDF TEXT LAYER produces, as opposed to
    * OCR's line-per-row — the label match can latch onto a NEARBY number. Measured on a
-   * generated ΕΥΔΑΠ PDF: the six itemised lines sum to 89,94 while the "subtotal" came
-   * back as 289,94, i.e. the PAYABLE. The parser then reported
-   * chargeableAmount = 289,94 and the tenants would have been billed the landlord's
+   * generated ΕΥΔΑΠ PDF: the six itemised lines sum to 75,87 while the "subtotal" came
+   * back as 275,87, i.e. the PAYABLE. The parser then reported
+   * chargeableAmount = 275,87 and the tenants would have been billed the landlord's
    * €200 of arrears — the exact defect fixed in the ledger today, arriving through a
    * different door.
    *
@@ -660,8 +660,8 @@ export function parseEydapBill(text: string): BillParseResult {
    * MEASURED ON THE RENDERED GREEK CARD, not by any unit test: comparing against the
    * OVERRIDDEN figure manufactures arrears that do not exist.
    *
-   * On a bill printing ΜΕΡΙΚΟ ΣΥΝΟΛΟ 109,94 and ΠΛΗΡΩΤΕΟ 109,94 whose itemised lines sum
-   * to 89,94, the override lowers the trusted figure to 89,94 and this check then reported
+   * On a bill printing ΜΕΡΙΚΟ ΣΥΝΟΛΟ 95,87 and ΠΛΗΡΩΤΕΟ 95,87 whose itemised lines sum
+   * to 75,87, the override lowers the trusted figure to 75,87 and this check then reported
    * «ο λογαριασμός περιλαμβάνει 20,00 € από προηγούμενη περίοδο». The document says the
    * opposite: payable equals its stated subtotal, so its ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ box is zero.
    * The 20,00 is the bill's own internal disagreement, which the override warning already
@@ -693,7 +693,7 @@ export function parseEydapBill(text: string): BillParseResult {
   const tieredAmount = round2(tiers.reduce((s, t) => s + t.amount, 0));
 
   // ΠΡΟΗΓ. ΕΝΔΕΙΞΗ / ΤΕΛ. ΕΝΔΕΙΞΗ / ΚΑΤΑΝΑΛΩΣΗ are three consecutive integer lines
-  // in the header's value run. The STUB's «61 M3» is the corroboration, and it is
+  // in the header's value run. The STUB's «52 M3» is the corroboration, and it is
   // the one read by label because that block is label-adjacent.
   const stubConsumption = (() => {
     const v = valueAfterLabel(lines, /ΚΑΤΑΝΑΛΩΣΗ/i, /^\d{1,7}\s*M3$/i);

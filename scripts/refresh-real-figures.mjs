@@ -77,8 +77,9 @@ const NOT_MONEY_KEYS = new Set([
 // Objects whose every numeric member is money, keyed by an expense type or a bucket.
 const MONEY_MAPS = new Set(['buildingChargesByType', 'paidByBucket']);
 // Objects whose members are not money although named like it: a share's basis
-// (share/total/count), and the repairs' counts per status.
-const NOT_MONEY_PARENTS = new Set(['basis', 'status']);
+// (share/total/count), the repairs' counts per status, and the counts of sent documents
+// per kind under `count` (/rents/:year/:month).
+const NOT_MONEY_PARENTS = new Set(['basis', 'status', 'count']);
 
 // Most specific first: a figure is counted once, in the first category it appears in.
 const CATEGORIES = [

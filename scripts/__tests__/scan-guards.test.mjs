@@ -909,6 +909,7 @@ http.createServer((req, res) => {
   fs.appendFileSync(logFile, req.method + ' ' + req.url + '\\n');
   if (req.url === '/api/v2/dashboard') {
     if (mode === 'unknown-key') return res.end(JSON.stringify({ mysteryAmount: 5 }));
+    if (mode === 'count-members') return res.end(JSON.stringify({ count: { rentcall: 7, invoice: 4 } }));
     if (mode === 'unknown-key-digits') return res.end(JSON.stringify({ ['x' + '52937']: 5 }));
     if (mode === 'nested-object') return res.end(JSON.stringify({ a: { mysteryAmount: 5 } }));
     if (mode === 'nested-array') return res.end(JSON.stringify({ rows: [{ mysteryAmount: 5 }] }));
@@ -956,6 +957,16 @@ http.createServer((req, res) => {
     assert.match(r.out, /mysteryAmount/);
     assert.match(r.out, /\/dashboard/);
     assert.equal(readFileSync(path.join(outDir, 'real-figures.tsv'), 'utf8'), OLD_LIST);
+  });
+
+  it('numbers under `count` are counts of sent documents, not money: no error, not in the list', () => {
+    const api = fakeApi('count-members');
+    const r = refresh(repo, api.base, outDir);
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /rentcall|invoice/);
+    const list = readFileSync(path.join(outDir, 'real-figures.tsv'), 'utf8').split('\n');
+    assert.ok(!list.some((l) => /^[74]\.00\t/.test(l)), list.join('\n'));
+    writeFileSync(path.join(outDir, 'real-figures.tsv'), OLD_LIST);
   });
 
   it('a redirect: exit 1, not followed', () => {

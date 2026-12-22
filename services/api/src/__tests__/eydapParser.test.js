@@ -1,10 +1,11 @@
 /**
  * The ΕΥΔΑΠ parser (Slice 3), against a real photographed bill's OCR layout.
  *
- * THE FIXTURE IS SYNTHETIC BY CONSTRUCTION. It is the real 127-line OCR output with
- * every identifying value substituted — the ΑΦΜ-band account number, the `ΟΔΟΣ ΑΛΦΑ`
- * street placeholder, a synthetic name — because this repo is public and a real
- * utility bill carries the account holder's name, address, supply number, meter
+ * THE FIXTURE IS SYNTHETIC BY CONSTRUCTION. It keeps the layout of a real 127-line OCR
+ * output, with every identifying value substituted — the ΑΦΜ-band account number, the
+ * `ΟΔΟΣ ΑΛΦΑ` street placeholder, a synthetic name — and every figure invented (amounts,
+ * dates, readings, codes, with the bill's own arithmetic kept), because this repo is public
+ * and a real utility bill carries the account holder's name, address, supply number, meter
  * serial and AADE MARK. The LAYOUT and every OCR corruption are preserved verbatim,
  * which is the part that has to be tested: «ΑΡΙΘΜΟΙ ΛΟΓΑΠΙΑΣΜΟΥ» for ΑΡΙΘΜΟΣ,
  * «ΑΠΙΟΜΟΙ ΜΕΤΠΗΤΗ», «Α.Ο.M.» for Α.Φ.Μ., «nάpoxoc:» for Πάροχος, «758» for 75%.
@@ -13,7 +14,7 @@
  * version of this parser actually had, found by running it against the real bill
  * rather than against my own expectations of one:
  *
- *  1. ΑΠΟΧΕΤΕΥΣΗ (€28,81 of €89,94 — a THIRD of the bill) was silently absent,
+ *  1. ΑΠΟΧΕΤΕΥΣΗ (€24,05 of €75,87 — a THIRD of the bill) was silently absent,
  *     because its value is printed three lines ABOVE its label. That alone would
  *     have been visible. What made it dangerous: the missing field turned
  *     `haveWholeBreakdown` false, which SKIPPED the sum-to-subtotal check — the one
@@ -25,9 +26,9 @@
  *     a single OCR line and its value sits eight lines away in the value run.
  *  4. The e-invoicing provider was missed: «Πάροχος:» OCRs as «nάpoxoc:», so
  *     anchoring on the first letter fails.
- *  5. The billing PERIOD competed with «ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 18/10-24/10», which is
+ *  5. The billing PERIOD competed with «ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ: 13/07-17/07», which is
  *     the same shape. It got the right answer only from document order — had that
- *     line printed first, the bill would have been charged to OCTOBER, with no
+ *     line printed first, the bill would have been charged to JULY, with no
  *     symptom at all because the amount and the παροχή would both still be right.
  */
 import fs from 'fs';
@@ -61,10 +62,10 @@ describe('ΕΥΔΑΠ parser — the fixture itself', () => {
       '499900000000001', // AADE MARK
       '999000009', // envelope reference
       '9999999', // freephone
-      '0000089946', // the barcode's amount field
-      '2026999000010002030000089942026090109990001',
-      '12026090199900010',
-      '2026090199900010'
+      '0000075873', // the barcode's amount field
+      '2026999000010002030000075872026060309990001',
+      '12026060399900010',
+      '2026060399900010'
     ];
     const unexpected = runs.filter(
       (r) => !SYNTHETIC.some((ok) => r.includes(ok) || ok.includes(r))
@@ -74,7 +75,7 @@ describe('ΕΥΔΑΠ parser — the fixture itself', () => {
 
   it('uses the reserved synthetic placeholders for name and address', () => {
     // ΟΔΟΣ ΑΛΦΑ is the repo's street placeholder; the name is invented.
-    expect(OCR).toContain('ΟΔΟΣ ΑΛΦΑ 24');
+    expect(OCR).toContain('ΟΔΟΣ ΑΛΦΑ 9');
     expect(OCR).toContain('ΠΑΠΑΔΟΠΟΥΛΟΣ ΝΙΚΟΣ');
   });
 
@@ -107,7 +108,7 @@ describe('ΕΥΔΑΠ parser — money', () => {
   });
 
   it('reads ΠΛΗΡΩΤΕΟ as what is owed', () => {
-    expect(r.bill.totalAmount).toBe(89.94);
+    expect(r.bill.totalAmount).toBe(75.87);
   });
 
   it('reads ΜΕΡΙΚΟ ΣΥΝΟΛΟ separately as what tenants may be charged', () => {
@@ -115,18 +116,18 @@ describe('ΕΥΔΑΠ parser — money', () => {
     // fields regardless: splitting ΠΛΗΡΩΤΕΟ would bill tenants the landlord's
     // arrears, and splitting ΜΕΡΙΚΟ ΣΥΝΟΛΟ when it is the only figure read would
     // under-report the debt.
-    expect(r.bill.chargeableAmount).toBe(89.94);
+    expect(r.bill.chargeableAmount).toBe(75.87);
   });
 
   it('recovers the ENTIRE breakdown, including the one printed above its label', () => {
-    // ΑΠΟΧΕΤΕΥΣΗ is 28,81 of 89,94 — a third of the bill — and was silently null.
+    // ΑΠΟΧΕΤΕΥΣΗ is 24,05 of 75,87 — a third of the bill — and was silently null.
     expect(r.bill.details.breakdown).toEqual({
-      charges: 38.41,
-      fixedFee: 8.7,
-      environmentalFee: 0.03,
-      sewerage: 28.81,
-      vatOnCharges: 4.99,
-      vatOnOther: 9
+      charges: 32.06,
+      fixedFee: 7.9,
+      environmentalFee: 0.02,
+      sewerage: 24.05,
+      vatOnCharges: 4.17,
+      vatOnOther: 7.67
     });
   });
 
@@ -187,7 +188,7 @@ describe('ΕΥΔΑΠ parser — identity and matching', () => {
     // path while the barcode had no coverage at all. The real bill was always parsed
     // correctly, which is exactly why nothing looked wrong.
     expect(r.bill.paymentCode).toBe(
-      '20269990000100020000089942026090109990001'
+      '20269990000100020000075872026060309990001'
     );
     expect(r.bill.details.paymentString).toBe(r.bill.paymentCode);
     expect(r.bill.rfCode).toBeUndefined();
@@ -219,8 +220,8 @@ describe('ΕΥΔΑΠ parser — identity and matching', () => {
     // The guard that matters: a 41-digit run whose amount disagrees with ΠΛΗΡΩΤΕΟ is a
     // misread, so it must be reported and NOT used as a payable code.
     const broken = OCR.replace(
-      '20269990000100020000089942026090109990001',
-      '20269990000100020000099992026090109990001' // amount 99,99 vs ΠΛΗΡΩΤΕΟ 89,94
+      '20269990000100020000075872026060309990001',
+      '20269990000100020000099992026060309990001' // amount 99,99 vs ΠΛΗΡΩΤΕΟ 75,87
     );
     const b = parseEydapBill(broken).bill;
     expect(b.warnings).toContain('payment-string-does-not-corroborate');
@@ -237,7 +238,7 @@ describe('ΕΥΔΑΠ parser — identity and matching', () => {
   it('separates the recipient NAME from the STREET', () => {
     expect(r.bill.details.recipient).toEqual({
       name: 'ΠΑΠΑΔΟΠΟΥΛΟΣ ΝΙΚΟΣ',
-      street: 'ΟΔΟΣ ΑΛΦΑ 24',
+      street: 'ΟΔΟΣ ΑΛΦΑ 9',
       postCode: '11111',
       area: 'ΑΘΗΝΩΝ'
     });
@@ -259,16 +260,16 @@ describe('ΕΥΔΑΠ parser — the period, which decides WHICH MONTH is charged
   const r = parseEydapBill(OCR);
 
   it('takes the ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ, not the ΕΠΟΜΕΝΗ ΚΑΤΑΜΕΤΡΗΣΗ range', () => {
-    // Both are «dd/mm/yyyy-dd/mm/yyyy». The next-reading range is 18/10–24/10; had
-    // it won, the bill would land in OCTOBER instead of July with no visible symptom.
-    expect(r.bill.periodStart.toISOString()).toBe('2026-04-28T00:00:00.000Z');
-    expect(r.bill.periodEnd.toISOString()).toBe('2026-07-23T00:00:00.000Z');
+    // Both are «dd/mm/yyyy-dd/mm/yyyy». The next-reading range is 13/07–17/07; had
+    // it won, the bill would land in JULY instead of April with no visible symptom.
+    expect(r.bill.periodStart.toISOString()).toBe('2026-01-19T00:00:00.000Z');
+    expect(r.bill.periodEnd.toISOString()).toBe('2026-04-16T00:00:00.000Z');
   });
 
   it('keeps the next-reading window as data, not as the period', () => {
     expect(r.bill.details.nextReading).toEqual({
-      from: '18/10/2026',
-      to: '24/10/2026'
+      from: '13/07/2026',
+      to: '17/07/2026'
     });
   });
 
@@ -287,8 +288,8 @@ describe('ΕΥΔΑΠ parser — the period, which decides WHICH MONTH is charged
   });
 
   it('reads both dates, whose labels sit 3-4 lines from their values', () => {
-    expect(r.bill.issueDate.toISOString()).toBe('2026-08-04T00:00:00.000Z');
-    expect(r.bill.dueDate.toISOString()).toBe('2026-09-01T00:00:00.000Z');
+    expect(r.bill.issueDate.toISOString()).toBe('2026-05-06T00:00:00.000Z');
+    expect(r.bill.dueDate.toISOString()).toBe('2026-06-03T00:00:00.000Z');
   });
 
   it('builds dates in UTC so the term cannot slip a month', () => {
@@ -311,10 +312,10 @@ describe('ΕΥΔΑΠ parser — consumption', () => {
 
   it('reads the volume, both meter readings and the day count', () => {
     expect(c()).toMatchObject({
-      cubicMetres: 61,
-      previousReading: 6000,
-      currentReading: 6061,
-      daysBilled: 87
+      cubicMetres: 52,
+      previousReading: 4318,
+      currentReading: 4370,
+      daysBilled: 88
     });
   });
 
@@ -327,13 +328,13 @@ describe('ΕΥΔΑΠ parser — consumption', () => {
   it('reads the tiered tariff, and the tiers reconcile', () => {
     const tiers = c().tiers;
     expect(tiers).toEqual([
-      { volume: 14.5, unitPrice: 0.35, amount: 5.08 },
-      { volume: 43.5, unitPrice: 0.64, amount: 27.84 },
-      { volume: 3, unitPrice: 1.83, amount: 5.49 }
+      { volume: 12.4, unitPrice: 0.35, amount: 4.34 },
+      { volume: 37.6, unitPrice: 0.64, amount: 24.06 },
+      { volume: 2, unitPrice: 1.83, amount: 3.66 }
     ]);
     const vol = tiers.reduce((s, t) => s + t.volume, 0);
     const amt = Math.round(tiers.reduce((s, t) => s + t.amount, 0) * 100) / 100;
-    expect(vol).toBe(61);
+    expect(vol).toBe(52);
     expect(amt).toBe(r.bill.details.breakdown.charges);
   });
 
@@ -356,21 +357,21 @@ describe('ΕΥΔΑΠ parser — degradation', () => {
     // On the real ΔΕΗ bills a single unreadable field discarded everything else the
     // OCR had read perfectly, and the landlord saw only «parse failed» after 51s.
     const noPeriod = OCR.split('\n')
-      .filter((l) => !/28\/04\/2026/.test(l))
+      .filter((l) => !/19\/01\/2026/.test(l))
       .join('\n');
     const r = parseEydapBill(noPeriod);
     expect(r.success).toBe(false);
     expect(r.partial.missingFields).toContain('period');
     // …and what WAS read survives, so the operator can still create the έξοδο.
-    expect(r.partial.totalAmount).toBe(89.94);
+    expect(r.partial.totalAmount).toBe(75.87);
     expect(r.partial.billingId).toBe('A99E90001');
-    expect(r.partial.issueDate.toISOString()).toBe('2026-08-04T00:00:00.000Z');
+    expect(r.partial.issueDate.toISOString()).toBe('2026-05-06T00:00:00.000Z');
   });
 
   it('reports an inverted period as missing rather than charging backwards', () => {
     const inverted = OCR.replace(
-      /28\/04\/2026-23\/07\/2026/g,
-      '23/07/2026-28/04/2026'
+      /19\/01\/2026-16\/04\/2026/g,
+      '16/04/2026-19/01/2026'
     );
     const r = parseEydapBill(inverted);
     expect(r.success).toBe(false);
@@ -382,12 +383,12 @@ describe('ΕΥΔΑΠ parser — degradation', () => {
     const lines = OCR.split('\n');
     const i = lines.findIndex((l) => /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\)/.test(l));
     expect(i).toBeGreaterThan(-1);
-    lines[i + 1] = '149,94';
+    lines[i + 1] = '135,87';
     const r = parseEydapBill(lines.join('\n'));
     expect(r.success).toBe(true);
-    expect(r.bill.totalAmount).toBe(149.94);
+    expect(r.bill.totalAmount).toBe(135.87);
     // The chargeable figure stays this period's own charges.
-    expect(r.bill.chargeableAmount).toBe(89.94);
+    expect(r.bill.chargeableAmount).toBe(75.87);
     expect(r.bill.warnings).toContain('prior-balance-included-in-payable');
   });
 
@@ -415,7 +416,7 @@ describe('parser robustness — the shapes real OCR produces', () => {
     const r = parseEydapBill(injected.join('\n')).bill;
     expect(r.details.recipient).toEqual({
       name: 'ΠΑΠΑΔΟΠΟΥΛΟΣ ΝΙΚΟΣ',
-      street: 'ΟΔΟΣ ΑΛΦΑ 24',
+      street: 'ΟΔΟΣ ΑΛΦΑ 9',
       postCode: '11111',
       area: 'ΑΘΗΝΩΝ'
     });
@@ -425,7 +426,7 @@ describe('parser robustness — the shapes real OCR produces', () => {
     // Absent beats wrong. Strip the street and the name must not be reported either,
     // because without the street beneath it there is nothing to tell a person from a
     // stub label.
-    const noStreet = lines.filter((l) => !/ΟΔΟΣ ΑΛΦΑ 24/.test(l)).join('\n');
+    const noStreet = lines.filter((l) => !/ΟΔΟΣ ΑΛΦΑ 9/.test(l)).join('\n');
     const r = parseEydapBill(noStreet).bill;
     expect(r.details.recipient.name).toBeUndefined();
     expect(r.details.recipient.street).toBeUndefined();
@@ -436,20 +437,20 @@ describe('parser robustness — the shapes real OCR produces', () => {
     // follows — and ΥΔΡΟΛ / ΠΡΟΣΘΕΤΑ are small positive integers that pass a range check
     // on their own. Corroborated against the period length, so a wrong number is
     // rejected rather than used to misstate the consumption rate.
-    const noDays = lines.filter((l) => l.trim() !== '87').join('\n');
+    const noDays = lines.filter((l) => l.trim() !== '88').join('\n');
     expect(
       parseEydapBill(noDays).bill.details.consumption.daysBilled
     ).toBeNull();
     // …and the unmodified bill still reports it.
     expect(
       parseEydapBill(OCR).bill.details.consumption.daysBilled
-    ).toBe(87);
+    ).toBe(88);
   });
 
   it('rejects a day count that contradicts the period it bills', () => {
-    // 28/04–23/07 is 86 days; a read of 8 must not be accepted just because it is a
+    // 19/01–16/04 is 87 days; a read of 8 must not be accepted just because it is a
     // small positive integer.
-    const wrong = OCR.replace(/^87$/m, '8');
+    const wrong = OCR.replace(/^88$/m, '8');
     expect(
       parseEydapBill(wrong).bill.details.consumption.daysBilled
     ).toBeNull();
@@ -487,7 +488,7 @@ describe('every consistency check has a test that FAILS if it is deleted', () =>
     // Move ΠΑΓΙΟ ΤΕΛΟΣ so the six current-period lines no longer reach the subtotal.
     // This is the check that catches a misread digit in the one figure tenants are
     // charged, so it is the most consequential of the eight.
-    const broken = OCR.replace(/^8,70$/m, '18,70');
+    const broken = OCR.replace(/^7,90$/m, '17,90');
     const b = parseEydapBill(broken).bill;
     expect(b.warnings).toContain('breakdown-does-not-sum-to-subtotal');
     // And the clean bill must NOT report it, or the warning is just noise.
@@ -497,17 +498,17 @@ describe('every consistency check has a test that FAILS if it is deleted', () =>
   });
 
   it('tiers-do-not-sum-to-consumption — Σ(tier m³) vs ΚΑΤΑΝΑΛΩΣΗ', () => {
-    // 14,50 + 43,50 + 3,00 = 61 m³, which matches 6061 − 6000. Break the first tier's
+    // 12,40 + 37,60 + 2,00 = 52 m³, which matches 4370 − 4318. Break the first tier's
     // volume and the identity must report itself.
-    const broken = OCR.replace('14,50M3', '24,50M3');
+    const broken = OCR.replace('12,40M3', '22,40M3');
     const b = parseEydapBill(broken).bill;
     expect(b.warnings).toContain('tiers-do-not-sum-to-consumption');
   });
 
   it('tier-amounts-do-not-sum-to-charges — Σ(tier €) vs ΣΥΝΟΛΟ ΤΙΜΗΜΑΤΟΣ', () => {
-    // 5,08 + 27,84 + 5,49 = 38,41. Change one and the sum no longer matches the
+    // 4,34 + 24,06 + 3,66 = 32,06. Change one and the sum no longer matches the
     // charges line it is the breakdown of.
-    const broken = OCR.replace(/^5,08$/m, '6,08');
+    const broken = OCR.replace(/^4,34$/m, '5,34');
     const b = parseEydapBill(broken).bill;
     expect(b.warnings).toContain('tier-amounts-do-not-sum-to-charges');
   });
@@ -527,13 +528,13 @@ describe('every consistency check has a test that FAILS if it is deleted', () =>
   });
 
   it('period-disagrees — two different consumption periods on one bill', () => {
-    const first = OCR.indexOf('28/04/2026-23/07/2026');
-    const second = OCR.indexOf('28/04/2026-23/07/2026', first + 1);
+    const first = OCR.indexOf('19/01/2026-16/04/2026');
+    const second = OCR.indexOf('19/01/2026-16/04/2026', first + 1);
     expect(second).toBeGreaterThan(first);
     const broken =
       OCR.slice(0, second) +
-      '28/04/2026-24/07/2026' +
-      OCR.slice(second + '28/04/2026-23/07/2026'.length);
+      '19/01/2026-17/04/2026' +
+      OCR.slice(second + '19/01/2026-16/04/2026'.length);
     const b = parseEydapBill(broken).bill;
     expect(b.warnings).toContain('period-disagrees');
   });
@@ -543,12 +544,12 @@ describe('every consistency check has a test that FAILS if it is deleted', () =>
     // reasonable recovery and it must SAY it recovered, because the fallback cannot be
     // cross-checked against the meter readings the way the printed figure can.
     const noStub = OCR.split('\n')
-      .filter((l) => l.trim() !== '61' && l.trim() !== '61 M3')
+      .filter((l) => l.trim() !== '52' && l.trim() !== '52 M3')
       .join('\n');
     const b = parseEydapBill(noStub).bill;
     expect(b.warnings).toContain('consumption-from-tiers-only');
     // The recovered value must still be right.
-    expect(b.details.consumption.cubicMetres).toBe(61);
+    expect(b.details.consumption.cubicMetres).toBe(52);
   });
 
   it('a clean bill emits NO warnings at all', () => {
@@ -561,7 +562,7 @@ describe('every consistency check has a test that FAILS if it is deleted', () =>
 describe('the CHARGEABLE figure must survive a mislocated subtotal label', () => {
   /**
    * FOUND BY TESTING THE SAME DOCUMENT AS BOTH PNG AND PDF, which is the only reason it
-   * surfaced: the PNG gave chargeableAmount 89,94 and the PDF gave 289,94.
+   * surfaced: the PNG gave chargeableAmount 75,87 and the PDF gave 275,87.
    *
    * A PDF TEXT LAYER can arrive as one long line, where OCR gives one line per row. The
    * ΜΕΡΙΚΟ ΣΥΝΟΛΟ label match then latches onto a nearby number — measured: the payable.
@@ -575,13 +576,13 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
   it('prefers the itemised sum when the label disagrees with it', () => {
     // Make the subtotal label read the PAYABLE, exactly as the one-line PDF text did.
     const broken = OCR.replace(
-      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94/,
-      'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n289,94'
+      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87/,
+      'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n275,87'
     );
     expect(broken).not.toBe(OCR); // the substitution must actually have applied
     const b = parseEydapBill(broken).bill;
-    // The itemised lines sum to 89,94 — that is what tenants may be charged.
-    expect(b.chargeableAmount).toBe(89.94);
+    // The itemised lines sum to 75,87 — that is what tenants may be charged.
+    expect(b.chargeableAmount).toBe(75.87);
     expect(b.warnings).toContain('breakdown-does-not-sum-to-subtotal');
     expect(b.warnings).toContain('subtotal-label-overridden-by-breakdown-sum');
   });
@@ -595,7 +596,7 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
      * two things: the tenants are protected by `chargeableAmount`, not by the warning.
      *
      * What the old rule actually produced, measured on the deployed card: a bill printing
-     * ΜΕΡΙΚΟ ΣΥΝΟΛΟ 109,94 / ΠΛΗΡΩΤΕΟ 109,94 whose lines sum to 89,94 rendered «ο
+     * ΜΕΡΙΚΟ ΣΥΝΟΛΟ 95,87 / ΠΛΗΡΩΤΕΟ 95,87 whose lines sum to 75,87 rendered «ο
      * λογαριασμός περιλαμβάνει 20,00 € από προηγούμενη περίοδο» BESIDE the override row —
      * the same 20,00 explained twice, and the arrears explanation was false: payable equals
      * the stated subtotal, so the bill's own ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ box is zero.
@@ -606,9 +607,9 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
      * came from the itemised lines.
      */
     const broken = OCR.replace(
-      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94/,
-      'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n289,94'
-    ).replace(/ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/, 'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n289,94');
+      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87/,
+      'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n275,87'
+    ).replace(/ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/, 'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n275,87');
     const b = parseEydapBill(broken).bill;
     expect({
       total: b.totalAmount,
@@ -619,8 +620,8 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
       // The claim the parser must NOT make.
       claimsArrears: b.warnings.includes('prior-balance-included-in-payable')
     }).toEqual({
-      total: 289.94,
-      chargeable: 89.94,
+      total: 275.87,
+      chargeable: 75.87,
       overrideStated: true,
       claimsArrears: false
     });
@@ -628,12 +629,12 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
 
   it('a REAL prior balance is still reported — the printed subtotal is the basis', () => {
     // The no-regression half, and the case that actually happens: the label is correct at
-    // 89,94 and the payable is 289,94, so the document itself states €200 of arrears.
+    // 75,87 and the payable is 275,87, so the document itself states €200 of arrears.
     // Nothing is overridden here, and the warning must survive the basis change.
     const arrears = OCR.replace(
-      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/,
-      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n289,94'
-    ).replace(/ΠΛΗΡΩΤΕΟ\n89,94€/, 'ΠΛΗΡΩΤΕΟ\n289,94€');
+      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/,
+      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n275,87'
+    ).replace(/ΠΛΗΡΩΤΕΟ\n75,87€/, 'ΠΛΗΡΩΤΕΟ\n275,87€');
     const b = parseEydapBill(arrears).bill;
     expect({
       total: b.totalAmount,
@@ -643,8 +644,8 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
         'subtotal-label-overridden-by-breakdown-sum'
       )
     }).toEqual({
-      total: 289.94,
-      chargeable: 89.94,
+      total: 275.87,
+      chargeable: 75.87,
       claimsArrears: true,
       overrideStated: false
     });
@@ -660,11 +661,11 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
      * nothing said.
      */
     const noLabelWithArrears = OCR.replace(
-      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94\n/,
+      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87\n/,
       ''
     )
-      .replace(/ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/, 'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n289,94')
-      .replace(/ΠΛΗΡΩΤΕΟ\n89,94€/, 'ΠΛΗΡΩΤΕΟ\n289,94€');
+      .replace(/ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/, 'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n275,87')
+      .replace(/ΠΛΗΡΩΤΕΟ\n75,87€/, 'ΠΛΗΡΩΤΕΟ\n275,87€');
     const b = parseEydapBill(noLabelWithArrears).bill;
     expect({
       total: b.totalAmount,
@@ -672,23 +673,23 @@ describe('the CHARGEABLE figure must survive a mislocated subtotal label', () =>
       derived: b.warnings.includes('subtotal-derived-from-breakdown'),
       claimsArrears: b.warnings.includes('prior-balance-included-in-payable')
     }).toEqual({
-      total: 289.94,
-      chargeable: 89.94,
+      total: 275.87,
+      chargeable: 75.87,
       derived: true,
       claimsArrears: true
     });
   });
 
   it('derives the subtotal when the label is absent entirely', () => {
-    const noLabel = OCR.replace(/ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94\n/, '');
+    const noLabel = OCR.replace(/ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87\n/, '');
     const b = parseEydapBill(noLabel).bill;
-    expect(b.chargeableAmount).toBe(89.94);
+    expect(b.chargeableAmount).toBe(75.87);
     expect(b.warnings).toContain('subtotal-derived-from-breakdown');
   });
 
   it('a clean bill still overrides NOTHING and warns about NOTHING', () => {
     const b = parseEydapBill(OCR).bill;
-    expect(b.chargeableAmount).toBe(89.94);
+    expect(b.chargeableAmount).toBe(75.87);
     expect(b.warnings ?? []).toEqual([]);
   });
 });
@@ -710,11 +711,11 @@ describe('the prior balance is REPORTED, not left to be subtracted', () => {
   });
 
   it('is the figure the DOCUMENT states, not the difference between the two amounts', () => {
-    // printed 89,94 / payable 289,94 / lines 89,94 → a real 200,00 balance, no override.
+    // printed 75,87 / payable 275,87 / lines 75,87 → a real 200,00 balance, no override.
     const arrears = OCR.replace(
-      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/,
-      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n289,94'
-    ).replace(/ΠΛΗΡΩΤΕΟ\n89,94€/, 'ΠΛΗΡΩΤΕΟ\n289,94€');
+      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/,
+      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n275,87'
+    ).replace(/ΠΛΗΡΩΤΕΟ\n75,87€/, 'ΠΛΗΡΩΤΕΟ\n275,87€');
     const b = parseEydapBill(arrears).bill;
     expect(b.priorBalance).toBe(200);
     // Here the subtraction happens to agree, which is why the defect survived.
@@ -724,24 +725,24 @@ describe('the prior balance is REPORTED, not left to be subtracted', () => {
   it('DISAGREES with the subtraction when the subtotal was also overridden', () => {
     /**
      * The case that proves the field is necessary rather than decorative. Printed subtotal
-     * 89,94, payable 289,94, and the itemised lines lowered to 69,94 by dropping the
-     * sewerage line's 28,81 down to 8,81:
-     *   · the document states a 200,00 prior balance (289,94 − 89,94);
-     *   · the override lowers the charge to 69,94;
+     * 75,87, payable 275,87, and the itemised lines lowered to 55,87 by dropping the
+     * sewerage line's 24,05 down to 4,05:
+     *   · the document states a 200,00 prior balance (275,87 − 75,87);
+     *   · the override lowers the charge to 55,87;
      *   · subtracting gives 220,00, which is neither.
      */
     const src = OCR.replace(
-      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/,
-      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n289,94'
+      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/,
+      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n275,87'
     )
-      .replace(/ΠΛΗΡΩΤΕΟ\n89,94€/, 'ΠΛΗΡΩΤΕΟ\n289,94€')
-      .replace(/^28,81$/m, '8,81');
+      .replace(/ΠΛΗΡΩΤΕΟ\n75,87€/, 'ΠΛΗΡΩΤΕΟ\n275,87€')
+      .replace(/^24,05$/m, '4,05');
     const b = parseEydapBill(src).bill;
     expect({
       stated: b.priorBalance,
       charged: b.chargeableAmount,
       subtracted: round(b.totalAmount - b.chargeableAmount)
-    }).toEqual({ stated: 200, charged: 69.94, subtracted: 220 });
+    }).toEqual({ stated: 200, charged: 55.87, subtracted: 220 });
   });
 
   it('a CREDIT is not reported as a balance', () => {
@@ -749,15 +750,15 @@ describe('the prior balance is REPORTED, not left to be subtracted', () => {
     // period. Nobody is owed anything, the tenants still owe the period in full, and
     // warning about it would be noise.
     const credit = OCR.replace(
-      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n89,94/,
-      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n49,94'
-    ).replace(/ΠΛΗΡΩΤΕΟ\n89,94€/, 'ΠΛΗΡΩΤΕΟ\n49,94€');
+      /ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n75,87/,
+      'ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :\n35,87'
+    ).replace(/ΠΛΗΡΩΤΕΟ\n75,87€/, 'ΠΛΗΡΩΤΕΟ\n35,87€');
     const b = parseEydapBill(credit).bill;
     expect({
       prior: b.priorBalance ?? null,
       claims: (b.warnings ?? []).includes('prior-balance-included-in-payable'),
       chargeable: b.chargeableAmount
-    }).toEqual({ prior: null, claims: false, chargeable: 89.94 });
+    }).toEqual({ prior: null, claims: false, chargeable: 75.87 });
   });
 
   it('neither surface subtracts any more', () => {
@@ -791,39 +792,39 @@ describe('when the printed subtotal and the itemised lines disagree', () => {
    * LOWER of the two, and never silently.
    */
   const withSubtotal = (v) =>
-    OCR.replace(/ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94/, `ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n${v}`);
+    OCR.replace(/ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87/, `ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n${v}`);
 
   it('a SEVENTH charge line does not silently under-charge without a warning', () => {
     // The printed subtotal is 20,00 higher than the six lines this parser knows — exactly
     // what an added levy looks like. The lower figure is charged, and BOTH codes fire so
     // the operator can raise it.
-    const b = parseEydapBill(withSubtotal('109,94')).bill;
+    const b = parseEydapBill(withSubtotal('95,87')).bill;
     expect({
       chargeable: b.chargeableAmount,
       disagrees: b.warnings.includes('breakdown-does-not-sum-to-subtotal'),
       overridden: b.warnings.includes('subtotal-label-overridden-by-breakdown-sum')
-    }).toEqual({ chargeable: 89.94, disagrees: true, overridden: true });
+    }).toEqual({ chargeable: 75.87, disagrees: true, overridden: true });
   });
 
   it('itemised lines ABOVE the printed subtotal keep the lower printed figure', () => {
     // The other direction: the sum exceeds the label, so the label is already the lower
     // number and stands. Reported, because lines that exceed the stated subtotal mean
     // something was misread.
-    const b = parseEydapBill(withSubtotal('69,94')).bill;
+    const b = parseEydapBill(withSubtotal('55,87')).bill;
     expect({
       chargeable: b.chargeableAmount,
       exceeds: b.warnings.includes('breakdown-exceeds-subtotal'),
       overridden: b.warnings.includes('subtotal-label-overridden-by-breakdown-sum')
-    }).toEqual({ chargeable: 69.94, exceeds: true, overridden: false });
+    }).toEqual({ chargeable: 55.87, exceeds: true, overridden: false });
   });
 
   it('never resolves to a figure that is neither of the two', () => {
     // A guard against a future "average"/"repair" attempt: the chargeable figure must be
     // one of the two numbers the document supports, not a third one invented here.
-    for (const v of ['109,94', '69,94', '289,94']) {
+    for (const v of ['95,87', '55,87', '275,87']) {
       const b = parseEydapBill(withSubtotal(v)).bill;
       const printed = Number(v.replace(',', '.'));
-      expect([printed, 89.94]).toContain(b.chargeableAmount);
+      expect([printed, 75.87]).toContain(b.chargeableAmount);
     }
   });
 });
@@ -846,10 +847,10 @@ describe('the identity must not decline to run in silence', () => {
       .join('\n');
 
   it('a five-line bill whose lines already exceed the subtotal is reported', () => {
-    // Remove the environmental levy (0,03) and lower the printed subtotal well below the
+    // Remove the environmental levy (0,02) and lower the printed subtotal well below the
     // remaining five lines. The five found lines now exceed what the bill says.
     const src = dropLine('ΠΕΡΙΒΑΛΛ').replace(
-      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n89,94/,
+      /ΜΕΡΙΚΟ ΣΥΝΟΛΟ \(ΕΥΡΩ\) :\n75,87/,
       'ΜΕΡΙΚΟ ΣΥΝΟΛΟ (ΕΥΡΩ) :\n50,00'
     );
     const r = parseEydapBill(src);
@@ -871,7 +872,7 @@ describe('the identity must not decline to run in silence', () => {
     expect(b.warnings ?? []).not.toContain('breakdown-exceeds-subtotal');
     expect(b.warnings ?? []).not.toContain('breakdown-does-not-sum-to-subtotal');
     // …and the figure is still the printed subtotal, unchanged by a missing line.
-    expect(b.chargeableAmount).toBe(89.94);
+    expect(b.chargeableAmount).toBe(75.87);
   });
 });
 
@@ -905,7 +906,7 @@ describe('an unreadable subtotal is not a neutral absence', () => {
     // on every ΔΕΗ bill would make it meaningless.
     const clean = parseEydapBill(OCR).bill;
     expect(clean.warnings ?? []).not.toContain('subtotal-not-read-payable-charged');
-    expect(clean.chargeableAmount).toBe(89.94);
+    expect(clean.chargeableAmount).toBe(75.87);
   });
 });
 
@@ -924,13 +925,13 @@ describe('a ONE-LINE text layer must never yield a DIFFERENT amount', () => {
    * is the cause: each search is now bounded to SAME_LINE_REACH characters PAST the label's
    * own match position.
    */
-  // The fixture prints 89,94 for BOTH ΜΕΡΙΚΟ ΣΥΝΟΛΟ and ΠΛΗΡΩΤΕΟ, so on the fixture as-is
+  // The fixture prints 75,87 for BOTH ΜΕΡΙΚΟ ΣΥΝΟΛΟ and ΠΛΗΡΩΤΕΟ, so on the fixture as-is
   // a wrong pick is indistinguishable from a right one and the assertion cannot fail —
   // mutation-verified: with the unmodified fixture the regression passed. The arrears
   // variant is what gives it teeth.
-  const ARREARS = OCR.replace(/(ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n)89,94/, '$1289,94').replace(
-    /(ΠΛΗΡΩΤΕΟ\n)89,94€/,
-    '$1289,94€'
+  const ARREARS = OCR.replace(/(ΠΛΗΡΩΤΕΟ\(ΕΥΡΩ\) :\n)75,87/, '$1275,87').replace(
+    /(ΠΛΗΡΩΤΕΟ\n)75,87€/,
+    '$1275,87€'
   );
   const oneLine = ARREARS.split('\n')
     .map((l) => l.trim())
@@ -942,7 +943,7 @@ describe('a ONE-LINE text layer must never yield a DIFFERENT amount', () => {
     // nothing, which would leave every assertion below comparing the clean fixture to
     // itself. Pin the premise or the suite is decoration.
     expect(ARREARS).not.toBe(OCR);
-    expect(ARREARS).toContain('289,94');
+    expect(ARREARS).toContain('275,87');
   });
 
   it('parses a one-line page to the SAME bill as the lined one', () => {
@@ -955,13 +956,13 @@ describe('a ONE-LINE text layer must never yield a DIFFERENT amount', () => {
       from: (r.bill ?? r.partial)?.periodStart?.toISOString() ?? null,
       to: (r.bill ?? r.partial)?.periodEnd?.toISOString() ?? null
     });
-    // Same document, two renderings, one answer. 289,94 is what the landlord owes and
-    // 89,94 is what this period cost — the figure the tenant split is taken from.
+    // Same document, two renderings, one answer. 275,87 is what the landlord owes and
+    // 75,87 is what this period cost — the figure the tenant split is taken from.
     expect(shape(flat)).toEqual(shape(multi));
     expect(shape(multi)).toMatchObject({
       success: true,
-      total: 289.94,
-      chargeable: 89.94
+      total: 275.87,
+      chargeable: 75.87
     });
   });
 });

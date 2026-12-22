@@ -334,7 +334,7 @@ The ΔΕΥΑ Τήνου parser regexes, corrected + re-verified against the real
 - Amount: `/ΠΛΗΡΩΤΕΟ ΠΟΣΟ:[\s\S]*?([\d.]+,\d{2})\s*€/` (→ `15,67`) — verified matches
 - Account: `/ΑΡΙΘ\.\s*ΛΟΓΑΡΙΑΣΜΟΥ[\s\S]*?(\d{9,})/` (→ `999000328758`) — D2 fix, crosses lines. Fragile: grabs first 9+ digit run after label.
 - Period: `/ΑΠΟ:[\s\S]*?(\d{2}\/\d{2}\/\d{4})[\s\S]*?ΕΩΣ:[\s\S]*?(\d{2}\/\d{2}\/\d{4})/` — verified
-- Due: `/ΗΜ\.\s*ΛΗΞΗΣ[\s\S]*?(\d{2}\/\d{2}\/\d{4})/` (→ `23/07/2026`) — D3 fix, was `.*?` (fails on newline)
+- Due: `/ΗΜ\.\s*ΛΗΞΗΣ[\s\S]*?(\d{2}\/\d{2}\/\d{4})/` (→ `16/04/2026`) — D3 fix, was `.*?` (fails on newline)
 
 ### RF code selection — by LABEL, not by checksum (D1, the money-critical fix)
 
@@ -1024,15 +1024,15 @@ OCR cost: 2.2 s (sparse receipt) → 17.0 s (dense ΕΥΔΑΠ bill), ~95 s for a
 
 | Page | Document | `detectProvider()` today |
 |---|---|---|
-| 1 | **NOVA** telecoms bill — 27,38 € + 6,60 € prior = 33,98 € | **`null`** → "Δεν αναγνωρίστηκε ο πάροχος" |
-| 2 | Alpha Bank receipt — NOVA, 33,98 € | (receipt) |
-| 3 | **ΔΕΗ** bill — 120,00 €, RF code present (synthetic stand-in: `RF33999000000000000000001`) | `deh` ✅ parses |
-| 4 | Alpha Bank receipt — ΔΕΗ, 120,00 € | (receipt) |
+| 1 | **NOVA** telecoms bill — 34,53 € + 7,20 € prior = 41,73 € | **`null`** → "Δεν αναγνωρίστηκε ο πάροχος" |
+| 2 | Alpha Bank receipt — NOVA, 41,73 € | (receipt) |
+| 3 | **ΔΕΗ** bill — 110,00 €, RF code present (synthetic stand-in: `RF33999000000000000000001`) | `deh` ✅ parses |
+| 4 | Alpha Bank receipt — ΔΕΗ, 110,00 € | (receipt) |
 | 5 | **ΔΕΗ** bill | `deh` ✅ |
-| 6 | Piraeus receipt — ΔΕΗ, 4/6/2026 | (receipt) |
+| 6 | Piraeus receipt — ΔΕΗ, 6/5/2025 | (receipt) |
 | 7 | **NOVA** bill | **`null`** |
-| 8 | Alpha Bank receipt — NOVA, 21,03 € | (receipt) |
-| 9 | **ΕΥΔΑΠ** bill — 72,11 €, the "missing" sample | `eydap` → **"δεν υποστηρίζεται ακόμα"** |
+| 8 | Alpha Bank receipt — NOVA, 26,48 € | (receipt) |
+| 9 | **ΕΥΔΑΠ** bill — 63,48 €, the "missing" sample | `eydap` → **"δεν υποστηρίζεται ακόμα"** |
 | 10 | CrediaBank receipt — ΕΥΔΑΠ | (receipt) |
 | 11 | **NOVA** bill | **`null`** |
 | 12 | CrediaBank receipt — NOVA/ex-WIND, RF | (receipt) |
@@ -1065,14 +1065,14 @@ Also stale: §3's proposed `providers/` tree lists `deuaTinou/` "← the bill we
 
 | Field | Value | Line(s) | Note |
 |---|---|---|---|
-| Amount payable | `72,11` | 40, 89 (`ΜΕΡΙΚΟ ΣΥΝΟΛΟ`), 91 (`ΠΛΗΡΩΤΕΟ`), 117 (`72,11€`) | 4 independent occurrences → cross-checkable |
-| Due date | `05/06/2026` | 39, 116 | `ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ` |
-| Issue date | `07/05/2026` | 34, 107 | |
-| Consumption period | `29/01/2026-27/04/2026` | 41, 98 | **a 3-month period — see 17.5** |
+| Amount payable | `63,48` | 40, 89 (`ΜΕΡΙΚΟ ΣΥΝΟΛΟ`), 91 (`ΠΛΗΡΩΤΕΟ`), 117 (`63,48€`) | 4 independent occurrences → cross-checkable |
+| Due date | `09/04/2026` | 39, 116 | `ΛΗΞΗ ΠΡΟΘΕΣΜΙΑΣ ΠΛΗΡΩΜΗΣ` |
+| Issue date | `12/03/2026` | 34, 107 | |
+| Consumption period | `13/12/2025-10/03/2026` | 41, 98 | **a 3-month period — see 17.5** |
 | Document no. | `2026 0009 9990 0000 01` | 42, 115 | spaced quartets |
 | Registry no. (ΑΡ. ΜΗΤΡΩΟΥ) | `9990001-33` | 17, 102 | the stable per-meter id |
-| Consumption | `53` m³ | 29, 104 | |
-| Payment barcode line | `20260009999000000000072112026060509990001` | 96 | concatenates doc-no(16) + amount(9) + due-date(8) + registry(8) |
+| Consumption | `47` m³ | 29, 104 | |
+| Payment barcode line | `20260009999000000000063482026040909990001` | 96 | concatenates doc-no(16) + amount(9) + due-date(8) + registry(8) |
 
 > **Identifiers in this section are SYNTHETIC**, rewritten to the exact shape and
 > length of the real ones (so a parser written against this table works on a real
@@ -1098,15 +1098,15 @@ tolerate Θ↔Ο confusion or anchor on the intact copy in the stub.
 
 ### 17.5 Money-correctness risks specific to ΕΥΔΑΠ (read before writing the parser)
 
-1. **A 3-month consumption period vs. a monthly charge model.** `29/01/2026-27/04/2026` spans
+1. **A 3-month consumption period vs. a monthly charge model.** `13/12/2025-10/03/2026` spans
    three terms. Every other provider here is monthly. Which `term` does a quarterly water bill
    post to — issue month, due month, or split across three? This decides whether the amount is
    allocated once or thrice, so it is a **money decision requiring the user's answer**, not a
    parser default. It also interacts with the ±10-day `periodEnd` proximity rule in
    `billidentity.ts` (§16.2 fix 5), which was designed against monthly bills.
 2. **`ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ` (previous debts), line 65.** NOVA has the same trap explicitly:
-   page 1 shows `Σύνολο παρόντος λογαριασμού 27,38 €` but `Συνολικό ποσό πληρωμής 33,98 €`
-   (= 27,38 + 6,60 prior balance) — and **the bank receipt on page 2 is for 33,98 €.** So the
+   page 1 shows `Σύνολο παρόντος λογαριασμού 34,53 €` but `Συνολικό ποσό πληρωμής 41,73 €`
+   (= 34,53 + 7,20 prior balance) — and **the bank receipt on page 2 is for 41,73 €.** So the
    receipt legitimately exceeds the current bill. A parser that takes the largest euro figure
    as "the bill amount" **double-counts the prior balance** (it was already a charge in an
    earlier term). This is exactly the shape the new OVERPAY warning (§16.3) would fire on —

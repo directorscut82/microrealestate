@@ -1547,8 +1547,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         try {
           // THE FIX. This split ΠΛΗΡΩΤΕΟ, so on a bill carrying a prior balance the
           // landlord's arrears were distributed across the tenants: with ΜΕΡΙΚΟ
-          // ΣΥΝΟΛΟ 89,94 and ΠΛΗΡΩΤΕΟ 289,94 a 100‰ tenant was billed 28,99 instead
-          // of 8,99. `?? totalAmount` keeps every existing bill and every ΔΕΗ bill
+          // ΣΥΝΟΛΟ 75,87 and ΠΛΗΡΩΤΕΟ 275,87 a 100‰ tenant was billed 27,59 instead
+          // of 7,59. `?? totalAmount` keeps every existing bill and every ΔΕΗ bill
           // byte-identical — only a document that states BOTH figures changes, which
           // is exactly the case that was wrong.
           const amountToCharge =
