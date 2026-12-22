@@ -28,10 +28,22 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import {
+  figureAllowLine,
+  figureFindingText,
+  figureHits,
+  figurePathText,
+  isFigureScannedPath,
+  isLocalListPath,
+  loadRealFigures,
+  LOCAL_LIST_TEXT,
+  maskedPath,
+  pathFigureHits,
+  treeAndSecrets
+} from './real-figures.mjs';
 
-const REPO = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-  encoding: 'utf8'
-}).trim();
+// The local lists are the main checkout's, also from a linked worktree (treeAndSecrets).
+const { repo: REPO, secrets: SECRETS_DIR } = treeAndSecrets();
 
 const ZERO = /^0{40,}$/;
 
@@ -90,7 +102,6 @@ function commitsBeingPushed(update) {
 // harvest that included the helper scripts turned ordinary code tokens into
 // needles and produced a confidently false "your secrets are public" report).
 // ---------------------------------------------------------------------------
-const SECRETS_DIR = path.join(REPO, '.secrets');
 
 function committedPublicDefaults() {
   for (const rev of [':base.env', 'HEAD:base.env']) {
@@ -226,16 +237,19 @@ function loadNeedles() {
 }
 
 const NEEDLES = loadNeedles();
+const FIGURES = loadRealFigures(SECRETS_DIR, 'scan-push', REPO);
 const mask = (v) =>
   v.length <= 3 ? '***' : `${v.slice(0, 2)}***${v.slice(-1)}`;
 
 const updates = refUpdates();
-if (updates.length === 0 || NEEDLES.length === 0) {
-  if (NEEDLES.length === 0) {
-    process.stderr.write(
-      '\n  ! scan-push: no credential values found under .secrets/ — literal matching is OFF.\n\n'
-    );
-  }
+if (NEEDLES.length === 0) {
+  process.stderr.write(
+    '\n  ! scan-push: no credential values found under .secrets/ — literal matching is OFF.\n\n'
+  );
+}
+// No list is no reason to stop here: a figure needs no credential, and a `.secrets/` path in
+// the pushed trees needs no list at all.
+if (updates.length === 0) {
   process.exit(0);
 }
 
@@ -244,10 +258,16 @@ if (updates.length === 0 || NEEDLES.length === 0) {
 const blobPaths = new Map();
 const commitOf = new Map();
 let commitCount = 0;
+const pushedCommits = new Set();
+const seenPaths = new Set();
+const figurePaths = new Set();
+const figureViolations = [];
+const localListViolations = [];
 
 for (const update of updates) {
   const commits = commitsBeingPushed(update);
   commitCount += commits.length;
+  commits.forEach((sha) => pushedCommits.add(sha));
   for (const sha of commits) {
     let listing;
     try {
@@ -265,6 +285,17 @@ for (const update of updates) {
       const m = entry.match(/^\d+ (\w+) ([0-9a-f]{40})\t(.*)$/);
       if (!m || m[1] !== 'blob') continue;
       const [, , blob, file] = m;
+      // Every PATH of the pushed trees is published with them: the local lists' directory,
+      // and a name that holds a figure, are findings whatever the file holds or is.
+      if (!seenPaths.has(file)) {
+        seenPaths.add(file);
+        if (isLocalListPath(file)) localListViolations.push({ file, commit: sha });
+        for (const hit of pathFigureHits(file, FIGURES)) {
+          figurePaths.add(file);
+          figureViolations.push({ hash: hit.hash, file, commit: sha, inName: true });
+        }
+      }
+      if (isLocalListPath(file)) continue;
       if (
         /\.(png|jpe?g|gif|pdf|zip|woff2?|ttf|eot|ico|mp4|webm|so|dylib|node)$/i.test(
           file
@@ -287,7 +318,9 @@ const violations = [];
 const blobs = [...blobPaths.keys()];
 const CHUNK = 800;
 
-for (let i = 0; i < blobs.length; i += CHUNK) {
+// With no list loaded there is nothing to look for in a blob (the paths are checked above).
+const nothingToMatch = NEEDLES.length === 0 && FIGURES.guarded.size === 0;
+for (let i = 0; !nothingToMatch && i < blobs.length; i += CHUNK) {
   const batch = blobs.slice(i, i + CHUNK);
   const res = spawnSync('git', ['-C', REPO, 'cat-file', '--batch'], {
     input: batch.join('\n') + '\n',
@@ -321,32 +354,79 @@ for (let i = 0; i < blobs.length; i += CHUNK) {
         });
       }
     }
+    for (const file of blobPaths.get(sha) || []) {
+      if (!isFigureScannedPath(file)) continue;
+      for (const hit of figureHits(text, FIGURES, file)) {
+        figureViolations.push({ hash: hit.hash, file, commit: commitOf.get(sha) });
+      }
+    }
   }
 }
 
-if (violations.length === 0) {
+// The MESSAGES of the pushed commits: published with them, and the backstop for a commit
+// made with --no-verify or reworded in a rebase, which the commit-msg hook never saw.
+function commitMessages(shas) {
+  if (!shas.length) return [];
+  const out = execFileSync(
+    'git',
+    ['log', '--no-walk=unsorted', '--stdin', '--format=%H%x00%B%x00'],
+    {
+      encoding: 'utf8',
+      cwd: REPO,
+      input: shas.join('\n') + '\n',
+      maxBuffer: 256 * 1024 * 1024
+    }
+  ).split('\0');
+  const messages = [];
+  for (let i = 0; i + 1 < out.length; i += 2) {
+    messages.push([out[i].trim(), out[i + 1]]);
+  }
+  return messages;
+}
+for (const [sha, message] of commitMessages([...pushedCommits])) {
+  for (const hit of figureHits(message, FIGURES, 'commit message')) {
+    figureViolations.push({ hash: hit.hash, file: 'commit message', commit: sha });
+  }
+  // The literal credentials too, reported as a blob's are: a message is published as well.
+  for (const needle of NEEDLES) {
+    if (message.includes(needle.value)) {
+      violations.push({
+        paths: ['commit message'],
+        commit: sha,
+        label: needle.label,
+        value: needle.value
+      });
+    }
+  }
+}
+if (
+  violations.length === 0 &&
+  figureViolations.length === 0 &&
+  localListViolations.length === 0
+) {
   process.exit(0);
 }
 
+// A path that holds a guarded figure is printed masked, wherever it is printed.
+const shown = (p) => (figurePaths.has(p) ? maskedPath(p) : p);
+const credentials = violations.length > 0;
+const box = (text) => console.error(`║  ${text.padEnd(68)}║`);
 console.error('');
 console.error(
   '╔══════════════════════════════════════════════════════════════════════╗'
 );
-console.error(
-  '║  PUSH BLOCKED — live credential found in the commits being pushed    ║'
-);
-console.error(
-  '║  This repository is PUBLIC. Pushing is IRREVERSIBLE: GitHub keeps    ║'
-);
-console.error(
-  '║  the object fetchable by SHA even after a force-push, and a PR ref   ║'
-);
-console.error(
-  '║  (refs/pull/N/head) pins it permanently — Support cannot remove it.  ║'
-);
-console.error(
-  '║  Once pushed, ROTATION is the only remedy. Do not push.              ║'
-);
+if (credentials) {
+  box('PUSH BLOCKED — live credential found in the commits being pushed');
+} else if (figureViolations.length) {
+  box('PUSH BLOCKED — a real figure found in the commits being pushed');
+} else {
+  box('PUSH BLOCKED — a local list found in the commits being pushed');
+}
+box('This repository is PUBLIC. Pushing is IRREVERSIBLE: GitHub keeps');
+box('the object fetchable by SHA even after a force-push, and a PR ref');
+box('(refs/pull/N/head) pins it permanently — Support cannot remove it.');
+if (credentials) box('Once pushed, ROTATION is the only remedy. Do not push.');
+else box('Do not push.');
 console.error(
   '╚══════════════════════════════════════════════════════════════════════╝'
 );
@@ -362,7 +442,7 @@ for (const [label, vs] of byLabel) {
   console.error(
     `  .secrets/${label}  (${vs[0].value.length}ch, ${mask(vs[0].value)})`
   );
-  for (const p of paths.slice(0, 6)) console.error(`      ${p}`);
+  for (const p of paths.slice(0, 6)) console.error(`      ${shown(p)}`);
   if (paths.length > 6)
     console.error(`      … and ${paths.length - 6} more path(s)`);
   console.error(
@@ -370,9 +450,40 @@ for (const [label, vs] of byLabel) {
   );
 }
 
+// A figure is grouped by its hash and printed WITHOUT the figure: path(s), first commit, hash.
+const byHash = new Map();
+for (const v of figureViolations) {
+  const key = `${v.inName ? 'name' : 'text'} ${v.hash}`;
+  if (!byHash.has(key)) byHash.set(key, []);
+  byHash.get(key).push(v);
+}
+for (const vs of byHash.values()) {
+  const { hash, inName } = vs[0];
+  const paths = [...new Set(vs.map((v) => v.file))];
+  console.error(
+    `  [real-figure] ${inName ? figurePathText({ hash }) : figureFindingText({ hash })}`
+  );
+  for (const p of paths.slice(0, 6)) console.error(`      ${shown(p)}`);
+  if (paths.length > 6)
+    console.error(`      … and ${paths.length - 6} more path(s)`);
+  console.error(
+    `      first seen in commit ${(vs[0].commit || '').slice(0, 12)}`
+  );
+  // no allow line for a name, nor for a path that would print one
+  if (!inName && !figurePaths.has(paths[0]))
+    console.error(
+      `      (a coincidence the lead accepts goes into .secrets/real-figures.allow as the line «${figureAllowLine({ hash }, paths[0])}»)`
+    );
+}
+
+for (const v of localListViolations) {
+  console.error(`  [local-list] ${LOCAL_LIST_TEXT}: ${maskedPath(v.file)}`);
+  console.error(`      first seen in commit ${v.commit.slice(0, 12)}`);
+}
+
 console.error('');
 console.error(
-  `  ${byLabel.size} credential(s) across ${commitCount} commit(s) being pushed.`
+  `  ${byLabel.size} credential(s), ${byHash.size} real figure(s) and ${localListViolations.length} local list file(s) across ${commitCount} commit(s) being pushed.`
 );
 console.error('');
 console.error(
@@ -384,9 +495,10 @@ console.error(
 console.error(
   '    · rewrite it before pushing                  (git rebase -i / filter-repo)'
 );
-console.error(
-  '    · rotate the credential and re-run           (it is no longer a secret)'
-);
+if (credentials)
+  console.error(
+    '    · rotate the credential and re-run           (it is no longer a secret)'
+  );
 console.error('');
 console.error(
   '  Deliberate override (you accept publishing this):  PII_SCAN_SKIP=1 git push …'

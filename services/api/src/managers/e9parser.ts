@@ -560,7 +560,7 @@ function parseE9Row(
 
   // City name from row - look after zip code
   // T1.P1.12: always run cleanCity() so the genitive municipality
-  // (\u0393\u0391\u039B\u0391\u03A4\u03A3\u0399\u039F\u03A5) is normalized to its nominative form (\u0393\u0391\u039B\u0391\u03A4\u03A3\u0399) regardless
+  // (e.g. «ΑΛΦΑΧΩΡΙΟΥ», a placeholder) is normalized to its nominative form («ΑΛΦΑΧΩΡΙ») regardless
   // of whether a zipCode-based city extraction succeeded. Without this,
   // rows missing a zip group separately from rows that have one even when
   // they refer to the same city.

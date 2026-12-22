@@ -24,10 +24,22 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import {
+  figureAllowLine,
+  figureFindingText,
+  figureHits,
+  figurePathText,
+  isLocalListPath,
+  loadRealFigures,
+  LOCAL_LIST_TEXT,
+  maskedPath,
+  pathFigureHits,
+  treeAndSecrets
+} from './real-figures.mjs';
 
-const REPO = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-  encoding: 'utf8'
-}).trim();
+// The local, never-committed lists live in the MAIN checkout, also when this runs in a
+// linked worktree (see treeAndSecrets). What is scanned stays this tree's.
+const { repo: REPO, secrets: SECRETS } = treeAndSecrets();
 
 /** Greek ΑΦΜ check digit: (Σ digit[i] · 2^(8−i) mod 11) mod 10 === digit[8]. */
 function isChecksumValidAFM(value) {
@@ -261,7 +273,7 @@ const PRODUCT_ASSET_DIRS = [
  * The file is generated from the same replace map that drives the history
  * rewrite, so the guard and the scrub cannot drift apart.
  */
-const LOCAL_DENYLIST_PATH = path.join(REPO, '.secrets/pii-denylist.json');
+const LOCAL_DENYLIST_PATH = path.join(SECRETS, 'pii-denylist.json');
 
 function loadLocalDenylist() {
   if (!existsSync(LOCAL_DENYLIST_PATH)) {
@@ -427,7 +439,7 @@ const DENY_PATTERNS = LOCAL_DENYLIST.patterns
  * the same reason: writing the values into a public script would republish them.
  * The structural pass needs no local file and keeps working in a fresh clone.
  */
-const LOCAL_SECRETS_DIR = path.join(REPO, '.secrets');
+const LOCAL_SECRETS_DIR = SECRETS;
 
 /**
  * Values that are public BY DESIGN and must never become needles.
@@ -608,6 +620,7 @@ function loadLocalCredentials() {
 }
 
 const LOCAL_CREDENTIALS = loadLocalCredentials();
+const REAL_FIGURES = loadRealFigures(SECRETS, 'scan-pii', REPO);
 
 /**
  * Character-class variety, as a cheap stand-in for entropy.
@@ -840,9 +853,30 @@ function mask(value) {
 function scan(files, read) {
   const violations = [];
 
+  // Paths that hold a guarded figure: every line printed for them shows the path masked.
+  const figurePaths = new Set();
+
   for (const file of files) {
+    // `.secrets/` holds the local lists: committing it is the leak, whatever it holds and
+    // whatever its name, so this comes before every exemption. Its content is not read, and
+    // its path is printed with no digit, so a finding cannot print a piece of either.
+    if (isLocalListPath(file)) {
+      violations.push({
+        file: maskedPath(file),
+        line: 0,
+        id: 'local-list',
+        detail: LOCAL_LIST_TEXT
+      });
+      continue;
+    }
     if (ALLOWLIST_PATHS.includes(file)) continue;
     if (GENERATED_FILES.test(file)) continue;
+
+    // A file NAME is published with the tree, so it is read for the figures as a line is.
+    for (const hit of pathFigureHits(file, REAL_FIGURES)) {
+      figurePaths.add(file);
+      violations.push({ file, line: 0, id: 'real-figure', detail: figurePathText(hit) });
+    }
 
     // A real scanned document is a violation by existence, not by content —
     // unless it is a product asset that ships with the app.
@@ -977,15 +1011,99 @@ function scan(files, read) {
           });
         }
       }
+
+      // REAL FIGURES: a number equal to a distinctive money figure of the organisation
+      // (scripts/real-figures.mjs). Printed as a hash only.
+      for (const hit of figureHits(text, REAL_FIGURES, file)) {
+        violations.push({
+          file,
+          line: i + 1,
+          id: 'real-figure',
+          detail: figureFindingText(hit),
+          hint: figureAllowLine(hit, file)
+        });
+      }
     });
   }
 
+  for (const v of violations) {
+    if (!figurePaths.has(v.file)) continue;
+    v.file = maskedPath(v.file);
+    delete v.hint; // an allow line would print the path
+  }
   return violations;
 }
 
+/**
+ * `--message <file>`: the commit message (the commit-msg hook) is scanned as one file, with
+ * every class. A message is published with the commit and no other hook reads it.
+ *
+ * It is cut only above the diff `git commit -v` appends: git's own scissors line (the comment
+ * string, a space, the scissors) with that diff under it. The diff holds the REMOVED lines
+ * too, so a commit that cleans a figure out would be refused for it. Anything else is kept:
+ * `git commit -m` stores a scissors line typed into it, and everything under it.
+ * Comment lines git will drop are scanned too: such a comment can refuse a commit (accepted:
+ * the message file is what the hook can see, and it can only err on the side of refusing).
+ */
+const MESSAGE = 'commit message';
+const SCISSORS = '------------------------ >8 ------------------------';
+
+function scissorsLines() {
+  let comment = '#';
+  try {
+    // core.commentString and core.commentChar are one setting: the last one set wins.
+    const set = execFileSync(
+      'git',
+      ['config', '--get-regexp', '^core\\.comment(string|char)$'],
+      { encoding: 'utf8', cwd: REPO, stdio: ['ignore', 'pipe', 'ignore'] }
+    )
+      .trim()
+      .split('\n');
+    const last = set[set.length - 1];
+    comment = last.slice(last.indexOf(' ') + 1);
+  } catch {
+    /* not set: git's default */
+  }
+  // `auto`: git picks the first of these that starts no line of the message.
+  const chars = comment === 'auto' ? [...'#;@!$%^&|:'] : [comment];
+  return { comments: chars, lines: chars.map((c) => `${c} ${SCISSORS}`) };
+}
+
+function readMessage(file) {
+  let raw;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch {
+    // Not the path: it may hold anything, and this output is what a person reads.
+    process.stderr.write('\n  ! scan-pii: the commit message file cannot be read.\n\n');
+    process.exit(1);
+  }
+  const { comments, lines: scissors } = scissorsLines();
+  const lines = raw.split('\n').map((l) => l.replace(/\r$/, ''));
+  // Cut only where `git commit -v` put its diff: the scissors line, git's own comment lines
+  // under it, then `diff --git`. A scissors line typed into `-m` is stored by git, so it
+  // and everything under it is scanned.
+  const at = lines.findIndex(
+    (l, i) =>
+      scissors.includes(l) &&
+      lines
+        .slice(i + 1)
+        .find((n) => n.trim() !== '' && !comments.some((c) => n.startsWith(c)))
+        ?.startsWith('diff --git')
+  );
+  return (at === -1 ? lines : lines.slice(0, at)).join('\n');
+}
+
+const messageAt = process.argv.indexOf('--message');
+const message =
+  messageAt === -1 ? null : readMessage(process.argv[messageAt + 1]);
 const all = process.argv.includes('--all');
-const files = all ? trackedFiles() : stagedFiles();
-const violations = scan(files, all ? readTracked : readStaged);
+const files =
+  message !== null ? [MESSAGE] : all ? trackedFiles() : stagedFiles();
+const violations = scan(
+  files,
+  message !== null ? () => message : all ? readTracked : readStaged
+);
 
 if (violations.length === 0) {
   if (all) console.log(`PII scan: clean (${files.length} tracked files).`);
@@ -1020,6 +1138,10 @@ for (const [file, vs] of byFile) {
   for (const v of vs.slice(0, 8)) {
     const where = v.line ? `:${v.line}` : '';
     console.error(`      ${file}${where} — [${v.id}] ${v.detail}`);
+    if (v.hint)
+      console.error(
+        `        (a coincidence the lead accepts goes into .secrets/real-figures.allow as the line «${v.hint}»)`
+      );
   }
   if (vs.length > 8) console.error(`      … and ${vs.length - 8} more`);
 }

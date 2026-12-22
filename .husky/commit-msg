@@ -1,0 +1,12 @@
+#!/bin/sh
+# This repository is PUBLIC. A commit message is published with the commit, and
+# neither of the other two hooks reads it: pre-commit scans the staging area,
+# pre-push the pushed trees. Real amounts have been typed into messages before.
+# Scans the message ($1) with every class of the commit scanner.
+#
+# NOTE: like pre-push, this only runs if it is EXECUTABLE (mode 100755).
+#
+# Bypass knowingly: PII_SCAN_SKIP=1 git commit …
+if [ -z "$PII_SCAN_SKIP" ]; then
+  node scripts/scan-pii.mjs --message "$1" || exit 1
+fi

@@ -70,6 +70,11 @@ After you answer, the script:
   fails the deploy
 - Prints access URLs
 
+Before a ship, refresh the list of the organisation's real money figures that the
+commit and push guards check: `node scripts/refresh-real-figures.mjs` (GET requests only,
+apart from its sign-in; it writes `.secrets/real-figures.tsv` and prints counts, never a
+figure). The guards warn when the list is older than 35 days.
+
 To ask at any time whether the NAS runs what your checkout builds:
 `node scripts/ci-images.mjs nas` (exit 0 = it does). The containers do not all
 carry the same revision label any more, and that is correct.

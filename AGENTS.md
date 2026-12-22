@@ -23,10 +23,16 @@ Non-negotiable, before any `git` write:
    sms-gate.app password went out for 3.5 months. Config belongs in `realm.thirdParties` (AES-256-GCM
    encrypted at rest) or env; real values live only in `.secrets/` (gitignored, never committed).
 4. **Real documents (bills, contracts, E9 statements) stay outside the repository.**
-5. **Two guards are wired in and must not be bypassed** — `PII_SCAN_SKIP=1` exists but using it to
+5. **Three guards are wired in and must not be bypassed** — `PII_SCAN_SKIP=1` exists but using it to
    make a commit go through is prohibited:
    - `.husky/pre-commit` → `scripts/scan-pii.mjs` scans the **staging area**
-   - `.husky/pre-push` → `scripts/scan-push.mjs` scans the **commit trees** being pushed
+   - `.husky/commit-msg` → `scripts/scan-pii.mjs --message` scans the **commit message**
+   - `.husky/pre-push` → `scripts/scan-push.mjs` scans the **commit trees and messages** being pushed
+
+   They read the local lists (denylist, credentials, real figures) from the `.secrets/` of the
+   MAIN checkout, so they also work in a linked worktree. The real figures are
+   `.secrets/real-figures.tsv`, written by `node scripts/refresh-real-figures.mjs`; a finding
+   prints a hash, never the number.
 6. **When asked whether a secret or PII is present, examine the TREE, not the diff.** A secret
    introduced in commit A and still present at Z appears in **A's diff only**, yet Z's tree still
    serves it. Every audit that looked at diffs reported clean while the credential was live. This
