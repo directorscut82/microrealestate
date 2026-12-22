@@ -176,6 +176,17 @@ const DOCUMENT_NUMBER = /\b(\d{4}\s+\d{4}\s+\d{4}\s+\d{4}\s+\d{2})\b/;
  * wrong code that scans is far worse than no code.
  */
 const PAYMENT_STRING = /^\s*(\d{41})\s*$/;
+/**
+ * The document key of a 41-digit payment string: its [0:16], the ΑΡ. ΠΑΡΑΣΤΑΤΙΚΟΥ without its
+ * 2-digit tail (the decomposition above). A receipt matches its bill by it (billmanager
+ * parsePaymentReceipts). Undefined for anything that is not a 41-digit string.
+ */
+export function paymentStringDocumentKey(
+  paymentString: unknown
+): string | undefined {
+  const v = String(paymentString ?? '');
+  return /^\d{41}$/.test(v) ? v.slice(0, 16) : undefined;
+}
 /** A tiered consumption line: «12,40M3 x 0,35 € 4,34» — split across OCR lines. */
 const TIER_VOLUME = /^(\d+[.,]\d{2})\s*M3\s*[xX×]?$/i;
 const TIER_PRICE = /^(\d+[.,]\d{2})\s*€?$/;

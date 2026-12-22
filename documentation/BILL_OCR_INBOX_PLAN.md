@@ -846,6 +846,37 @@ photo); the field is ALWAYS manually editable so the flow never dead-ends if the
 also fails; DEPENDS on the Slice-4 poller + single-realm adminChatId mapping.
 Tier 1 (server-side auto re-crop) still handles the common case invisibly with no user action.
 
+### What the window does since order RCPT (2026-12-22) — supersedes «pre-select top» above
+
+- **One candidate is pre-selected only when the server proposes it.** The server marks at most
+  one candidate `proposed` (`matching.ts` `proposeCandidate`). A bill DISAGREES when it has a
+  stored RF, the receipt carries an RF and none of the receipt's RFs is the bill's; a bill is
+  TOO LATE when the payment date is known and is before the bill's issue date. Of the others:
+  exactly one strong → it; several strong (the bills of one ΔΕΗ supply or NOVA connection
+  print the same RF) → the one whose remaining amount equals the receipt's to the cent, only
+  when exactly one does AND it is also the best-ranked of them, alone at the top; none strong →
+  the same amount-and-rank rule. Otherwise nothing is proposed and the window asks the
+  landlord to pick. The list and its order are the scorer's; a proposed candidate is always
+  in it.
+- **The payment date** is read only when the page ties it to the payment
+  (`receiptPaymentDate`): a date that follows a transaction label on its line, or stands alone
+  on the line under or over a line that is only that label with no other label line touching
+  it; or the page's only date when no due, expiry, issue, period, birth, validity or print
+  label stands anywhere on it. A time of day ties nothing (it only breaks a tie between two
+  tied dates); a date after the organisation's today never counts; a date is a whole token
+  with a one- or two-digit day and month. Otherwise the date is empty and the landlord gives
+  it in the window's calendar; a receipt with no date cannot be recorded, and stays in the
+  window after the others are recorded.
+- **ΕΥΔΑΠ**: an ΕΥΔΑΠ bill's 41-digit payment string is a strong key, and so is its first 16
+  digits (the document number, which the bank prints with its 2-digit tail: a whole run of
+  16, or of 18 beginning with it). Another provider's long reference gives no such key.
+- An RF is never listed as an IBAN; the amount is shown «19,99»; the chips show the
+  receipt's own words, never a transliteration nor the bare «RF» / «IBAN», and leave out a
+  token every listed candidate shares. A stored bill value that is not what it should be
+  counts as not there and never stops the upload.
+- Checked on the landlord's seven real receipts (outside the repository; verdicts only, no
+  value recorded anywhere).
+
 Direct file upload (sharper) > Telegram-recompressed also helps at the source.
 
 ---

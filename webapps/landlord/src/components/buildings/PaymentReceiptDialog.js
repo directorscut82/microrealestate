@@ -19,9 +19,19 @@ import FileDropZone from '../ui/file-drop-zone';
 import { greekReasonOf } from '../../utils/serverReason';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
-import moment from 'moment';
 import NumberFormat from '../NumberFormat';
-import { parseGreekMoney } from '../../utils/numberformat';
+import {
+  amountSent,
+  amountShown,
+  canConfirm,
+  cardsLeftAfter,
+  chipsOf,
+  dateSent,
+  dateShown,
+  proposedCandidate,
+  reselect
+} from '../../utils/receiptWindow';
+import { DatePickerInput } from '../ui/date-picker-input';
 import { isValidIBAN, isValidRF } from '../../utils/rfIban';
 import ResponsiveDialog from '../ResponsiveDialog';
 import { toast } from 'sonner';
@@ -35,8 +45,9 @@ import useTranslation from 'next-translate/useTranslation';
  *
  * Two-pane suggested-match: the receipt is OCR'd server-side, its elements
  * scored (soft TF-IDF, no hard categories) against every open bill AND repair.
- * LEFT = recognized fields (editable amount). RIGHT = ranked candidates with the
- * top pre-selected + WHICH tokens matched. Confirm records the receipt as an
+ * LEFT = recognized fields (editable amount, the date chosen in a calendar). RIGHT =
+ * ranked candidates + WHICH tokens matched; one is pre-selected only when the server
+ * proposed it (the receipt's code, date and amount leave exactly one and the list agrees). Confirm records the receipt as an
  * installment (receipts[]) on the chosen bill/repair → paid/partial. Accepts
  * images (phone photos), not just PDFs.
  */
@@ -174,6 +185,8 @@ function ReceiptMatchCard({
   onSelect,
   editAmount,
   amount,
+  date,
+  editDate,
   longKeys,
   onEditLongKey,
   onRecoverLongKey
@@ -184,7 +197,10 @@ function ReceiptMatchCard({
   const invalid = rec.invalidLongKeys || [];
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[1fr_1.15fr] gap-0 border rounded-lg overflow-hidden">
+    <div
+      className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-0 border rounded-lg overflow-hidden"
+      data-cy="receiptCard"
+    >
       {/* LEFT — recognized fields */}
       <div className="p-4 space-y-3 bg-muted/30 border-b md:border-b-0 md:border-r">
         <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -202,30 +218,49 @@ function ReceiptMatchCard({
             inputMode="decimal"
             onChange={(e) => editAmount(uid, e.target.value)}
             className="font-mono"
+            data-cy="receiptAmount"
           />
         </div>
 
-        {rec.date && (
-          <div className="grid grid-cols-2 gap-x-3 text-sm">
-            <span className="text-muted-foreground">{t('Date')}</span>
-            <span className="font-mono">{moment(rec.date).format('L')}</span>
-          </div>
-        )}
+        {/* The payment date: the one the page says, or empty — then the landlord types
+            it, and the receipt cannot be recorded without it. */}
+        <div className="space-y-1" data-cy="receiptDate">
+          <Label className="text-xs text-muted-foreground">{t('Date')}</Label>
+          <DatePickerInput
+            value={date || ''}
+            onChange={(v) => editDate(uid, v)}
+            className={
+              dateSent(date) ? 'font-mono' : 'font-mono border-destructive'
+            }
+          />
+          {!dateSent(date) && (
+            <div className="text-[11px] text-destructive flex items-center gap-1">
+              <LuAlertTriangle className="size-3" />
+              {t('Fill in the payment date.')}
+            </div>
+          )}
+        </div>
 
         {/* Long keys — shown only when present; a missing one is normal (a
             repair/POS receipt has none) and NOT an error. */}
         {rec.rfCodes?.length > 0 && (
-          <div className="grid grid-cols-[auto_1fr] gap-x-3 text-sm items-center">
+          <div
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-sm items-center"
+            data-cy="receiptRf"
+          >
             <span className="text-muted-foreground">RF</span>
-            <span className="font-mono text-xs flex items-center gap-1 text-success">
+            <span className="font-mono text-xs flex items-center gap-1 text-success break-all">
               {rec.rfCodes[0]} <LuCheck className="size-3" />
             </span>
           </div>
         )}
         {rec.ibans?.length > 0 && (
-          <div className="grid grid-cols-[auto_1fr] gap-x-3 text-sm items-center">
+          <div
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-sm items-center"
+            data-cy="receiptIban"
+          >
             <span className="text-muted-foreground">IBAN</span>
-            <span className="font-mono text-xs flex items-center gap-1 text-success">
+            <span className="font-mono text-xs flex items-center gap-1 text-success break-all">
               {rec.ibans[0]} <LuCheck className="size-3" />
             </span>
           </div>
@@ -251,7 +286,7 @@ function ReceiptMatchCard({
       </div>
 
       {/* RIGHT — ranked candidates */}
-      <div className="p-4 space-y-2">
+      <div className="p-4 space-y-2 min-w-0">
         <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
           {t('Suggested match (bills + repairs)')}
         </div>
@@ -259,6 +294,15 @@ function ReceiptMatchCard({
           <div className="flex items-center gap-2 rounded-md bg-destructive/5 text-destructive text-xs px-2.5 py-2">
             <LuAlertTriangle className="size-3.5 shrink-0" />
             {t('No open bill or repair matched this receipt.')}
+          </div>
+        )}
+        {candidates.length > 0 && !proposedCandidate(result) && !selectedId && (
+          <div
+            className="flex items-center gap-2 rounded-md bg-warning/10 text-warning text-xs px-2.5 py-2"
+            data-cy="receiptNoProposal"
+          >
+            <LuAlertTriangle className="size-3.5 shrink-0" />
+            {t('No certain match was found. Choose a bill or a repair.')}
           </div>
         )}
         {candidates.map((c) => {
@@ -269,6 +313,8 @@ function ReceiptMatchCard({
               type="button"
               key={cid}
               onClick={() => onSelect(uid, c)}
+              data-cy="receiptCandidate"
+              data-selected={isSel ? 'true' : 'false'}
               className={`w-full text-left rounded-lg border p-3 transition ${
                 isSel
                   ? 'border-primary ring-1 ring-primary bg-primary/5'
@@ -276,10 +322,10 @@ function ReceiptMatchCard({
               }`}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-medium text-sm">
+                <span className="font-medium text-sm min-w-0 break-words">
                   {c.buildingName} · {c.expenseName}
                 </span>
-                <span className="font-mono text-sm">
+                <span className="font-mono text-sm shrink-0 whitespace-nowrap">
                   <NumberFormat value={c.totalAmount} />
                 </span>
               </div>
@@ -295,21 +341,22 @@ function ReceiptMatchCard({
                       remaining: formatMoney(c.remaining)
                     })}
               </div>
-              {c.matchedOn?.length > 0 && (
+              {chipsOf(c, candidates).length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   <span className="text-[11px] text-muted-foreground">
                     {t('shared')}:
                   </span>
-                  {c.matchedOn.map((m, i) => (
+                  {chipsOf(c, candidates).map((m, i) => (
                     <span
                       key={i}
-                      className={`text-[11px] rounded px-1.5 py-0.5 ${
-                        c.strong
+                      data-cy="receiptChip"
+                      className={`text-[11px] rounded px-1.5 py-0.5 break-all ${
+                        m.strong
                           ? 'bg-success/15 text-success'
                           : 'bg-muted text-muted-foreground'
                       }`}
                     >
-                      {m}
+                      {m.label}
                     </span>
                   ))}
                 </div>
@@ -331,8 +378,11 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
   // Per-receipt chosen candidate + editable amount, keyed by uid.
   const [selected, setSelected] = useState({}); // uid → candidate object
   const [amounts, setAmounts] = useState({}); // uid → string
+  const [dates, setDates] = useState({}); // uid → DD/MM/YYYY ('' when none was read)
   // Per-receipt recovered/typed long keys, keyed by uid → { rf?, iban? }.
   const [longKeys, setLongKeys] = useState({});
+  // Receipts already sent by a confirm: their cards leave the window, the others stay.
+  const [sent, setSent] = useState([]); // uid[]
 
   useEffect(() => {
     if (!open) {
@@ -342,6 +392,8 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       setSelected({});
       setAmounts({});
       setLongKeys({});
+      setDates({});
+      setSent([]);
     }
   }, [open]);
 
@@ -353,22 +405,25 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
     try {
       const data = await parsePaymentReceipts(files);
       const rows = Array.isArray(data) ? data : [];
-      // Pre-select the top candidate + seed the editable amount from the
-      // recognized value (soft-suggestion — the user can change either).
+      // Pre-select the candidate the SERVER proposed (it proposes one only when the
+      // receipt's code, date and amount leave exactly one) — never the first by position.
+      // Seed the editable amount and date from what was read.
       const sel = {};
       const amt = {};
+      const dt = {};
       rows.forEach((r, i) => {
         const uid = uidOf(r, i);
         if (r.success) {
-          if (r.candidates?.length) sel[uid] = r.candidates[0];
-          if (r.recognized?.amount != null) {
-            amt[uid] = String(r.recognized.amount);
-          }
+          const proposed = proposedCandidate(r);
+          if (proposed) sel[uid] = proposed;
+          amt[uid] = amountShown(r.recognized?.amount);
+          dt[uid] = dateShown(r.recognized?.date);
         }
       });
       setResults(rows);
       setSelected(sel);
       setAmounts(amt);
+      setDates(dt);
       setState('preview');
     } catch (error) {
       console.error('Payment receipt parse error:', error);
@@ -387,6 +442,10 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
 
   const editAmount = useCallback((uid, value) => {
     setAmounts((prev) => ({ ...prev, [uid]: value }));
+  }, []);
+
+  const editDate = useCallback((uid, value) => {
+    setDates((prev) => ({ ...prev, [uid]: value }));
   }, []);
 
   const onEditLongKey = useCallback((uid, target, value) => {
@@ -409,8 +468,11 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
     () =>
       results
         .map((r, i) => ({ r, uid: uidOf(r, i) }))
-        .filter(({ r, uid }) => r.success && selected[uid]),
-    [results, selected]
+        .filter(
+          ({ r, uid }) =>
+            !sent.includes(uid) && canConfirm(r, selected[uid], dates[uid])
+        ),
+    [results, selected, dates, sent]
   );
 
   // Every money surface a recorded receipt moves. Kept as one callback because
@@ -434,18 +496,16 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
     try {
       const payments = confirmable.map(({ r, uid }) => {
         const c = selected[uid];
-        // O1 (destructive-write audit 2026-07): use the shared Greek/English
-        // money parser (last-separator-wins) — the old parseFloat(replace(','
-        // ,'.')) recorded "1.234,56" as €1.23.
-        const parsedAmount = parseGreekMoney(amounts[uid]);
+        // O1 (destructive-write audit 2026-07): the shared Greek/English money parser
+        // (last-separator-wins) — parseFloat(replace(',','.')) recorded "1.234,56" as €1.23.
         const lk = longKeys[uid] || {};
         return {
           kind: c.kind,
           billId: c.kind === 'bill' ? c.billId : undefined,
           repairId: c.kind === 'repair' ? c.repairId : undefined,
           buildingId: c.buildingId,
-          amount: Number.isFinite(parsedAmount) ? parsedAmount : undefined,
-          date: r.recognized?.date,
+          amount: amountSent(amounts[uid]),
+          date: dateSent(dates[uid]),
           matchedOn: c.matchedOn,
           // Recovered/typed long keys ride along so the stored receipt keeps the
           // corrected RF/IBAN (appended to ocrText for the audit trail).
@@ -514,7 +574,46 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
           { duration: Infinity }
         );
       }
-      handleClose();
+      // A receipt that was not sent (no bill picked, no date) stays in the window with its
+      // marks; the window closes once none is left (amendment 1, R5).
+      const nowSent = [...sent, ...confirmable.map(({ uid }) => uid)];
+      const left = cardsLeftAfter(
+        results.map((r, i) => (r.success ? uidOf(r, i) : null)).filter(Boolean),
+        nowSent
+      );
+      if (left.length === 0) {
+        handleClose();
+      } else {
+        setSent(nowSent);
+        // The cards that stay are read again through the same route, against the bills and
+        // repairs as they now are (amendment 2, S3): a paid one is gone, a part-paid one shows
+        // its new remaining amount, the proposal is made again. What the landlord gave (the
+        // amount, the date, a re-shot code) is kept: those live under the card's uid.
+        const stay = results
+          .map((r, i) => ({ r, i }))
+          .filter(({ r, i }) => r.success && left.includes(uidOf(r, i)));
+        try {
+          const again = await parsePaymentReceipts(
+            stay.map(({ i }) => files[i])
+          );
+          const rows = Array.isArray(again) ? again : [];
+          const next = results.slice();
+          const sel = { ...selected };
+          stay.forEach(({ r, i }, k) => {
+            const row = rows[k];
+            if (!row?.success) return;
+            const uid = uidOf(r, i);
+            next[i] = { ...row, filename: r.filename };
+            sel[uid] = reselect(selected[uid], row);
+          });
+          setResults(next);
+          setSelected(sel);
+        } catch (error) {
+          // The cards stay as they were; the landlord can still pick and record them.
+          console.error('Payment receipt re-read error:', error);
+        }
+        setState('preview');
+      }
     } catch (error) {
       console.error('Payment confirm error:', error);
       // The server records each receipt in its own save() — the batch is NOT
@@ -539,7 +638,11 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
     confirmable,
     selected,
     amounts,
+    dates,
     longKeys,
+    results,
+    sent,
+    files,
     handleClose,
     invalidateMoneySurfaces,
     t
@@ -553,6 +656,10 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
       open={!!open}
       setOpen={setOpen}
       isLoading={isLoading}
+      /* The shared default is `max-w-lg` (512px): the card's two columns got ~200px each,
+         so a candidate's name broke word by word and its amount and the codes were cut at
+         the right edge. Widened like the bill import window; the drawer is unaffected. */
+      className="sm:max-w-3xl"
       renderHeader={() => t('Match payment receipt')}
       renderContent={() => (
         <div className="pt-4 space-y-4">
@@ -582,7 +689,7 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
               )}
               {results.map((r, i) => {
                 const uid = uidOf(r, i);
-                if (!r.success) return null;
+                if (!r.success || sent.includes(uid)) return null;
                 const c = selected[uid];
                 const cid = c
                   ? c.kind === 'repair'
@@ -598,6 +705,8 @@ export default function PaymentReceiptDialog({ open, setOpen, building }) {
                     onSelect={onSelect}
                     editAmount={editAmount}
                     amount={amounts[uid]}
+                    date={dates[uid]}
+                    editDate={editDate}
                     longKeys={longKeys[uid]}
                     onEditLongKey={onEditLongKey}
                     onRecoverLongKey={onRecoverLongKey}

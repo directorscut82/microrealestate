@@ -99,10 +99,30 @@ function validPrefix(
   return null;
 }
 
-/** All checksum-valid IBANs in text (span→strip→longest-valid-prefix). */
+/**
+ * The IBAN-shaped spans of a text. An RF passes the same mod-97 check (ISO 11649 is the
+ * IBAN family), so a span that begins «RF» is an RF and never an IBAN: the scan skips its
+ * two letters and goes on, so an IBAN printed after the RF on the same line (a PDF text
+ * layer is one line) is still found rather than swallowed into the RF's span.
+ */
+export function ibanSpans(text: string): string[] {
+  const out: string[] = [];
+  const re = new RegExp(IBAN_SPAN.source, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text || ''))) {
+    if (/^RF/i.test(m[0])) {
+      re.lastIndex = m.index + 2;
+      continue;
+    }
+    out.push(m[0]);
+  }
+  return out;
+}
+
+/** All checksum-valid IBANs in text (span→strip→longest-valid-prefix). Never an RF. */
 export function extractIBANs(text: string): string[] {
   const out = new Set<string>();
-  for (const span of text.match(IBAN_SPAN) || []) {
+  for (const span of ibanSpans(text)) {
     const compact = span.replace(/[^A-Z0-9]/gi, '').toUpperCase();
     const v = validPrefix(compact, 15, isValidIBAN);
     if (v) out.add(v);
@@ -170,6 +190,308 @@ function parseGreekMoney(raw: string): number {
   }
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
+}
+
+// ── Dates, and the one a receipt was PAID on (order RCPT §A) ───────────────────────
+
+// A date: one or two digits for the day and the month, «/», «.» or «-» (the same twice) and a
+// four-digit year, as a whole token: not glued to a letter or a digit, nor to another group by
+// «-», «/» or «.», on either side («105/03/2026», «05/03/20267», «999-7-2-2024»).
+const DATE_TOKEN_RE =
+  /(?<![\p{L}\d])(?<![\p{L}\d][./-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4})(?![\p{L}\d])(?![./-][\p{L}\d])/gu;
+
+/** Every real calendar day written in a text (UTC midnight), with where it stands. */
+export function readDates(
+  text: string
+): Array<{ date: Date; index: number; end: number }> {
+  const out: Array<{ date: Date; index: number; end: number }> = [];
+  for (const m of (text || '').matchAll(DATE_TOKEN_RE)) {
+    const d = Number(m[1]);
+    const mo = Number(m[3]);
+    const y = Number(m[4]);
+    const date = new Date(Date.UTC(y, mo - 1, d));
+    // 31/02 rolls over into March: not a calendar day, not a date.
+    if (
+      date.getUTCFullYear() !== y ||
+      date.getUTCMonth() !== mo - 1 ||
+      date.getUTCDate() !== d
+    ) {
+      continue;
+    }
+    out.push({ date, index: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+  }
+  return out;
+}
+
+// What a receipt prints beside a date, as kinds of label. Derived from the receipts of three
+// banks (Alpha, CrediaBank, Piraeus) and from what other Greek banks print, Greek and English.
+// Written folded (lower case, no accents, σ for ς) and matched at the START of a word, so
+// «ληξ» is «Λήξη», «λήξης», «λήξεως» but not «καταχωρήσεως», and «προθεσμ» is not
+// the «εκπρόθεσμα» of a bank's small print.
+/** A due day or an expiry: a date standing with one is NEVER the payment date. */
+export const RECEIPT_DUE_LABELS = [
+  'ληξ',
+  'ληγ',
+  'προθεσμ',
+  'εωσ',
+  'μεχρι',
+  'due',
+  'expir',
+  'deadline',
+  'until',
+  'pay by',
+  'payable'
+];
+/**
+ * An issue date, a period, a date of birth, a validity, a print or statement date: a date
+ * standing with one is NEVER the payment date either.
+ */
+export const RECEIPT_NEVER_LABELS = [
+  'εκδοσ',
+  'εκδοθ',
+  'περιοδ',
+  'γεννησ',
+  'ισχυ',
+  'εκτυπωσ',
+  'εκτυπωθ',
+  'issue',
+  'period',
+  'birth',
+  'born',
+  'valid',
+  'print',
+  'statement',
+  // A value date is a bank's booking convention, not the day the landlord paid.
+  'ημερομηνια αξι',
+  'value date'
+];
+
+// The transaction labels: a CLOSED LIST OF PHRASES that name the date or the time of the
+// payment (amendment 2, S2, and the lead ruling on S2). A transaction word without a date or
+// time word («Transaction Details», «Reference», «Amount», «Στοιχεία εκτέλεσης») heads a
+// section, and is no label. Folded like the page (lower case, no accents, σ for ς); each
+// word of a noun phrase matches the start of a whole word («συναλλαγ» is «συναλλαγής»).
+const GREEK_DATE_WORDS = ['ημερομηνια', 'ημ νια', 'ωρα'];
+const GREEK_EVENTS = [
+  'συναλλαγ',
+  'εκτελεσ',
+  'καταχωρ',
+  'πληρωμ',
+  'εξοφλ',
+  'χρεωσ',
+  'μεταφορ'
+];
+const ENGLISH_EVENTS = [
+  'transaction',
+  'payment',
+  'execution',
+  'booking',
+  'posting',
+  'posted',
+  'transfer',
+  'debit',
+  'entry'
+];
+const NOUN_PHRASES = [
+  ...GREEK_DATE_WORDS.flatMap((d) => GREEK_EVENTS.map((e) => `${d} ${e}`)),
+  ...ENGLISH_EVENTS.flatMap((e) => [`${e} date`, `${e} time`]),
+  ...['payment', 'transaction', 'execution', 'entry'].map(
+    (e) => `date of ${e}`
+  ),
+  'date paid'
+];
+// A past-tense verb of the payment, a WHOLE word or two: a label only when the date follows it
+// directly or after one connector («:», «-», «στις», «την», «on», «at»), nothing else between.
+const VERB_PHRASES = [
+  'καταχωρηθηκε',
+  'εκτελεστηκε',
+  'πληρωθηκε',
+  'εξοφληθηκε',
+  'χρεωθηκε',
+  'executed',
+  'paid',
+  'posted',
+  'booked',
+  'processed',
+  'payment executed'
+];
+const CONNECTORS = ['στισ', 'την', 'on', 'at'];
+/** The transaction labels, all of them: the noun phrases, then the verbs. */
+export const RECEIPT_TRANSACTION_LABELS = [...NOUN_PHRASES, ...VERB_PHRASES];
+
+// OCR damage inside a Greek word: Latin letters that look like Greek ones read as those.
+const LOOKALIKE: Record<string, string> = {
+  a: 'α',
+  b: 'β',
+  e: 'ε',
+  h: 'η',
+  i: 'ι',
+  k: 'κ',
+  m: 'μ',
+  n: 'ν',
+  o: 'ο',
+  p: 'ρ',
+  t: 'τ',
+  u: 'υ',
+  v: 'ν',
+  x: 'χ',
+  y: 'υ',
+  z: 'ζ'
+};
+const foldWords = (s: string): string[] =>
+  (s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/ς/g, 'σ')
+    .split(/[^\p{L}]+/u)
+    .filter(Boolean)
+    .map((w) =>
+      /\p{Script=Greek}/u.test(w) && /[a-z]/.test(w)
+        ? w.replace(/[a-z]/g, (c) => LOOKALIKE[c] || c)
+        : w
+    );
+// Where a phrase ends in `words` (word index after its last word), each phrase word matching
+// the start of a word (`whole`: the whole word). -1 when it does not occur.
+const phraseEnd = (words: string[], phrase: string, whole = false): number => {
+  const p = phrase.split(' ');
+  let end = -1;
+  for (let i = 0; i + p.length <= words.length; i++) {
+    if (
+      p.every((w, k) =>
+        whole ? words[i + k] === w : words[i + k].startsWith(w)
+      )
+    ) {
+      end = i + p.length;
+    }
+  }
+  return end;
+};
+const lastEnd = (words: string[], phrases: string[], whole = false) =>
+  Math.max(-1, ...phrases.map((p) => phraseEnd(words, p, whole)));
+const hasLabel = (words: string[], labels: string[]): boolean =>
+  lastEnd(words, labels) >= 0;
+// The words end with a verb of the payment, or with one followed by one connector.
+const endsWithVerb = (words: string[]): boolean => {
+  const n = CONNECTORS.includes(words[words.length - 1])
+    ? words.length - 1
+    : words.length;
+  return VERB_PHRASES.some((v) => {
+    const p = v.split(' ');
+    return n >= p.length && p.every((w, k) => words[n - p.length + k] === w);
+  });
+};
+const LABEL_WORDS = 5;
+const hasDigit = (s: string) => /\d/.test(s);
+type LabelKind = 'transaction' | 'other' | undefined;
+const NOT_PAYMENT = [...RECEIPT_DUE_LABELS, ...RECEIPT_NEVER_LABELS];
+
+// The kind of the label nearest BEFORE a date on its own line: the words back to the previous
+// token that holds a digit, of which the label that ends nearest the date decides. A verb of
+// the payment counts only right before the date (or one connector before it).
+function kindBefore(line: string, index: number): LabelKind {
+  const run: string[] = [];
+  const before = line.slice(0, index).split(/\s+/).filter(Boolean);
+  for (let i = before.length - 1; i >= 0 && !hasDigit(before[i]); i--) {
+    run.unshift(before[i]);
+  }
+  const words = foldWords(run.join(' ')).slice(-LABEL_WORDS);
+  if (words.length && endsWithVerb(words)) return 'transaction';
+  const noun = lastEnd(words, NOUN_PHRASES);
+  const other = lastEnd(words, NOT_PAYMENT);
+  if (noun < 0 && other < 0) return undefined;
+  return noun > other ? 'transaction' : 'other';
+}
+// A line that is only a label (letters, no digit): its kind, a due/never label winning. A verb
+// line is a label line when it is the verb alone (with its connector): «Paid on».
+function labelLine(line: string | undefined): LabelKind {
+  if (!line || hasDigit(line)) return undefined;
+  const words = foldWords(line);
+  if (hasLabel(words, NOT_PAYMENT)) return 'other';
+  if (lastEnd(words, NOUN_PHRASES) >= 0) return 'transaction';
+  const n = CONNECTORS.includes(words[words.length - 1])
+    ? words.length - 1
+    : words.length;
+  return VERB_PHRASES.includes(words.slice(0, n).join(' '))
+    ? 'transaction'
+    : undefined;
+}
+
+const TIME_RE = /(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?/g;
+const TIME_AFTER =
+  /^\s*,?\s*(?:στις\s+|at\s+)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d)/i;
+const TIME_BEFORE = /(?:^|\s)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\s*,?\s*$/;
+
+/** The calendar day of a date, or undefined for one that is not a date (a stored legacy value). */
+const dayKeyOf = (d: unknown): string | undefined => {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return undefined;
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * The day a receipt was PAID on, read only when the page TIES it to the payment (amendment 1,
+ * R2: an empty date is right when the page does not say; a wrong date never is). Never a day
+ * after `today` (the organisation's). A date is the payment's only
+ *   (a) when it is tied to a transaction label: it follows that label on its own line, or it
+ *       is alone on the line directly under or over a line that is only that label, and no
+ *       other label line touches it (so alternating lines and a header row over its value
+ *       row tie nothing) — exactly one such day, a time of day breaking a tie between two;
+ *   (b) or when the page holds exactly ONE day in all and no due, expiry or other non-payment
+ *       label stands anywhere on it.
+ * Otherwise undefined: the landlord gives it.
+ */
+export function receiptPaymentDate(
+  text: string,
+  today: Date
+): Date | undefined {
+  const lines = (text || '').split('\n');
+  const todayKey = dayKeyOf(today) as string;
+  const tied = new Map<string, { date: Date; timed: boolean }>();
+  lines.forEach((line, i) => {
+    const onLine = readDates(line);
+    // A non-payment label AFTER the line's last date (no date follows it) unties every date
+    // before it: «Payment date d (Card Expiry Date)». A label with a date after it belongs
+    // to that date and says nothing of ours (lead ruling on S2).
+    const tail = onLine.length ? line.slice(onLine[onLine.length - 1].end) : '';
+    const untiedByTail = hasLabel(foldWords(tail), NOT_PAYMENT);
+    for (const r of onLine) {
+      const key = dayKeyOf(r.date) as string;
+      if (key > todayKey) continue;
+      const rest = `${line.slice(0, r.index)} ${line.slice(r.end)}`.replace(
+        TIME_RE,
+        ''
+      );
+      const alone = !/[\p{L}\d]/u.test(rest);
+      const above = labelLine(lines[i - 1]);
+      const below = labelLine(lines[i + 1]);
+      const isTied =
+        !untiedByTail &&
+        (kindBefore(line, r.index) === 'transaction' ||
+          (alone &&
+            ((above === 'transaction' && below === undefined) ||
+              (below === 'transaction' && above === undefined))));
+      if (!isTied) continue;
+      const timed =
+        TIME_AFTER.test(line.slice(r.end)) ||
+        TIME_BEFORE.test(line.slice(0, r.index));
+      const was = tied.get(key);
+      tied.set(key, { date: r.date, timed: timed || !!was?.timed });
+    }
+  });
+  if (tied.size === 1) return [...tied.values()][0].date;
+  if (tied.size > 1) {
+    const timed = [...tied.values()].filter((t) => t.timed);
+    return timed.length === 1 ? timed[0].date : undefined;
+  }
+  const days = new Map(
+    readDates(text || '').map((r) => [dayKeyOf(r.date) as string, r.date])
+  );
+  if (days.size !== 1) return undefined;
+  const [[key, only]] = [...days.entries()];
+  if (key > todayKey || hasLabel(foldWords(text || ''), NOT_PAYMENT)) {
+    return undefined;
+  }
+  return only;
 }
 
 const STOPWORDS = new Set([
@@ -376,15 +698,9 @@ export function extractElements(
   }
   const amounts = Array.from(amountSet);
 
-  // Dates — DD/MM/YYYY or DD-MM-YYYY tokens → UTC dates (avoid TZ drift).
+  // Dates — every real calendar day written in the text (see readDates) → UTC dates.
   const dateSet = new Map<number, Date>();
-  const dateTokens = t.match(/\b(\d{2})[/.-](\d{2})[/.-](\d{4})\b/g) || [];
-  for (const tok of dateTokens) {
-    const m = tok.match(/(\d{2})[/.-](\d{2})[/.-](\d{4})/);
-    if (!m) continue;
-    const d = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])));
-    if (!Number.isNaN(d.getTime())) dateSet.set(d.getTime(), d);
-  }
+  for (const { date } of readDates(t)) dateSet.set(date.getTime(), date);
   for (const h of hints?.dates || []) {
     if (h instanceof Date && !Number.isNaN(h.getTime())) {
       dateSet.set(h.getTime(), h);
@@ -470,9 +786,8 @@ function tokenizeAll(
     bag.add(`amt:${hints.amount.toFixed(2)}`);
 
   // Dates.
-  for (const m of t.match(/\b\d{2}[/.-]\d{2}[/.-]\d{4}\b/g) || []) {
-    const g = m.match(/(\d{2})[/.-](\d{2})[/.-](\d{4})/);
-    if (g) bag.add(`date:${g[3]}-${g[2]}-${g[1]}`);
+  for (const { date } of readDates(t)) {
+    bag.add(`date:${date.toISOString().slice(0, 10)}`);
   }
   for (const h of hints?.dates || []) {
     if (h instanceof Date && !Number.isNaN(h.getTime())) {
@@ -550,8 +865,9 @@ export function repairMatchKeys(
 
 export interface MatchScore {
   score: number; // cosine-normalized soft-TF-IDF similarity, 0..1-ish + boosts
-  matchedOn: string[]; // human-readable tokens/keys that carried the match
-  strong: boolean; // an exact strong-ID (RF/IBAN/billingId) matched
+  matchedOn: string[]; // human-readable tokens/keys that carried the match, strong keys first
+  strong: boolean; // an exact strong-ID (RF/IBAN/billingId/ΕΥΔΑΠ document key) matched
+  strongKeys: string[]; // the strong keys that matched, as the chips show them
 }
 
 // Strong-ID detection (see scoreTokens): an exact match on a checksum-valid
@@ -612,13 +928,14 @@ export function scoreTokens(
   receipt: BillElements,
   idf: Map<string, number>
 ): MatchScore {
-  // pn: tokens are strong-ID MARKERS, not cosine terms — the same billingId is
-  // already represented by its n: token, so counting pn: would double-weight it
-  // and skew the magnitude. Exclude pn: from the cosine bags entirely.
-  const cand = (candidate?.tokens || []).filter((t) => !t.startsWith('pn:'));
-  const rec = (receipt.tokens || []).filter((t) => !t.startsWith('pn:'));
+  // pn: / pd: / pw: tokens are strong-ID MARKERS, not cosine terms — the same id is
+  // already represented by its n: token, so counting a marker would double-weight it
+  // and skew the magnitude. Exclude them from the cosine bags entirely.
+  const isMarker = (t: string) => /^(pn|pd|pw):/.test(t);
+  const cand = (candidate?.tokens || []).filter((t) => !isMarker(t));
+  const rec = (receipt.tokens || []).filter((t) => !isMarker(t));
   if (!cand.length || !rec.length) {
-    return { score: 0, matchedOn: [], strong: false };
+    return { score: 0, matchedOn: [], strong: false, strongKeys: [] };
   }
   const w = (tok: string) => idf.get(tok) ?? IDF_FALLBACK;
 
@@ -630,7 +947,10 @@ export function scoreTokens(
 
   let dot = 0;
   const matchedOn: string[] = [];
-  let strong = false;
+  const strongKeys: string[] = [];
+  const strongOn = (key: string) => {
+    if (!strongKeys.includes(key)) strongKeys.push(key);
+  };
   const candSet = new Set(cand);
 
   for (const rt of rec) {
@@ -657,7 +977,7 @@ export function scoreTokens(
     // as n:X), handled separately below — so a plain `n:` shared number does
     // NOT set strong.
     if (best === 1 && (rt.startsWith('rf:') || rt.startsWith('iban:'))) {
-      strong = true;
+      strongOn(rt.replace(/^(rf:|iban:)/, ''));
     }
     if (best >= 0.8) {
       const label = rt.replace(/^(w:|n:|amt:|date:|rf:|iban:)/, '');
@@ -672,15 +992,143 @@ export function scoreTokens(
   for (const ct of candidate?.tokens || []) {
     if (ct.startsWith('pn:')) {
       const digits = ct.slice(3);
-      if (recNumeric.has(`n:${digits}`)) {
-        strong = true;
-        if (!matchedOn.includes(digits)) matchedOn.unshift(digits);
+      if (recNumeric.has(`n:${digits}`)) strongOn(digits);
+    }
+  }
+
+  // ΕΥΔΑΠ (lead ruling on order RCPT §C). A bill's 41-digit payment string (pw:) matches
+  // only as a whole run of the receipt. Its document key (pd:, the first 16 digits) matches a
+  // whole run of EXACTLY 16 digits equal to it, or of EXACTLY 18 that begins with it: the
+  // document number as the bill and the bank print it, with its 2-digit tail. No other
+  // length, and never a run that merely contains it. The chip is the 16-digit key.
+  const docKeys = (candidate?.tokens || [])
+    .filter((t) => t.startsWith('pd:'))
+    .map((t) => t.slice(3));
+  for (const ct of candidate?.tokens || []) {
+    if (ct.startsWith('pw:') && recNumeric.has(`n:${ct.slice(3)}`)) {
+      for (const key of docKeys) if (ct.slice(3).startsWith(key)) strongOn(key);
+    }
+  }
+  for (const n of recNumeric) {
+    const run = n.slice(2);
+    for (const key of docKeys) {
+      if (
+        (run.length === 16 && run === key) ||
+        (run.length === 18 && run.startsWith(key))
+      ) {
+        strongOn(key);
       }
     }
   }
+  const strong = strongKeys.length > 0;
 
   const cosine = dot / (candMag * recMag);
   // Strong exact-ID hit → guarantee top rank with a big additive floor.
   const score = cosine + (strong ? 10 : 0);
-  return { score, matchedOn: matchedOn.slice(0, 6), strong };
+  return {
+    score,
+    matchedOn: [
+      ...strongKeys,
+      ...matchedOn.filter((m) => !strongKeys.includes(m))
+    ].slice(0, 12),
+    strong,
+    strongKeys
+  };
+}
+
+// ── Which candidate a receipt PROPOSES (order RCPT §B) ────────────────────────────────
+
+export interface ProposalCandidate {
+  kind: 'bill' | 'repair';
+  strong: boolean;
+  rfCode?: string; // the bill's stored RF
+  issueDate?: Date; // the bill's issue date
+  remaining: number; // what is still owed on it
+  score?: number; // the scorer's rank score (higher ranks first)
+}
+
+/**
+ * The ONE candidate a receipt leaves, or -1 (nothing proposed: the landlord picks). For a
+ * receipt with amount `amount`, date `date` (maybe unknown) and its checksum-valid RFs:
+ *   – a bill DISAGREES when it has a stored RF, the receipt carries an RF, and none of the
+ *     receipt's RFs is the bill's;
+ *   – a bill is TOO LATE when the date is known and is before the bill's issue date;
+ *   – of the others: exactly ONE strong → it; several strong (bills that share one code) → the
+ *     one whose remaining amount equals the receipt's to the cent, when exactly one does AND it
+ *     is the best-ranked of them, alone at the top (amendment 1, R1: a part payment of one
+ *     bill that happens to equal another's remaining amount must not move the receipt onto the
+ *     other); none strong → the same amount-and-rank rule over all of them. Otherwise -1.
+ * `candidates` must be every open bill and repair (uniqueness is counted over all of them, not
+ * over the few the window lists); the index returned is into that array. A stored value that
+ * is not what it should be (an issue date that is not a date, a remaining amount that is not a
+ * number) counts as not there.
+ */
+export function proposeCandidate(
+  receipt: { amount?: number; date?: Date; rfCodes: string[] },
+  candidates: ProposalCandidate[]
+): number {
+  const rfs = (receipt.rfCodes || []).map((r) =>
+    String(r).replace(/\s+/g, '').toUpperCase()
+  );
+  const eligible = candidates
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => {
+      if (c.kind !== 'bill') return true;
+      const own =
+        typeof c.rfCode === 'string'
+          ? c.rfCode.replace(/\s+/g, '').toUpperCase()
+          : '';
+      const disagrees = !!own && rfs.length > 0 && !rfs.includes(own);
+      const paidOn = dayKeyOf(receipt.date);
+      const issued = dayKeyOf(c.issueDate);
+      const tooLate = !!paidOn && !!issued && paidOn < issued;
+      return !disagrees && !tooLate;
+    });
+  const strong = eligible.filter(({ c }) => c.strong);
+  if (strong.length === 1) return strong[0].i;
+  const pool = strong.length > 1 ? strong : eligible;
+  const cents = (n: unknown) =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.round(n * 100) : NaN;
+  if (!(Number(receipt.amount) > 0)) return -1;
+  const exact = pool.filter(
+    ({ c }) => cents(c.remaining) === cents(Number(receipt.amount))
+  );
+  if (exact.length !== 1) return -1;
+  const rank = (x: { c: ProposalCandidate }) =>
+    typeof x.c.score === 'number' && Number.isFinite(x.c.score) ? x.c.score : 0;
+  const top = Math.max(...pool.map(rank));
+  const atTop = pool.filter((x) => rank(x) === top);
+  return atTop.length === 1 && atTop[0] === exact[0] ? exact[0].i : -1;
+}
+
+/**
+ * The receipt's own words, by the canonical form the matcher compares (amendment 1, R7): a
+ * chip shows a matched word as the RECEIPT prints it («ΔΕΗ», not «dei»). Only whole words of
+ * letters; never the bare label of a code («RF», «IBAN»), which tells no bill apart.
+ */
+export function receiptWordsOf(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const word of String(text || '').split(/[^\p{L}\p{N}]+/u)) {
+    if (!/^\p{L}+$/u.test(word) || /^(RF|IBAN)$/i.test(word)) continue;
+    const [canonical] = nameTokens(word);
+    if (canonical && !out.has(canonical)) out.set(canonical, word);
+  }
+  return out;
+}
+
+/**
+ * The chips of one candidate: its strong keys and the numbers, amounts and dates as matched,
+ * and each matched WORD as the receipt prints it. A word the receipt does not print as a word
+ * of its own (the letters of a code such as «RF…») is no chip.
+ */
+export function chipsOfMatch(
+  matchedOn: string[],
+  words: Map<string, string>
+): string[] {
+  const out: string[] = [];
+  for (const m of matchedOn || []) {
+    const label = /^[a-z]+$/.test(m) ? words.get(m) : m;
+    if (label && !out.includes(label)) out.push(label);
+  }
+  return out;
 }

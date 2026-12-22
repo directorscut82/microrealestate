@@ -1,0 +1,10 @@
+NORTHWIND BANK
+PAYMENT CONFIRMATION
+Amount paid EUR 52.60
+Bill due date 20.02.2026
+Beneficiary NOVA
+Payment reference RF0699900000000000000414
+Debited account GR3701109999990000000000414
+Executed on 9.2.2026
+Time 08:15
+Confirmation no. 999000000414

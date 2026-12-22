@@ -64,7 +64,8 @@ const ANSWERS = {
   },
   'receipt-ok': {
     success: true,
-    recognized: { amount: 12.34, date: DAY, rfCodes: ['x'] }
+    recognized: { amount: 12.34, date: DAY, rfCodes: ['x'] },
+    candidates: [{ strong: true, proposed: true }, { strong: false }]
   }
 };
 
@@ -161,6 +162,11 @@ test('a clean folder: exit 0, verdicts only, known providers only', async () => 
   );
   assert.match(out, /bill 3 \(OTHER\) · .* named other = other/);
   assert.match(out, /bill 1 \(NOVA\) · .* named nova = nova · parsed/);
+  // A receipt's line says whether a candidate is proposed and how many are strong, no more.
+  assert.match(
+    out,
+    /receipt 1 \(ALPHA for NOVA\) · .* proposed one · strong 1/
+  );
 });
 
 test('an amount that equals neither figure the app read: exit 1', async () => {

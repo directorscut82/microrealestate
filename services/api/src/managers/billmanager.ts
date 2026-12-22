@@ -20,16 +20,22 @@ import {
   type DuplicateBillMatch
 } from './billidentity.js';
 import {
+  chipsOfMatch,
   computeIdf,
   extractElements,
+  ibanSpans,
   isValidIBAN,
   isValidRF,
+  proposeCandidate,
+  receiptPaymentDate,
+  receiptWordsOf,
   repairMatchKeys,
   scoreTokens,
   type BillElements
 } from './billparser/matching.js';
+import { paymentStringDocumentKey } from './billparser/eydap.js';
 import { validateObjectId } from '../validators.js';
-import { orgNow } from '../utils/orgclock.js';
+import { orgNow, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
 import { euro, monthYearAccusative } from '../utils/greektext.js';
 import { nameForText } from '../utils/nameForText.js';
@@ -1678,7 +1684,9 @@ function _invalidLongKeys(text: string, el: BillElements): ('rf' | 'iban')[] {
   if (/RF[0-9][0-9][A-Z0-9 ]{1,30}/i.test(t) && el.rfCodes.length === 0) {
     out.push('rf');
   }
-  if (/[A-Z]{2}[0-9]{2}[A-Z0-9 ]{11,40}/i.test(t) && el.ibans.length === 0) {
+  // An RF is not an IBAN (it passes the same mod-97): only a span that is not an RF asks
+  // for an IBAN re-shot.
+  if (ibanSpans(t).length > 0 && el.ibans.length === 0) {
     out.push('iban');
   }
   return out;
@@ -1739,7 +1747,31 @@ async function _receiptText(file: Express.Multer.File): Promise<string> {
       for (let i = 1; i <= doc.numPages; i++) {
         const page = await doc.getPage(i);
         const content = await page.getTextContent();
-        text += content.items.map((it: any) => it.str).join(' ') + '\n';
+        // The page's LINES, not one line: the payment date is read by what stands beside it
+        // on its line and on the lines above and under it (matching.ts receiptPaymentDate),
+        // and items joined into one line tied a date to the label of the NEXT row. A new line
+        // where pdfjs ends one (hasEOL) or where the baseline moves.
+        let line = '';
+        let lastY: number | undefined;
+        for (const it of content.items as any[]) {
+          const y = Array.isArray(it?.transform) ? it.transform[5] : undefined;
+          if (
+            line &&
+            lastY !== undefined &&
+            y !== undefined &&
+            Math.abs(y - lastY) > 2
+          ) {
+            text += line + '\n';
+            line = '';
+          }
+          if (it?.str) line += (line ? ' ' : '') + it.str;
+          if (y !== undefined) lastY = y;
+          if (it?.hasEOL && line) {
+            text += line + '\n';
+            line = '';
+          }
+        }
+        text += line + '\n';
       }
       // Scanned PDF (no text layer) → OCR its rasterized pages.
       if (text.replace(/\s/g, '').length < 30) {
@@ -1772,8 +1804,9 @@ async function _receiptText(file: Express.Multer.File): Promise<string> {
  * Slice 6 — OCR/parse each receipt, extract its element bag, and SCORE it
  * against every candidate bill (pending or partial — i.e. not fully paid).
  * Returns, per receipt: the recognized fields (editable client-side) + a ranked
- * list of candidate bills with the top one pre-selected (soft suggestion), plus
- * WHICH keys matched — never an auto-apply. Accepts images now (phone photos),
+ * list of candidate bills, at most one of them marked `proposed` (only when the
+ * receipt's code, date and amount leave exactly one and the list agrees; the window
+ * pre-selects that one), plus WHICH keys matched — never an auto-apply. Accepts images now (phone photos),
  * not just digital PDFs.
  */
 export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
@@ -1799,6 +1832,7 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     buildingId: string;
     keys: any;
     dates: { issueDate?: Date; dueDate?: Date };
+    rfCode?: string;
     display: any;
   };
 
@@ -1812,9 +1846,28 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
   }).lean();
   const buildingById = new Map(buildingsAll.map((b) => [String(b._id), b]));
 
-  const paidSum = (receipts: any[]) =>
-    (receipts || []).reduce(
-      (s: number, r: any) => s + (Number(r.amount) || 0),
+  // Amendment 1, R4: a stored value that is not what it should be (a restore brings rows in
+  // unvalidated) counts as NOT THERE for its candidate and never stops the upload.
+  const asText = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v : undefined;
+  const asNumber = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  const asDate = (v: unknown): Date | undefined => {
+    if (!(v instanceof Date) && typeof v !== 'string') return undefined;
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? undefined : d;
+  };
+  // A repair's cost: a number, or a numeric text as stored by an older import («120.50»,
+  // «120,50»); anything else counts as not there.
+  const asCost = (v: unknown): number | undefined => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+    if (typeof v !== 'string' || !/^\s*\d+(?:[.,]\d+)?\s*$/.test(v))
+      return undefined;
+    return Number(v.trim().replace(',', '.'));
+  };
+  const paidSum = (receipts: unknown) =>
+    (Array.isArray(receipts) ? receipts : []).reduce(
+      (s: number, r: any) => s + (Number(r?.amount) || 0),
       0
     );
 
@@ -1829,13 +1882,22 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     // Rebuild the candidate's element bag from its stored raw text + structured
     // fields (incl. the STRONG billingId/RF keys), so it carries the full
     // soft-TF-IDF token bag the scorer needs — not the older persisted shape.
-    const keys = extractElements(bill.ocrText || '', {
-      amount: bill.totalAmount,
-      dates: [bill.periodStart, bill.periodEnd, bill.issueDate, bill.dueDate]
-        .filter(Boolean)
-        .map((d: any) => new Date(d)),
-      name: expense?.name || bill.provider,
-      billingIds: [bill.billingId, bill.rfCode].filter(Boolean)
+    const total = asNumber(bill.totalAmount);
+    const rfCode = asText(bill.rfCode);
+    const billingId = asText(bill.billingId);
+    const provider = asText(bill.provider);
+    const issueDate = asDate(bill.issueDate);
+    const dueDate = asDate(bill.dueDate);
+    const keys = extractElements(asText(bill.ocrText) || '', {
+      amount: total,
+      dates: [
+        asDate(bill.periodStart),
+        asDate(bill.periodEnd),
+        issueDate,
+        dueDate
+      ],
+      name: asText(expense?.name) || provider,
+      billingIds: [billingId, rfCode].filter((v): v is string => !!v)
     });
     // Fold the bill's own strong keys into the bag explicitly (in case ocrText
     // was absent — e.g. legacy bills imported before Slice 6 stored raw text).
@@ -1843,15 +1905,22 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     // Set-dedup in tokenizeAll means the duplicate push is harmless. Emit BOTH
     // n: (cosine) and pn: (strong-ID marker) for the billingId so the strong
     // floor still fires for a legacy bill whose only source is this fold.
-    if (bill.rfCode)
-      keys.tokens.push(`rf:${String(bill.rfCode).toUpperCase()}`);
-    if (bill.billingId) {
-      const c = String(bill.billingId).replace(/[\s\-.]/g, '');
+    if (rfCode) keys.tokens.push(`rf:${rfCode.toUpperCase()}`);
+    if (billingId) {
+      const c = billingId.replace(/[\s\-.]/g, '');
       if (c) {
         keys.tokens.push(`n:${c}`);
         keys.tokens.push(`pn:${c}`);
       }
     }
+    // ΕΥΔΑΠ prints no RF: the 41-digit payment string of an ΕΥΔΑΠ bill and that string's
+    // document key are its strong keys (markers only; scoreTokens decides what matches them).
+    // Only an ΕΥΔΑΠ bill's (amendment 1, R3): another provider's long reference is not one.
+    const docKey =
+      provider === 'eydap'
+        ? paymentStringDocumentKey(asText(bill.paymentCode))
+        : undefined;
+    if (docKey) keys.tokens.push(`pw:${bill.paymentCode}`, `pd:${docKey}`);
     // Dedup the token bag after the fold — a duplicate token would otherwise
     // inflate the cosine magnitude (the scorer assumes a Set-like binary TF).
     keys.tokens = Array.from(new Set(keys.tokens));
@@ -1860,18 +1929,19 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
       id: String(bill._id),
       buildingId: String(bill.buildingId),
       keys,
-      dates: {
-        issueDate: bill.issueDate ? new Date(bill.issueDate) : undefined,
-        dueDate: bill.dueDate ? new Date(bill.dueDate) : undefined
-      },
+      rfCode,
+      dates: { issueDate, dueDate },
       display: {
         kind: 'bill',
         billId: String(bill._id),
         buildingName: building?.name || 'Άγνωστο',
         expenseName: expense?.name || 'Άγνωστο',
-        totalAmount: bill.totalAmount,
+        totalAmount: total,
         paidSoFar,
-        remaining: Math.round((bill.totalAmount - paidSoFar) * 100) / 100,
+        remaining:
+          total === undefined
+            ? undefined
+            : Math.round((total - paidSoFar) * 100) / 100,
         term: bill.term
       }
     });
@@ -1880,7 +1950,7 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
   for (const building of buildingsAll) {
     const contractors = building.contractors || [];
     for (const repair of building.repairs || []) {
-      const cost = Number(repair.actualCost) || 0;
+      const cost = asCost(repair.actualCost) || 0;
       if (cost <= 0 || repair.status === 'cancelled') continue;
       const paidSoFar = paidSum(repair.receipts);
       if (paidSoFar + 0.005 >= cost) continue; // already fully receipted
@@ -1892,19 +1962,29 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
         kind: 'repair',
         id: String(repair._id),
         buildingId: String(building._id),
-        keys: repairMatchKeys(repair, contractor),
+        keys: repairMatchKeys(
+          {
+            ...repair,
+            actualCost: cost,
+            title: asText(repair.title),
+            description: asText(repair.description),
+            invoiceReference: asText(repair.invoiceReference),
+            startDate: asDate(repair.startDate),
+            completionDate: asDate(repair.completionDate),
+            reportedDate: asDate(repair.reportedDate)
+          },
+          contractor
+        ),
         dates: {
-          issueDate: repair.startDate ? new Date(repair.startDate) : undefined,
-          dueDate: repair.completionDate
-            ? new Date(repair.completionDate)
-            : undefined
+          issueDate: asDate(repair.startDate),
+          dueDate: asDate(repair.completionDate)
         },
         display: {
           kind: 'repair',
           repairId: String(repair._id),
           buildingId: String(building._id),
           buildingName: building.name || 'Άγνωστο',
-          expenseName: repair.title || 'Επισκευή',
+          expenseName: asText(repair.title) || 'Επισκευή',
           contractorName: contractor?.company || contractor?.name || '',
           totalAmount: cost,
           paidSoFar,
@@ -1961,27 +2041,53 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     const receiptAmount = receiptEl.amounts.length
       ? Math.max(...receiptEl.amounts)
       : undefined;
-    const receiptDate = receiptEl.dates.length
-      ? receiptEl.dates.slice().sort((a, b) => b.getTime() - a.getTime())[0]
-      : undefined;
+    // The day of the PAYMENT, by what the page says (matching.ts receiptPaymentDate): never
+    // a due date, never after the organisation's today; undefined when the page leaves more
+    // than one. The window then asks for it.
+    const receiptDate = receiptPaymentDate(text, orgToday().toDate());
 
     // Score every candidate (bills + repairs) with the SAME soft-TF-IDF token
     // comparison — no hard categories. Keep those with any weighted overlap,
-    // best first. `strong` flags an exact RF/IBAN/billingId hit.
-    const ranked = candidates
-      .map((cand) => {
-        const s = scoreTokens(cand.keys, receiptEl, idf);
-        return { cand, ...s };
-      })
+    // best first. `strong` flags an exact RF/IBAN/billingId/document-key hit.
+    const scored = candidates.map((cand) => ({
+      cand,
+      ...scoreTokens(cand.keys, receiptEl, idf)
+    }));
+    // At most ONE candidate is proposed: only when the receipt's code, date and amount leave
+    // exactly one among ALL open bills and repairs and the ranking agrees (matching.ts
+    // proposeCandidate); the window pre-selects that one and no other. The list and its order
+    // are the scorer's; the proposed one is always in it, also when it ranks below the eight.
+    const proposedAt = proposeCandidate(
+      {
+        amount: receiptAmount,
+        date: receiptDate,
+        rfCodes: receiptEl.rfCodes
+      },
+      scored.map((s) => ({
+        kind: s.cand.kind,
+        strong: s.strong,
+        rfCode: s.cand.rfCode,
+        issueDate: s.cand.dates.issueDate,
+        remaining: s.cand.display.remaining,
+        score: s.score
+      }))
+    );
+    const proposed = proposedAt >= 0 ? scored[proposedAt] : undefined;
+    const listed = scored
       .filter((c) => c.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 8)
-      .map((c) => ({
-        ...c.cand.display,
-        score: Math.round(c.score * 100) / 100,
-        matchedOn: c.matchedOn,
-        strong: c.strong
-      }));
+      .slice(0, 8);
+    if (proposed && !listed.includes(proposed)) listed.push(proposed);
+    // The chips show the receipt's own words (amendment 1, R7), not the matcher's forms.
+    const words = receiptWordsOf(text);
+    const ranked = listed.map((c) => ({
+      ...c.cand.display,
+      score: Math.round(c.score * 100) / 100,
+      matchedOn: chipsOfMatch(c.matchedOn, words),
+      strong: c.strong,
+      strongKeys: c.strongKeys,
+      proposed: c === proposed
+    }));
 
     results.push({
       filename: file.originalname,
@@ -2105,7 +2211,7 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
   const mkReceipt = (p: any) => ({
     amount: parseAmount(p),
     // NOTE: this fallback is the SERVER CLOCK at the moment of the POST — the
-    // OCR read no date and the user typed none. It is fine for DISPLAY and
+    // OCR read no date and the user gave none. It is fine for DISPLAY and
     // ordering, but it is NOT receipt identity and must never be used as a
     // dedup discriminator (see isDuplicateReceipt below).
     date: p.date ? new Date(p.date) : new Date(),
@@ -2130,10 +2236,16 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
   // Proof identity, precedence unchanged: the uploaded object wins, else the
   // OCR text. Both sides empty compares equal — that is the identity-less case
   // the day check below is there to cover.
+  // Two receipt texts are compared with every run of white space as one space (amendment 2,
+  // S1): the reader keeps a PDF's lines since order RCPT, so the text of a receipt recorded
+  // before it is the same file's text after it but for its spacing.
+  const spaced = (t: unknown) =>
+    String(t || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const sameText = (a: unknown, b: unknown) => spaced(a) === spaced(b);
   const sameProof = (e: any, r: any) =>
-    r.proofUrl
-      ? e.proofUrl === r.proofUrl
-      : (e.ocrText || '') === (r.ocrText || '');
+    r.proofUrl ? e.proofUrl === r.proofUrl : sameText(e.ocrText, r.ocrText);
   const hasProofIdentity = (r: any) => !!(r.proofUrl || r.ocrText);
   const isDuplicateReceipt = (existing: any[], r: any): boolean =>
     (existing || []).some(
@@ -2142,9 +2254,9 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
         sameProof(e, r) &&
         // The day is a discriminator ONLY when we have no proof identity.
         // `receipt.date` falls back to the SERVER CLOCK when the OCR read no
-        // date and the user typed none (mkReceipt above), so keying identity on
+        // date and the user gave none (mkReceipt above), so keying identity on
         // it double-records the same απόδειξη whenever a retry crosses midnight
-        // — or whenever one of the two submissions carries a typed date and the
+        // — or whenever one of the two submissions carries a given date and the
         // other doesn't. An idempotency key must never contain a field the
         // server defaults. Same amount + same proof IS the same receipt, on
         // whatever day either copy claims to be.

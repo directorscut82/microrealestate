@@ -205,6 +205,9 @@ async function checkReceipt(n, name) {
       `amount ${equal ? 'equal' : has(r.amount) ? 'DIFFERENT' : 'EMPTY'}`,
       `date ${has(r.date) ? 'present' : 'EMPTY'}`,
       `payment code ${Array.isArray(r.rfCodes) && r.rfCodes.length ? 'present' : 'EMPTY'}`,
+      // Which candidate the server proposes: never which one, a bill's name holds a value.
+      `proposed ${(row?.candidates || []).some((c) => c.proposed) ? 'one' : 'none'}`,
+      `strong ${(row?.candidates || []).filter((c) => c.strong).length}`,
       `${secs.toFixed(1)} s`
     ].join(' · ')
   );

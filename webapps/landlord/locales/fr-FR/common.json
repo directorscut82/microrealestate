@@ -1336,6 +1336,8 @@
   "Suggested match (bills + repairs)": "Correspondance suggérée (factures + réparations)",
   "No RF/IBAN on this receipt — matched on the other details below.": "Pas de RF/IBAN sur ce reçu — rapprochement sur les autres détails ci-dessous.",
   "No open bill or repair matched this receipt.": "Aucune facture ou réparation ouverte ne correspond à ce reçu.",
+  "No certain match was found. Choose a bill or a repair.": "Aucune correspondance certaine trouvée. Choisissez une facture ou une réparation.",
+  "Fill in the payment date.": "Indiquez la date du paiement.",
   "Drop receipt PDF or photo here or click to browse": "Déposez le PDF ou la photo du reçu ici, ou cliquez pour parcourir",
   "Upload payment receipts (PDF or photo). Matched to open bills and repairs.": "Téléversez des reçus de paiement (PDF ou photo). Rapprochés des factures et réparations ouvertes.",
   "shared": "communs",
