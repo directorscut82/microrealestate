@@ -44,12 +44,27 @@
  */
 import {
   MoneyIntent,
+  Word,
+  fold,
+  intentOfWord,
+  isBillWord,
+  isCommandWord,
+  isFillerWord,
+  isMonthOrNumberWord,
+  isNegationWord,
+  isQuestion,
   matchIntent,
-  matchMonth,
   matchYesNo,
-  findBest,
-  parseAmountText
+  monthOfWord,
+  numberWordConfidence,
+  parseAmountText,
+  skeleton,
+  wordConfidence,
+  words,
+  WRITTEN_NUMBER
 } from '../utils/greekmatch.js';
+import { euro } from '../utils/greektext.js';
+import { orgNow } from '../utils/orgclock.js';
 
 export interface PersonEntry {
   id: string;
@@ -94,6 +109,8 @@ export interface Slots {
   person?: { id: string; name: string; confidence: number };
   amount?: { value: number; source: 'voice' | 'text' };
   month?: number;
+  /** The year of that month: said beside it, else from the organisation's month (yearOfMonth). */
+  year?: number;
 }
 
 export type Phase = 'collecting' | 'confirming' | 'done';
@@ -116,10 +133,17 @@ export interface VoiceSession {
   fileIds: string[];
   /** One entry per recognizer call, pushed by the handler beside fileIds. */
   decodes: VoiceDecode[];
+  /** Every Telegram message this dialogue consumed: a re-delivered one is swallowed. */
+  messageIds: number[];
+  /** The tenants a name tied between, in the numbered order the bot printed them. */
+  candidates?: PersonEntry[];
+  /** Whether Telegram accepted the last confirmation (the send returned a message id). */
+  confirmationDelivered?: boolean;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
 const TTL_MS = 10 * 60 * 1000;
+const SWEEP_GRACE_MS = 3 * 60 * 1000;
 
 const byRealm = new Map<string, VoiceSession>();
 
@@ -148,7 +172,8 @@ export function startSession(
     expiresAt: now + TTL_MS,
     transcript: [],
     fileIds: [],
-    decodes: []
+    decodes: [],
+    messageIds: []
   };
   byRealm.set(realmId, s);
   return s;
@@ -156,6 +181,15 @@ export function startSession(
 
 export function endSession(realmId: string): void {
   byRealm.delete(realmId);
+}
+
+/**
+ * Put back a dialogue as it was before a turn that failed (a save, a lookup): the retry of
+ * the same message then meets the same state — the confirmation is still a confirmation,
+ * and the recogniser's decode is not stored twice.
+ */
+export function restoreSession(realmId: string, copy: VoiceSession): void {
+  byRealm.set(realmId, copy);
 }
 
 /**
@@ -173,7 +207,10 @@ export function endSession(realmId: string): void {
 export function sweepAbandoned(now: number): VoiceSession[] {
   const out: VoiceSession[] = [];
   for (const [realmId, s] of byRealm) {
-    if (now > s.expiresAt && s.phase !== 'done') {
+    // The sweep waits SWEEP_GRACE_MS past the limit: a reply written in time may not be
+    // fetched yet (a full page, a reply just after the poll's snapshot). Whether a reply is
+    // in time is judged on its own time, by the router.
+    if (now >= s.expiresAt + SWEEP_GRACE_MS && s.phase !== 'done') {
       s.outcome = 'abandoned';
       out.push(s);
       byRealm.delete(realmId);
@@ -189,83 +226,426 @@ export function _clearAll(): void {
 
 // ── slot extraction ──────────────────────────────────────────────────────────
 
+/** What one utterance carries, read word by word. */
+export interface Reading extends Partial<Slots> {
+  /** The intent was named by a phrase («πληρωμή ενοικίου»), not by one word. */
+  phrase?: boolean;
+  /** A name that tied between these tenants (in name order). */
+  candidates?: PersonEntry[];
+  /** Nothing but a person, an amount, a month, a year and fillers: «Χ 300 Αύγουστος». */
+  bare?: boolean;
+  /**
+   * An everyday form without «ενοίκιο»/«νοίκι» in it («ο Χ πλήρωσε 300», «πληρωμή Χ 300»,
+   * «/πληρωμή …», the bare «Χ 300 Αύγουστος») that may be a command: a person and an
+   * amount, and no negation, question or word of a bill (T2).
+   */
+  everyday?: 'command' | 'sentence';
+  /** A typed question («;», «?») or a sentence with «δεν», «δε», «μη», «μην» (W3). */
+  refused?: boolean;
+}
+
+const PERSON_FLOOR = 0.75;
+// The negations that make a typed message a sentence; «όχι» is an answer (W3). In greeklish
+// too: «min» folds to «μιν», not «μην» (Z2).
+const HARD_NEGATIONS = ['δεν', 'δε', 'μη', 'μην'];
+const HARD_NEGATIONS_LATIN = ['den', 'de', 'mi', 'mh', 'min', 'mhn'];
+const isHardNegation = (part: string): boolean =>
+  HARD_NEGATIONS.includes(fold(part)) || HARD_NEGATIONS_LATIN.includes(part.toLowerCase());
+
 /**
- * Pull every slot the utterance carries. Fuzzy everywhere; person matching is
- * against the realm's OWN tenant list (injected — this module stays pure).
+ * The parts of a message as the checks of W1 and W3 see them (Z2): every token split on each
+ * character that is not a letter or a digit, so «δεν,πλήρωσε» and «μη/ναι» are two words; a
+ * number in its written form stays whole.
+ */
+function partsOf(text: string): string[] {
+  return text
+    .split(/\s+/)
+    .flatMap((tok) => {
+      const t = tok.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      return WRITTEN_NUMBER.test(t) ? [t] : t.split(/[^\p{L}\p{N}]+/u);
+    })
+    .filter(Boolean);
+}
+// What may stand between a year and its month: «Αυγούστου του 2027», «2025 για τον Αύγουστο».
+const YEAR_GAPS = [['του'], ['τον'], ['το'], ['για', 'τον'], ['για', 'το']];
+
+type Kind = 'number' | 'filler' | 'command' | 'numberWord' | 'month' | 'monthTie' | 'person' | 'other';
+
+/**
+ * The year of a month said without one. A payment is for a month that has passed, for this
+ * month, or for one of the two that come next: the organisation's CURRENT month or one of
+ * the TWO after it is that coming occurrence, any other month its most recent PAST one (in
+ * December 2026 «Ιανουάριος» is January 2027, «Μάιος» May 2026). The organisation's clock,
+ * not the server's: at 00:30 on 1 January in Athens the server's UTC month is still December.
+ */
+export function yearOfMonth(month: number, now: number): number {
+  const org = orgNow(new Date(now));
+  const current = org.month() + 1; // moment months are 0-based
+  const ahead = (month - current + 12) % 12;
+  if (ahead <= 2) return org.year() + (current + ahead > 12 ? 1 : 0);
+  return month < current ? org.year() : org.year() - 1;
+}
+
+/**
+ * A bare number that can be a YEAR: the organisation's current year minus 10 to plus 2.
+ * Wider (2000..2100) took ordinary rents (2.050 €, 2.100 €) for years.
+ */
+function isYearCandidate(w: Word, now: number): boolean {
+  if (w.currency || !/^\d{4}$/.test(w.raw)) return false;
+  const y = Number(w.raw);
+  const current = orgNow(new Date(now)).year();
+  return y >= current - 10 && y <= current + 2;
+}
+
+/**
+ * Pull every slot the utterance carries, WORD BY WORD: each word is given to the ONE slot
+ * it matches best — a number, a number word, a month, or a tenant's name — so a word can
+ * not fill two slots («Ιούλιος» was July AND ΛΑΜΔΑ ΙΟΥΛΙΑ, «Μαρία» a tenant AND March).
+ * Person matching is against the realm's OWN tenant list (injected — this module stays pure).
  */
 export function extractSlots(
   utt: Utterance,
-  people: PersonEntry[]
-): Partial<Slots> {
-  const out: Partial<Slots> = {};
-  const intent = matchIntent(utt.text);
-  if (intent) out.intent = intent.value;
+  people: PersonEntry[],
+  now: number = Date.now(),
+  // monthFirst: the bot asked for the month or a correction — a single month form or
+  // number word is then the month, never a tenant (W9)
+  opts: { monthFirst?: boolean } = {}
+): Reading {
+  const out: Reading = {};
+  const intent = matchIntent(utt.text, utt.source);
+  if (intent) {
+    out.intent = intent.value;
+    out.phrase = intent.matched.includes(' ');
+  }
 
-  // EVERY NAME TOKEN is a label, not just the full name. Occupant.name holds
-  // the lease's full legal name («ΒΗΤΑΣ ΚΩΝΣΤΑΝΤΙΝΟΣ»), while people say the
-  // surname — and findBest windows are sized to the NEEDLE, so a full-name
-  // needle could never score against a surname-only utterance: the refuter
-  // demonstrated the owner's own example «Βήτας» looping «Ποιον αφορά;» until
-  // TTL. Tokens under 4 chars are excluded (particles, initials — too
-  // matchable). Floor 0.75: at 0.7, answering «Αύγουστος» to the month question
-  // matched a hypothetical tenant «ΑΥΓΟΥΣΤΙΔΗΣ» at exactly the floor.
-  const person = findBest(
-    utt.text,
-    people.map((p) => ({
-      value: p,
-      labels: [
-        p.name,
-        ...p.name.split(/\s+/).filter((t) => t.length >= 4)
-      ]
-    })),
-    0.75
-  );
-  if (person) {
-    out.person = {
-      id: person.value.id,
-      name: person.value.name,
-      confidence: person.confidence
+  // EVERY NAME WORD is a label. Occupant.name holds the lease's full legal name
+  // («ΒΗΤΑΣ ΚΩΝΣΤΑΝΤΙΝΟΣ») while people say the surname, or the given name, or both;
+  // a tenant is ranked by how many of his name words the message holds, so «Κάππα Μαρία»
+  // beats ΚΑΠΠΑ ΓΕΩΡΓΙΟΣ. For the fuzzy match, words under 4 letters are excluded
+  // (particles, initials — too matchable). Floor 0.75: at 0.7, answering «Αύγουστος» to the
+  // month question matched a hypothetical tenant «ΑΥΓΟΥΣΤΙΔΗΣ» at exactly the floor.
+  const names = people.map((p) => {
+    const all = p.name.split(/\s+/).filter((t) => t.replace(/[^\p{L}]/gu, ''));
+    return {
+      p,
+      all: all.map(skeleton),
+      labels: all.filter((t) => t.replace(/[^\p{L}]/gu, '').length >= 4).map(skeleton)
     };
+  });
+  const ws = words(utt.text);
+  const numberConf = ws.map(numberWordConfidence);
+  const months = ws.map(monthOfWord);
+  // A word that IS a month form or a number word («Μάιος», «Σαράντα») is a month or a
+  // number first: it names a tenant only when no other word of the message names one, and
+  // never as the one-word answer to the month question or a correction (W9).
+  const exact = ws.map((w) => !w.digits && isMonthOrNumberWord(w));
+
+  type Ranked = { p: PersonEntry; count: number; conf: number; used: Set<number> };
+  const readPeople = (allowExact: boolean): { kinds: Kind[]; ranked: Ranked[] } => {
+    const can = (i: number) => !ws[i].digits && (allowExact || !exact[i]);
+    const personConf = ws.map((w, i) =>
+      can(i) ? Math.max(0, ...names.flatMap((n) => n.labels.map((l) => wordConfidence(w.skel, l)))) : 0
+    );
+    // A FULL NAME wins exactly: a message holding every word of a tenant's stored name,
+    // short words included («ΞΕΝΟΣ ΡΩΗ» against «ΞΕΝΟΣ ΡΩΗΣ»), names that tenant.
+    const full = names
+      .map((n) => {
+        const used = new Set<number>();
+        for (const label of n.all) {
+          const at = ws.findIndex((w, i) => !used.has(i) && can(i) && !isCommandWord(w) && w.skel === label);
+          if (at < 0) return null;
+          used.add(at);
+        }
+        return { p: n.p, used };
+      })
+      .filter((f): f is { p: PersonEntry; used: Set<number> } => !!f && f.used.size > 0);
+    const longest = Math.max(0, ...full.map((f) => f.used.size));
+    const fullWinners = full.filter((f) => f.used.size === longest);
+    const fullWords = new Set(fullWinners.flatMap((f) => [...f.used]));
+
+    const kinds: Kind[] = ws.map((w, i) => {
+      if (w.mixed) return 'other';
+      if (w.digits) return 'number';
+      if (fullWords.has(i)) return 'person';
+      if (isFillerWord(w)) return 'filler';
+      if (isCommandWord(w)) return 'command';
+      const m = months[i];
+      const mConf = m ? m.confidence : 0;
+      // A word that IS a number word is never a name («διακόσια» → «Λιάκος»); a near miss is
+      // one only when nothing else fits it better.
+      if (numberConf[i] === 1 || (numberConf[i] > 0 && numberConf[i] >= Math.max(personConf[i], mConf)))
+        return 'numberWord';
+      if (m && m.confidence > personConf[i]) return m.tie ? 'monthTie' : 'month';
+      if (personConf[i] >= PERSON_FLOOR) return 'person';
+      return 'other';
+    });
+    if (fullWinners.length) {
+      return { kinds, ranked: fullWinners.map((f) => ({ ...f, count: f.used.size, conf: 1 })) };
+    }
+    // else the tenant whose name words the message holds the most of
+    const nameWords = ws.map((_, i) => i).filter((i) => kinds[i] === 'person');
+    const ranked = names
+      .map((n) => {
+        const used = new Set<number>();
+        let sum = 0;
+        for (const label of n.labels) {
+          let best = 0;
+          let at = -1;
+          for (const i of nameWords) {
+            if (used.has(i)) continue;
+            const c = wordConfidence(ws[i].skel, label);
+            if (c > best) {
+              best = c;
+              at = i;
+            }
+          }
+          if (best >= PERSON_FLOOR) {
+            used.add(at);
+            sum += best;
+          }
+        }
+        return { p: n.p, count: used.size, conf: used.size ? sum / used.size : 0, used };
+      })
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count || b.conf - a.conf);
+    return { kinds, ranked };
+  };
+  let pass = readPeople(false);
+  if (!pass.ranked.length && !(opts.monthFirst && ws.length === 1)) {
+    const second = readPeople(true);
+    if (second.ranked.length) pass = second;
+  }
+  const kinds = pass.kinds;
+
+  // ── person: a full name, else the most name words; a tie is asked ──
+  let personWords: number[] = [];
+  let winners: PersonEntry[] = [];
+  if (pass.ranked.length) {
+    const top = pass.ranked[0];
+    const tied = pass.ranked.filter(
+      (r) => r.p.id !== top.p.id && r.count === top.count && top.conf - r.conf < 0.02
+    );
+    if (!tied.length) {
+      out.person = { id: top.p.id, name: top.p.name, confidence: +top.conf.toFixed(3) };
+      personWords = [...top.used];
+      winners = [top.p];
+    } else {
+      // A tie is asked, never guessed: the question lists them (numbered).
+      const all = [top, ...tied];
+      out.candidates = all.map((r) => r.p).sort((a, b) => a.name.localeCompare(b.name, 'el'));
+      personWords = all.flatMap((r) => [...r.used]);
+      winners = all.map((r) => r.p);
+    }
   }
 
   // MONTH by modality, same rule as the amount: when the container was asked
   // for a month (utt.voiceMonth present), ITS verdict is the only source — the
   // refuter demonstrated a refused verdict (accept=false on Ιούνιος/Ιούλιος-
   // ambiguous audio) being bypassed by fuzzy-matching the very transcript the
-  // LR guard had refused. Transcript matching remains correct for text and for
+  // LR guard had refused. Word matching remains correct for text and for
   // command-mode voice (no voiceMonth), where no verdict exists.
-  let month: ReturnType<typeof matchMonth> = null;
+  const monthWords = ws.map((_, i) => i).filter((i) => kinds[i] === 'month' || kinds[i] === 'monthTie');
   if (utt.voiceMonth !== undefined) {
-    if (utt.voiceMonth.accept && utt.voiceMonth.value != null) {
-      out.month = utt.voiceMonth.value;
-    }
+    if (utt.voiceMonth.accept && utt.voiceMonth.value != null) out.month = utt.voiceMonth.value;
   } else {
-    month = matchMonth(utt.text);
-    if (month) out.month = month.value;
+    const values = new Set(monthWords.map((i) => months[i]!.value));
+    const tie = monthWords.some((i) => kinds[i] === 'monthTie');
+    // Two months, or one equidistant typo: ask, never guess.
+    if (values.size === 1 && !tie) out.month = [...values][0];
   }
 
-  // Amount: the modality decides the parser. Voice amounts are only trusted
-  // through the container's grammar+LR verdict; typed digits are unambiguous.
+  // ── year: a year candidate beside the month word (nothing between them but «του»,
+  // «τον», «το», «για τον», «για το»); of two, the one AFTER the month ──
+  const isMonthAt = (j: number) => kinds[j] === 'month';
+  const besideMonth = (i: number, step: number): boolean =>
+    isMonthAt(i + step) ||
+    YEAR_GAPS.some((gap) => {
+      const seq = step > 0 ? gap : [...gap].reverse();
+      return seq.every((g, k) => ws[i + step * (k + 1)]?.fold === g) && isMonthAt(i + step * (seq.length + 1));
+    });
+  const numbers = ws.map((_, i) => i).filter((i) => kinds[i] === 'number');
+  const after = numbers.find((i) => isYearCandidate(ws[i], now) && besideMonth(i, -1));
+  const before = numbers.find((i) => isYearCandidate(ws[i], now) && besideMonth(i, 1));
+  const yearAt = after ?? before;
+  if (out.month) {
+    out.year = yearAt !== undefined ? Number(ws[yearAt].raw) : yearOfMonth(out.month, now);
+  }
+
+  // Amount: the modality decides the parser. Voice amounts are only trusted through the
+  // container's grammar+LR verdict; typed digits are unambiguous once the year and the day
+  // are set apart (T5): (a) a number with «€»/«ευρώ» is the amount, never a year; (b) else
+  // the year beside the month is dropped, and every other year candidate when a year was
+  // read or another number remains; a day (1..31 directly before the month) is dropped when
+  // another number remains; (c) exactly one number left is the amount — none or several,
+  // the bot asks.
   if (utt.source === 'voice') {
     if (utt.voiceAmount?.accept && utt.voiceAmount.value != null) {
       out.amount = { value: utt.voiceAmount.value, source: 'voice' };
     }
   } else {
-    const a = parseAmountText(utt.text);
-    // A date number CAN be misread as the amount («για τον Αύγουστο 2026» →
-    // €2026), but the two guards that tried to veto it (plausible-year, or a
-    // number adjacent to the month word) each dropped LEGITIMATE amounts:
-    // «30 Αύγουστος» is €30 in August, and a €2000 rent is a real Athens figure.
-    // The demonstrated HARM was a date number OVERWRITING an already-correct
-    // amount — and that is handled where it belongs, by the fill-if-empty rule
-    // in advance() (a filled amount is never clobbered by pass-2 absorption).
-    // A stray date-as-amount on an OTHERWISE-empty slot surfaces in the confirm
-    // text, which the human rejects; in shadow mode that is the backstop, and
-    // vetoing real amounts to pre-empt it is the worse trade.
+    const marked = numbers.filter((i) => ws[i].currency);
+    let left = marked;
+    if (!marked.length) {
+      left = numbers.filter((i) => i !== yearAt);
+      const yearLike = (i: number) => isYearCandidate(ws[i], now);
+      if (yearAt !== undefined || left.some((i) => !yearLike(i))) left = left.filter((i) => !yearLike(i));
+      const dayNumber = (i: number) => /^\d{1,2}$/.test(ws[i].raw) && +ws[i].raw >= 1 && +ws[i].raw <= 31;
+      // (W7) before a GENITIVE month («15 Μαΐου», «15 του Αυγούστου»: how a date is written)
+      // it is a day, always
+      const genitiveAt = (j: number) => isMonthAt(j) && !!months[j]?.genitive;
+      const dateDay = (i: number) =>
+        dayNumber(i) && (genitiveAt(i + 1) || (ws[i + 1]?.fold === 'του' && genitiveAt(i + 2)));
+      left = left.filter((i) => !dateDay(i));
+      const isDay = (i: number) => dayNumber(i) && isMonthAt(i + 1);
+      if (left.some((i) => !isDay(i))) left = left.filter((i) => !isDay(i));
+    }
+    const a = parseAmountText(left.map((i) => ws[i].raw).join(' '));
     if (a) out.amount = { value: a.value, source: 'text' };
   }
+
+  // ── the bare «Χ 300 Αύγουστος»: nothing but a person, an amount and a month ──
+  // The person must be named by a word that IS NOT a month form or a number word (a name
+  // that only resembles one — «Ιουλία», «Μαρτίνος» — is a name). In a RECOGNISER's text
+  // the word must also be a tenant's name word exactly (skeleton distance 0): a garbled
+  // number word («ΔΙΑΚΟΣ») must not name a tenant (ΛΙΑΚΟΣ); typing errors stay allowed.
+  // (W10) In a recogniser's text the exact word must be one of the WINNING tenant's (of
+  // every tied one): another tenant's exact word does not name this one.
+  const nameWords = new Map(names.map((n) => [n.p.id, n.all]));
+  const named = personWords.some(
+    (i) =>
+      !exact[i] &&
+      (utt.source !== 'voice' || winners.every((w) => nameWords.get(w.id)!.includes(ws[i].skel)))
+  );
+  const amountSaid = !!out.amount || kinds.includes('numberWord');
+  out.bare =
+    !intent &&
+    ws.length > 0 &&
+    kinds.every((k) => k !== 'other' && k !== 'command') &&
+    (!!out.person || !!out.candidates) &&
+    named &&
+    amountSaid;
+
+  // ── T2: an everyday form is a command only with a person and an amount, and with no
+  // negation before the verb, no question and no word of a bill ──
+  const verbAt = ws.findIndex((w) => {
+    const hit = intentOfWord(w);
+    return !!hit && hit.value === 'rentPayment' && !fold(hit.matched).includes('νοικ');
+  });
+  const typed = utt.source === 'text';
+  // a word of the rent or common-charges families («ενοίκιο», «νοίκι», «κοινόχρηστα»)
+  const rentWord = ws.some((w) => {
+    const hit = intentOfWord(w);
+    return !!hit && (hit.value === 'commonChargesPayment' || fold(hit.matched).includes('νοικ'));
+  });
+  if (typed && !rentWord && !out.phrase && (intent || out.person || out.candidates)) {
+    // (W1) A TYPED everyday message is a command only when the bot understands EVERY word
+    // of it: a name word of the tenant it names, a number, a number word, a month, the
+    // payment word itself, a filler. One word it does not know, and it is a sentence. (The
+    // lists of T2 below are a second check.)
+    // a word that punctuation glues («Θήτα,317», «πλήρωσε—είπε») is understood only when
+    // each of its parts is (Z2)
+    const winnerLabels = names.filter((n) => winners.some((w) => w.id === n.p.id)).flatMap((n) => n.all);
+    const partUnderstood = (part: string): boolean => {
+      const [w] = words(part);
+      return (
+        !!w &&
+        !w.mixed &&
+        (w.digits ||
+          isFillerWord(w) ||
+          !!intentOfWord(w) ||
+          !!monthOfWord(w) ||
+          numberWordConfidence(w) === 1 ||
+          winnerLabels.some((l) => wordConfidence(w.skel, l) >= PERSON_FLOOR))
+      );
+    };
+    const glued = (i: number) => {
+      const parts = partsOf(ws[i].raw);
+      return parts.length > 1 && !parts.every(partUnderstood);
+    };
+    const understood = kinds.every(
+      (k, i) =>
+        !glued(i) &&
+        (k === 'number' ||
+        k === 'numberWord' ||
+        k === 'month' ||
+        k === 'monthTie' ||
+        k === 'filler' ||
+        (k === 'person' && personWords.includes(i)) ||
+        (k === 'command' && !!intentOfWord(ws[i])))
+    );
+    const ok =
+      (!!out.person || !!out.candidates) &&
+      amountSaid &&
+      understood &&
+      (!!intent || named) &&
+      !ws.some(isNegationWord) &&
+      !isQuestion(utt.text) &&
+      !ws.some(isBillWord);
+    out.everyday = ok ? 'command' : 'sentence';
+  } else if (!typed && (out.bare || (intent && !out.phrase && verbAt >= 0 && !rentWord))) {
+    const negated = ws.some((w, i) => isNegationWord(w) && (out.bare || i < verbAt));
+    const ok =
+      (!!out.person || !!out.candidates) &&
+      amountSaid &&
+      !negated &&
+      !isQuestion(utt.text) &&
+      !ws.some(isBillWord);
+    out.everyday = ok ? 'command' : 'sentence';
+  }
+  // (W3) A typed question or negated sentence is never a command, whatever its form.
+  if (typed && (isQuestion(utt.text) || partsOf(utt.text).some(isHardNegation))) out.refused = true;
   return out;
 }
+
+/** A COMMAND: a phrase, a payment word with any slot, or the bare «Χ 300 Αύγουστος». */
+export function isCommand(r: Reading): boolean {
+  if (r.refused) return false;
+  if (r.everyday) return r.everyday === 'command';
+  if (r.intent) return !!(r.phrase || r.person || r.candidates || r.amount || r.month);
+  return !!r.bare;
+}
+
+/** Cheap first test, before any tenant is read: can this text be a command at all? */
+export function couldBeCommand(text: string): boolean {
+  return (
+    !!matchIntent(text) || /\d/.test(text) || words(text).some((w: Word) => numberWordConfidence(w) === 1)
+  );
+}
+
+/**
+ * In EVERY state of an open dialogue (a missing piece, the confirmation, after «όχι»), a
+ * message that is a command AND holds a payment word (a rent or common-charges word, a long
+ * phrase, the everyday «πληρωμή» / «πλήρωσε»), TOGETHER with a person (resolved or tied)
+ * and an amount or a month, is a fresh command: it is never mixed into the open one
+ * («κοινόχρηστα Ζήτα 40» ended as «ενοίκιο, ΘΗΤΑ, 300 €»). A message without a payment word
+ * is always an answer or a correction. Except a repetition: a piece that fills an EMPTY slot
+ * is compatible; it is fresh only when the intent, the person, or a FILLED amount or month
+ * differs.
+ */
+export function startsNewCommand(
+  session: VoiceSession,
+  utt: Utterance,
+  people: PersonEntry[],
+  now: number
+): boolean {
+  if (!session.asked) return false;
+  const r = extractSlots(utt, people, now);
+  if (!r.intent || !isCommand(r) || !(r.person || r.candidates) || !(r.amount || r.month)) return false;
+  const s = session.slots;
+  if ((r.intent ?? 'rentPayment') !== s.intent) return true;
+  // the person differs: another resolved one; a tie against a resolved one; or, while the
+  // dialogue waits on a tie, one who is not among its candidates
+  if (s.person && (r.candidates || (r.person && r.person.id !== s.person.id))) return true;
+  if (!s.person && session.candidates?.length) {
+    const ids = session.candidates.map((c) => c.id);
+    if (r.person && !ids.includes(r.person.id)) return true;
+    if (r.candidates && r.candidates.some((c) => !ids.includes(c.id))) return true;
+  }
+  if (s.amount && r.amount && r.amount.value !== s.amount.value) return true;
+  if (s.month && r.month && (r.month !== s.month || r.year !== s.year)) return true;
+  return false;
+}
+
 
 export function missingSlot(s: Slots): 'person' | 'amount' | 'month' | null {
   // All three money intents need the same trio. Order = what a human asks first.
@@ -311,22 +691,22 @@ const MONTH_LABEL = [
 ];
 
 function confirmText(s: Slots): string {
-  const euros =
-    s.amount!.value % 1 === 0
-      ? `${s.amount!.value} €`
-      : `${s.amount!.value.toFixed(2).replace('.', ',')} €`;
+  // The app's money format («1.200,00 €»), and the month WITH its year.
   return (
-    `Επιβεβαιώστε: ${INTENT_LABEL[s.intent!]} — ${s.person!.name}, ${euros}, ` +
-    `${MONTH_LABEL[s.month!]}. Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ` +
+    `Επιβεβαιώστε: ${INTENT_LABEL[s.intent!]} — ${s.person!.name}, ${euro(s.amount!.value)}, ` +
+    `${MONTH_LABEL[s.month!]} ${s.year}. Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ` +
     'Δοκιμαστική λειτουργία: δεν θα καταχωρηθεί τίποτα αυτόματα.'
   );
 }
 
-function askFor(slot: 'person' | 'amount' | 'month'): Reply {
+function askFor(slot: 'person' | 'amount' | 'month', candidates?: PersonEntry[]): Reply {
   switch (slot) {
     case 'person':
       return {
-        say: 'Ποιον αφορά; Πείτε ή γράψτε το όνομα.',
+        // After a tie the question lists the tenants, numbered, one per line: «1» picks.
+        say:
+          'Ποιον αφορά; Πείτε ή γράψτε το όνομα.' +
+          (candidates || []).map((c, i) => `\n${i + 1}. ${c.name}`).join(''),
         asked: 'person',
         expectMode: 'command'
       };
@@ -344,6 +724,18 @@ function askFor(slot: 'person' | 'amount' | 'month'): Reply {
         asked: 'month',
         expectMode: 'month'
       };
+  }
+}
+
+/** Fill a slot from a reading: a month always with its year, a person ends a tie. */
+function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month', found: Reading): void {
+  if (slot === 'person') {
+    session.slots.person = found.person;
+    session.candidates = undefined;
+  } else if (slot === 'amount') session.slots.amount = found.amount;
+  else {
+    session.slots.month = found.month;
+    session.slots.year = found.year;
   }
 }
 
@@ -378,6 +770,11 @@ export function advance(
           ? utt.voiceYesNo.value
           : null
         : matchYesNo(utt.text);
+    // (Z4) A «ναι» to a confirmation Telegram did not accept validates nothing: the landlord
+    // never saw those values. The confirmation is sent again.
+    if (yn === 'yes' && session.confirmationDelivered === false) {
+      return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+    }
     if (yn === 'yes') {
       session.phase = 'done';
       session.outcome = 'validated';
@@ -399,12 +796,34 @@ export function advance(
     // to the any-slot pass rather than punishing the shortcut.
   }
 
+  // (W4) A typed message with a payment word that is NOT a command («Πληρωμή λογαριασμού
+  // Θήτα 419 ευρώ Μάιος») fills and changes nothing: the bot repeats what it waits for.
+  if (session.asked && utt.source === 'text') {
+    const probe = extractSlots(utt, people, now);
+    // any payment word, not the single intent: «ενοίκιο κοινόχρηστα …» names two (Z5)
+    const paymentWord = !!probe.intent || words(utt.text).some((w) => !!intentOfWord(w));
+    if (paymentWord && !isCommand(probe)) {
+      if (session.asked === 'confirm') {
+        return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      }
+      if (session.asked === 'whatToFix') {
+        return {
+          say: 'Δεν το κατάλαβα. Γράψτε ή πείτε το σωστό όνομα, ποσό ή μήνα.',
+          asked: 'whatToFix',
+          expectMode: 'command'
+        };
+      }
+      return askFor(session.asked, session.candidates);
+    }
+  }
+
   if (session.asked === 'whatToFix' || session.asked === 'confirm') {
-    const found = extractSlots(utt, people);
-    // A direct correction replaces exactly the slots the message carries.
+    const found = extractSlots(utt, people, now, { monthFirst: true });
+    // A direct correction replaces exactly the slots the message carries — and a word
+    // fills ONE slot (extractSlots), so «Ιούλιος» changes the month and never the tenant.
     let changed = false;
     if (found.person) {
-      session.slots.person = found.person;
+      fill(session, 'person', found);
       changed = true;
     }
     if (found.amount) {
@@ -412,7 +831,7 @@ export function advance(
       changed = true;
     }
     if (found.month) {
-      session.slots.month = found.month;
+      fill(session, 'month', found);
       changed = true;
     }
     if (found.intent && found.intent !== session.slots.intent) {
@@ -423,7 +842,7 @@ export function advance(
       const miss = missingSlot(session.slots);
       if (miss) {
         session.asked = miss;
-        return askFor(miss);
+        return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
@@ -438,14 +857,34 @@ export function advance(
   }
 
   if (session.asked === 'person' || session.asked === 'amount' || session.asked === 'month') {
-    const found = extractSlots(utt, people);
+    // After a tie the question listed the tenants: a number picks one of THEM (and is not
+    // an amount); a number beyond the list asks again.
+    // (W6) A message of numbers only, written any way («1,00», «1 €»), is a choice or
+    // nothing: plain digits inside the list pick, any other asks again.
+    const numbersOnly = /^(€\s*)?\d[\d\s.,]*\s*(€|ευρώ|ευρω|euro)?$/i;
+    if (session.asked === 'person' && session.candidates?.length && utt.source === 'text' && numbersOnly.test(utt.text.trim())) {
+      const pick = utt.text.trim().match(/^(\d+)\.?$/);
+      {
+        const chosen = pick ? session.candidates[Number(pick[1]) - 1] : undefined;
+        if (!chosen) return askFor('person', session.candidates);
+        fill(session, 'person', { person: { id: chosen.id, name: chosen.name, confidence: 1 } });
+        const miss = missingSlot(session.slots);
+        if (miss) {
+          session.asked = miss;
+          return askFor(miss);
+        }
+        session.asked = 'confirm';
+        session.phase = 'confirming';
+        return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      }
+    }
+    const found = extractSlots(utt, people, now, { monthFirst: session.asked === 'month' });
+    if (found.candidates && !session.slots.person) session.candidates = found.candidates;
     const wanted = session.asked;
     const got =
       wanted === 'person' ? found.person : wanted === 'amount' ? found.amount : found.month;
     if (got !== undefined) {
-      if (wanted === 'person') session.slots.person = found.person;
-      if (wanted === 'amount') session.slots.amount = found.amount;
-      if (wanted === 'month') session.slots.month = found.month;
+      fill(session, wanted, found);
       // ── pass 2 bonus: absorb OTHER slots the message carried — but only
       // into EMPTY slots. Overwriting a filled one turned «15 Αυγούστου»
       // (answering the month question) into amount=15, clobbering the correct
@@ -453,15 +892,15 @@ export function advance(
       // is what the όχι→correction pass is for, where replacement is the
       // user's stated intent.
       if (wanted !== 'person' && found.person && !session.slots.person)
-        session.slots.person = found.person;
+        fill(session, 'person', found);
       if (wanted !== 'amount' && found.amount && !session.slots.amount)
         session.slots.amount = found.amount;
       if (wanted !== 'month' && found.month && !session.slots.month)
-        session.slots.month = found.month;
+        fill(session, 'month', found);
       const miss = missingSlot(session.slots);
       if (miss) {
         session.asked = miss;
-        return askFor(miss);
+        return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
@@ -471,7 +910,7 @@ export function advance(
     // Same fill-if-empty rule as the pass-2 bonus, same demonstrated hazard.
     let absorbed = false;
     if (found.person && !session.slots.person) {
-      session.slots.person = found.person;
+      fill(session, 'person', found);
       absorbed = true;
     }
     if (found.amount && !session.slots.amount) {
@@ -479,14 +918,14 @@ export function advance(
       absorbed = true;
     }
     if (found.month && !session.slots.month) {
-      session.slots.month = found.month;
+      fill(session, 'month', found);
       absorbed = true;
     }
     if (absorbed) {
       const miss = missingSlot(session.slots);
       if (miss) {
         session.asked = miss;
-        return askFor(miss);
+        return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
@@ -500,32 +939,19 @@ export function advance(
           ? ' Η ηχογράφηση κόπηκε — πείτε το ξανά.'
           : ' Δεν ακούστηκε καθαρά.'
         : '';
-    return { ...askFor(wanted), say: askFor(wanted).say + why };
+    const again = askFor(wanted, session.candidates);
+    return { ...again, say: again.say + why };
   }
 
   // ── first message of the dialogue (or a fresh command mid-flight) ─────────
-  const found = extractSlots(utt, people);
-  // A BARE-NOUN intent («ενοίκιο», «κοινόχρηστα» as single words) needs a
-  // second signal. The single-word labels exist so the owner's real phrasing
-  // matches, but alone they also match chit-chat — «το ενοίκιο του μαγαζιού
-  // είναι ακριβό φέτος» opened a dialogue that then swallowed every text for
-  // ten minutes (refuter, demonstrated). A multi-word command phrase, or a
-  // bare noun accompanied by any other slot, is a command; a lone noun in a
-  // sentence is conversation.
-  const intentHit = matchIntent(utt.text);
-  const bareNounOnly =
-    intentHit !== null &&
-    !intentHit.matched.includes(' ') &&
-    !found.person &&
-    !found.amount &&
-    !found.month;
-  if (found.intent && !bareNounOnly) session.slots.intent = found.intent;
-  if (found.person) session.slots.person = found.person;
-  if (found.amount) session.slots.amount = found.amount;
-  if (found.month) session.slots.month = found.month;
-  if (!session.slots.intent) {
-    // No money intent anywhere: this machine should not have been started —
-    // the caller routes such messages to the existing bill/text handling.
+  const found = extractSlots(utt, people, now);
+  // Only a COMMAND opens a dialogue: a phrase, a payment word with another slot, or the
+  // bare «Χ 300 Αύγουστος». A lone payment word in a sentence is conversation — «το
+  // ενοίκιο του μαγαζιού είναι ακριβό φέτος» opened a dialogue that then swallowed every
+  // text for ten minutes (refuter, demonstrated). The router lets a typed non-command
+  // through to the bills lane before it gets here; a voice note always arrives.
+  if (!isCommand(found)) {
+    // No money command: the caller routes such TEXT to the existing bill/text handling.
     session.phase = 'done';
     session.outcome = 'rejected';
     return {
@@ -533,10 +959,16 @@ export function advance(
       outcome: 'rejected'
     };
   }
+  // The bare form names no payment: it is the everyday rent one.
+  session.slots.intent = found.intent ?? 'rentPayment';
+  if (found.person) fill(session, 'person', found);
+  if (found.amount) session.slots.amount = found.amount;
+  if (found.month) fill(session, 'month', found);
+  if (found.candidates) session.candidates = found.candidates;
   const miss = missingSlot(session.slots);
   if (miss) {
     session.asked = miss;
-    return askFor(miss);
+    return askFor(miss, session.candidates);
   }
   session.asked = 'confirm';
   session.phase = 'confirming';

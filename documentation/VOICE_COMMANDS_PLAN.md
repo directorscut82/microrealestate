@@ -5,6 +5,36 @@
 > operation is ever executed from this path** — `voicesession.ts` imports no manager and
 > a jest test pins that. The samples decide whether recognition is ever allowed to act.
 
+> **State 2026-12-22 (VOICE0):** still shadow mode — a finished dialogue stores a sample;
+> nothing in it records money. What the tests pin:
+> - Months are read on whole words, and each word fills one slot: a given name such as
+>   «Μαρία» is not read as March, and a corrected «Ιούλιος» changes the month, not the tenant.
+> - The month carries a year: a year said beside it («Αύγουστος 2025», «Αυγούστου του 2025»)
+>   when it lies in the organisation's year −10 to +2 (a number outside that window is an
+>   ordinary number); otherwise the organisation's current month or one of the two after it
+>   is the coming one, and any other month its most recent past one. A number with «€» or
+>   «ευρώ» is the amount; a day before a month in the genitive («15 Μαΐου») is not.
+> - «νοίκι …» is read like «ενοίκιο …». A typed «πληρωμή Χ …», «ο Χ πλήρωσε …»,
+>   «/πληρωμή …» or bare «Χ 300 Αύγουστος» is a command only when it names a tenant and an
+>   amount and the bot understands every word of it (a name word of that tenant, a number,
+>   a number word, a month, the payment word, a filler); any other word makes it an ordinary
+>   sentence for the bills lane. A typed question («;», «?») or a sentence with «δεν», «δε»,
+>   «μη», «μην» is not a command, with a rent word too. A message with a payment word that is
+>   not a command changes nothing in an open dialogue.
+> - A tenant's full stored name names him; a word that is a month form or a number word names
+>   a tenant only when no other word does. A tie is asked with a numbered list, and a message
+>   of numbers only answers just that question.
+> - In any state of an open dialogue (a missing piece, the confirmation, after «όχι»), a
+>   command with a payment word, a tenant and an amount or a month that differs from what the
+>   dialogue holds starts a new dialogue from that message; the old one is stored as
+>   abandoned. A message without a payment word is an answer or a correction.
+> - The offset is stored after every update; a message that an open dialogue or a stored
+>   sample consumed is not answered again when Telegram re-delivers it; a failed save or
+>   tenant lookup puts the dialogue back as it was before the turn.
+> - An answer is in time when its own Telegram time is within 10 minutes of the last turn;
+>   the sweep stores a dialogue as abandoned 3 minutes after that limit.
+> - The confirmation is a typed or spoken «ναι» / «όχι». An api restart loses an open dialogue.
+
 ## What is shipped
 
 | Piece | Where | What it does |
@@ -21,9 +51,9 @@ Example dialogue (synthetic names only — never real tenant data in this repo):
     Χρήστης  (γραπτό) 350
     Bot       Για ποιον μήνα;
     Χρήστης  Αύγουστος
-    Bot       Επιβεβαιώστε: καταβολή ενοικίου — ΔΟΚΙΜΗ ΚΑΠΠΑ, 350 €, Αύγουστος.
-              Απαντήστε «ναι» ή «όχι». Δοκιμαστική λειτουργία: δεν θα καταχωρηθεί
-              τίποτα αυτόματα.
+    Bot       Επιβεβαιώστε: καταβολή ενοικίου — ΔΟΚΙΜΗ ΚΑΠΠΑ, 350,00 €, Αύγουστος 2026.
+              Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). Δοκιμαστική λειτουργία: δεν θα
+              καταχωρηθεί τίποτα αυτόματα.
     Χρήστης  ναι
     Bot       Καταγράφηκε ως δείγμα επικύρωσης.
 

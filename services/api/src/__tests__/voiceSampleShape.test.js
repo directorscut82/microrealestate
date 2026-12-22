@@ -143,3 +143,48 @@ describe('decodes — the calibration scores must actually reach the database', 
     expect(out.spanSec).toBeUndefined();
   });
 });
+
+describe('the year and the consumed message ids reach the database (VOICE0 B2, A2)', () => {
+  const read = (rel) => fs.readFileSync(path.join(HERE, rel), 'utf8');
+  it('the writer persists the year and every message id the dialogue consumed', () => {
+    const scanner = read('../jobs/telegramInboxScanner.ts');
+    const fnAt = scanner.indexOf('async function _saveVoiceSample');
+    const body = scanner.slice(fnAt, scanner.indexOf('\n}', fnAt));
+    expect(body).toContain('year: s.year');
+    expect(body).toContain('telegramMessageIds: session.messageIds');
+  });
+
+  it('the schema, the index and the shared type declare both', () => {
+    const schema = read('../../../common/src/collections/inboxItem.ts');
+    const vcAt = schema.indexOf('voiceCommand: {');
+    const vcBlock = schema.slice(vcAt, schema.indexOf('notice: {', vcAt));
+    expect(vcBlock).toMatch(/\byear:\s*Number/);
+    expect(vcBlock).toMatch(/\btelegramMessageIds:\s*\[Number\]/);
+    // the replay guard looks a message up by this field
+    expect(schema).toMatch(/'voiceCommand\.telegramMessageIds':\s*1/);
+    const types = read('../../../../types/src/common/collections.ts');
+    const tAt = types.indexOf('export type InboxItemVoiceCommand');
+    const tBlock = types.slice(tAt, types.indexOf('};', tAt));
+    expect(tBlock).toMatch(/\byear\?:\s*number;/);
+    expect(tBlock).toMatch(/\btelegramMessageIds\?:\s*number\[\];/);
+  });
+
+  it('a schema shaped like the declaration keeps them', () => {
+    const Probe =
+      mongoose.models.VoiceYearProbe ||
+      mongoose.model(
+        'VoiceYearProbe',
+        new mongoose.Schema({
+          voiceCommand: {
+            type: { month: Number, year: Number, telegramMessageIds: [Number] },
+            default: null
+          }
+        })
+      );
+    const out = new Probe({
+      voiceCommand: { month: 8, year: 2026, telegramMessageIds: [101, 102] }
+    }).toObject().voiceCommand;
+    expect(out.year).toBe(2026);
+    expect(out.telegramMessageIds).toEqual([101, 102]);
+  });
+});

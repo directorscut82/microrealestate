@@ -345,8 +345,10 @@ class Pipeline:
 
         # single-utterance modes: more than one speech span answering an
         # amount question is the review's two-amounts-at-p=1.0 defect — refuse
-        # and let the bot re-ask, rather than pick one and be confidently wrong
-        if len(spans) > 1 and mode == "amount":
+        # and let the bot re-ask, rather than pick one and be confidently wrong.
+        # The same holds for a month or a yes/no: «όχι… ναι» or two months must
+        # not be decided by whichever span happens to be longer.
+        if len(spans) > 1 and mode in ("amount", "yesno", "month"):
             return _res(mode, None, None, 0.0, None, "multiple_utterances", t0)
         a, b = max(spans, key=lambda s: s[1] - s[0])
         # TRUNCATION is measured in _amount() via _truncation_margin(), NOT here

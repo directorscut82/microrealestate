@@ -4,9 +4,9 @@
  * The container serializes decodes internally, so this client's timeout is the
  * only back-pressure needed: a 15 s span decodes in ~5 s idle / ~14 s under
  * OCR contention on the J4125, so 45 s covers the worst measured case plus a
- * queued request ahead. A failure or timeout degrades to «try again» — the
- * scanner must NEVER hang its poll tick on this call (it runs on the parse
- * queue, off the tick, same as OCR).
+ * queued request ahead. A failure or timeout degrades to «try again». The call
+ * runs INLINE in the poll tick (the dialogue awaits it), unlike OCR, which has its
+ * parse queue: a slow container holds the tick for up to this timeout.
  */
 import axios from 'axios';
 import { Service } from '@microrealestate/common';

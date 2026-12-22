@@ -319,14 +319,16 @@ describe('abandonment sweep (gate-8 finding 1)', () => {
     // before TTL: nothing swept, session still active
     expect(VS.sweepAbandoned(NOW + 60_000)).toEqual([]);
     expect(VS.activeSession('r1', NOW + 60_000)).not.toBeNull();
-    // after TTL (10min): swept, stamped abandoned, and removed from memory
-    const swept = VS.sweepAbandoned(NOW + 11 * 60_000);
+    // within the sweep's grace (10 min + 3 min): an answer sent in time may still come
+    expect(VS.sweepAbandoned(NOW + 12 * 60_000)).toEqual([]);
+    // after TTL + grace (13 min): swept, stamped abandoned, and removed from memory
+    const swept = VS.sweepAbandoned(NOW + 13 * 60_000);
     expect(swept).toHaveLength(1);
     expect(swept[0].outcome).toBe('abandoned');
     expect(swept[0].realmId).toBe('r1');
-    expect(VS.activeSession('r1', NOW + 11 * 60_000)).toBeNull();
+    expect(VS.activeSession('r1', NOW + 13 * 60_000)).toBeNull();
     // idempotent: a second sweep finds nothing (already removed)
-    expect(VS.sweepAbandoned(NOW + 12 * 60_000)).toEqual([]);
+    expect(VS.sweepAbandoned(NOW + 14 * 60_000)).toEqual([]);
   });
 
   it('a COMPLETED dialogue is never swept as abandoned', () => {
@@ -339,41 +341,101 @@ describe('abandonment sweep (gate-8 finding 1)', () => {
 });
 
 describe('SHADOW MODE — no money path exists', () => {
-  it('voicesession.ts imports no money manager', () => {
-    const src = fs.readFileSync(path.join(HERE, '../managers/voicesession.ts'), 'utf8');
-    // Check IMPORT lines, not raw substrings — the file's own docstring names
-    // the managers to explain WHY it must not touch them, and a substring
-    // scan would trip on that sentence.
-    const imports = src
-      .split('\n')
-      .filter((l) => /^\s*import\b/.test(l))
-      .join('\n')
-      .toLowerCase();
-    for (const forbidden of [
-      'paymentmanager',
-      'billmanager',
-      'ownermanager',
-      'rentmanager'
-    ]) {
-      expect({ forbidden, imported: imports.includes(forbidden) }).toEqual({
-        forbidden,
-        imported: false
-      });
-    }
+  // The WHOLE source is read, not lines that start with «import»: the old filter kept only
+  // the first line of a multi-line import («import {»), so `import {\n addPayment\n} from
+  // '../managers/rentmanager.js'` passed it (census V9). Specifiers are matched, not words,
+  // so the header comment that names the managers to explain the rule does not trip it.
+  const MONEY = /(rent|bill|owner|building|inbox|accounting)manager/i;
+  const specifiers = (src) => ({
+    static: [
+      ...[...src.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)].map((m) => m[1]),
+      ...[...src.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm)].map((m) => m[1])
+    ],
+    dynamic: [...src.matchAll(/\bimport\s*\(([^)]*)\)/g)].map((m) => m[1].trim()),
+    required: [...src.matchAll(/\brequire\s*\(([^)]*)\)/g)].map((m) => m[1].trim())
+  });
+  const moneyIn = (src) => {
+    const s = specifiers(src);
+    return {
+      money: s.static.filter((x) => MONEY.test(x)),
+      dynamic: s.dynamic,
+      required: s.required
+    };
+  };
+  const read = (rel) => fs.readFileSync(path.join(HERE, rel), 'utf8');
+  const CLEAN = { money: [], dynamic: [], required: [] };
+
+  it('the guard itself catches a multi-line, a side-effect and a dynamic money import', () => {
+    const src = read('../managers/voicesession.ts');
+    expect(moneyIn("import {\n  addPayment\n} from '../managers/rentmanager.js';\n" + src).money).toEqual([
+      '../managers/rentmanager.js'
+    ]);
+    expect(moneyIn("import './ownermanager.js';\n" + src).money).toEqual(['./ownermanager.js']);
+    expect(moneyIn(src + "\nconst m = await import('./buildingmanager.js');").dynamic).toEqual([
+      "'./buildingmanager.js'"
+    ]);
+  });
+
+  it('voicesession.ts imports no money manager, statically or dynamically', () => {
+    expect(moneyIn(read('../managers/voicesession.ts'))).toEqual(CLEAN);
   });
 
   it('the handler imports no money manager either', () => {
-    const src = fs.readFileSync(
-      path.join(HERE, '../jobs/voicecommandhandler.ts'),
-      'utf8'
+    expect(moneyIn(read('../jobs/voicecommandhandler.ts'))).toEqual(CLEAN);
+  });
+
+  it('the voice dependencies the scanner builds reach no money manager', () => {
+    // The scanner itself imports billmanager for the BILLS lane (_findMatch); what is
+    // guarded is what the dialogue is handed: the wiring of _defaultDeps and the three
+    // functions it and the sweep call.
+    const src = read('../jobs/telegramInboxScanner.ts');
+    const from = (marker, end) => {
+      const at = src.indexOf(marker);
+      expect({ marker, found: at > -1 }).toEqual({ marker, found: true });
+      return src.slice(at, src.indexOf(end, at));
+    };
+    const wiring = from('handleVoiceCommand: (realm, msg) =>', '\n  };\n}');
+    const parts = [
+      wiring,
+      from('async function _peopleForRealm', '\n}\n'),
+      from('async function _saveVoiceSample', '\n}\n'),
+      from('async function _sweepAbandonedVoiceSessions', '\n}\n')
+    ];
+    for (const part of parts) {
+      expect(part).not.toMatch(MONEY);
+      expect(part).not.toMatch(/\bimport\s*\(|\brequire\s*\(/);
+      // a manager reached through an alias imported at the top of the file
+      expect(part).not.toMatch(/_findMatch|resolveBillTarget/);
+    }
+    // A name of the wiring may be a RENAMED import (`import { x as _recognizeVoice }`):
+    // every identifier the parts use that the file imports must come from no money manager.
+    const imported = new Map();
+    for (const m of src.matchAll(/^import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/gm)) {
+      for (const part of m[1].split(',')) {
+        const alias = part.trim().split(/\s+as\s+/).pop();
+        if (alias) imported.set(alias, m[2]);
+      }
+    }
+    for (const m of src.matchAll(/^import\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['"]([^'"]+)['"]/gm)) {
+      imported.set(m[1], m[2]);
+    }
+    const reached = [...imported].filter(([alias]) =>
+      parts.some((part) => new RegExp(`\\b${alias}\\b`).test(part))
     );
-    const imports = src
-      .split('\n')
-      .filter((l) => /^\s*import\b/.test(l))
-      .join('\n');
-    expect(/paymentmanager|billmanager|ownermanager|rentmanager/i.test(imports)).toBe(
-      false
-    );
+    expect(reached.length).toBeGreaterThan(3); // guard the guard: the wiring's imports were read
+    expect(reached.filter(([, from]) => MONEY.test(from))).toEqual([]);
+    // The dialogue is handed exactly these; a new one (a «record payment») fails here.
+    const keys = [...wiring.matchAll(/^ {8}(\w+):/gm)].map((m) => m[1]);
+    expect(keys).toEqual([
+      'now',
+      'newId',
+      'downloadFileById',
+      'recognize',
+      'peopleForRealm',
+      'sendReply',
+      'saveSample',
+      'sampleExists'
+    ]);
   });
 
   it('a validated dialogue produces a SAMPLE object, never a payment call', () => {

@@ -193,6 +193,49 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     expect(state.offsets['realm-1']).toBe(42);
   });
 
+  it('VOICE0 A2: stores the offset after EVERY update of a batch, not once at the end', async () => {
+    const { deps, state } = makeDeps({
+      updates: [photoMsg(42, 1001), photoMsg(43, 1002), textMsg(44, 1003)]
+    });
+    await scanTelegramInbox(deps);
+    await _awaitParseQueue();
+    expect(state.setOffsetCalls.map((c) => c.lastUpdateId)).toEqual([42, 43, 44]);
+  });
+
+  it('VOICE0 B3: the bill total in the outcome is printed in the app money format', async () => {
+    // An invented total of this test's own (the file's default fixture is left alone).
+    const { deps, state } = makeDeps({
+      updates: [photoMsg(42, 1001)],
+      parseResult: {
+        success: true,
+        bill: {
+          provider: 'deh',
+          billingId: '9 99900000-01 1',
+          billingIdNormalized: '999000000011',
+          totalAmount: 1250.5,
+          periodStart: new Date('2026-02-25'),
+          periodEnd: new Date('2026-03-23')
+        }
+      }
+    });
+    await scanTelegramInbox(deps);
+    await _awaitParseQueue();
+    expect(state.edits[0].text).toBe(
+      'Ελήφθη ο λογαριασμός (1.250,50\u00a0€) — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.'
+    );
+  });
+
+  it('VOICE0 B6: a text it cannot use is answered with how to give a command and how to send a bill', async () => {
+    const { deps, state } = makeDeps({
+      updates: [{ update_id: 42, message: { message_id: 1001, chat: { id: 111 }, text: 'καλημέρα' } }]
+    });
+    deps.handleVoiceCommand = async () => false; // the dialogue did not take it
+    await scanTelegramInbox(deps);
+    expect(state.replies.map((r) => r.text)).toEqual([
+      'Έλαβα το μήνυμα, αλλά δεν αναγνώρισα εντολή. Για καταβολή ενοικίου γράψτε ή πείτε π.χ. «ενοίκιο Βήτας 350 Αύγουστος». ' +
+        'Για λογαριασμό, στείλτε τον ως ΑΡΧΕΙΟ ή φωτογραφία.'
+    ]);
+  });
   it('skips text-only messages but advances the offset', async () => {
     const { deps, state } = makeDeps({ updates: [textMsg(42, 1001)] });
     const r = await scanTelegramInbox(deps);

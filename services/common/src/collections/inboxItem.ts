@@ -74,11 +74,14 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       amount: Number,
       amountSource: String, // 'voice' | 'text'
       month: Number, // 1..12
+      year: Number, // the year of that month (said beside it, or from the organisation's month)
       // The whole dialogue, for the validation dataset: what was said/typed,
       // in order. Audio itself stays in Telegram (file_id reference) — no
       // voice bytes anywhere near this public repo's backups.
       transcript: [{ text: String, source: String }],
       telegramFileIds: [String],
+      // Every Telegram message the dialogue consumed: a re-delivered one is swallowed.
+      telegramMessageIds: [Number],
       // One row per recognizer call — the calibration dataset. The human
       // outcome labels these raw scores; the threshold work (frame-normalized
       // LR, Platt-style calibration) runs over exactly these fields. Without
@@ -268,6 +271,12 @@ InboxItemSchema.index(
     unique: true,
     partialFilterExpression: { telegramMessageId: { $type: 'number' } }
   }
+);
+// Voice replay guard: a message Telegram delivers again is looked up among the messages
+// a stored dialogue consumed. Not unique — only voiceCommand rows carry the field.
+InboxItemSchema.index(
+  { realmId: 1, 'voiceCommand.telegramMessageIds': 1 },
+  { partialFilterExpression: { kind: 'voiceCommand' } }
 );
 // Notice dedup: a daily scanner window that already produced its notice hits
 // E11000 instead of duplicating — dismissed/confirmed notices keep their key,

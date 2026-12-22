@@ -13,6 +13,24 @@ print(r)
 assert r["value"] == 255, f"expected 255, got {r['value']}"
 assert r["p"] > 0.5, f"low posterior {r['p']}"
 
+# --- two speech spans: refused in every single-answer mode ---------------------
+# Built at run time from the same clip (no new audio file): the clip, a second of
+# silence, the clip again. The VAD closes a span after 180 ms of silence, so this
+# is two utterances; a month or a yes/no must not be decided by the longer one.
+import io, wave
+with wave.open(io.BytesIO(data), "rb") as w:
+    params, frames = w.getparams(), w.readframes(w.getnframes())
+silence = b"\x00" * (params.sampwidth * params.nchannels * params.framerate)
+out = io.BytesIO()
+with wave.open(out, "wb") as w:
+    w.setparams(params)
+    w.writeframes(frames + silence + frames)
+for mode in ("amount", "yesno", "month"):
+    r2 = p.recognize(out.getvalue(), mode)
+    print(mode, r2["reason"], r2["accept"])
+    assert r2["reason"] == "multiple_utterances", f"{mode}: two spans not refused: {r2}"
+    assert not r2["accept"], f"{mode}: two spans accepted"
+
 # --- the prefix-terminating Viterbi, on synthetic logits ---------------------
 # Guards the one primitive that has no equivalent elsewhere in the file. The
 # invariants are exact, not statistical, so this cannot become a flaky assert:

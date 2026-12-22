@@ -272,6 +272,14 @@ describe('what the router claims', () => {
     ).rejects.toThrow('mongo down');
     // and the «Καταγράφηκε» success line was NEVER sent
     expect(sent.slice(before).some((t) => /Καταγράφηκε/.test(t))).toBe(false);
+    // VOICE0 A1: the retry finds the dialogue still at its confirmation and stores it.
+    const saved = [];
+    deps.saveSample = async (s) => {
+      saved.push(s);
+    };
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
+    expect(saved.map((s) => s.outcome)).toEqual(['validated']);
+    expect(sent.at(-1)).toMatch(/Καταγράφηκε/);
   });
 });
 
@@ -324,16 +332,18 @@ describe('re-delivery idempotency (gate-8 finding 2)', () => {
     expect(saved).toHaveLength(1); // no phantom second validated sample
   });
 
-  it('a re-delivered terminal TEXT «ναι» falls through (not a command, no phantom)', async () => {
-    // The text path is safe for a different reason: «ναι» alone is not a money
-    // intent, so with no session it returns false at routing — no fresh
-    // dialogue, no phantom sample — before the dedup is even needed.
-    const { deps, saved } = makeDeps();
+  it('a re-delivered terminal TEXT «ναι» is swallowed: claimed, no reply, no phantom (VOICE0 A2)', async () => {
+    // It used to fall through to the bills lane, whose text reply told the landlord the
+    // bot takes no payments. A message a finished dialogue consumed is now recognised by
+    // its id among the stored samples and ignored.
+    const { deps, saved, sent } = makeDeps();
     await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
     await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
+    const before = sent.length;
     const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
-    expect(claimed).toBe(false);
+    expect(claimed).toBe(true);
+    expect(sent.length).toBe(before);
     expect(saved).toHaveLength(1);
   });
 });

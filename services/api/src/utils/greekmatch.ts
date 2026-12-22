@@ -230,14 +230,18 @@ export function findBest<T>(
 
 export type MoneyIntent = 'rentPayment' | 'commonChargesPayment' | 'ownerPayment';
 
+// The command PHRASES, matched as approximate substrings of the whole message (ASR
+// spacing drifts inside a phrase). A single word that names a payment is matched as a
+// whole word instead (INTENT_WORDS below): as a substring, «ενοίκιο» was found inside
+// unrelated longer words.
 const INTENTS: { value: MoneyIntent; labels: string[] }[] = [
   {
     value: 'rentPayment',
-    labels: ['καταβολή ενοικίου', 'πληρωμή ενοικίου', 'ενοίκιο', 'πλήρωσε το ενοίκιο']
+    labels: ['καταβολή ενοικίου', 'πληρωμή ενοικίου', 'πλήρωσε το ενοίκιο']
   },
   {
     value: 'commonChargesPayment',
-    labels: ['πληρωμή κοινοχρήστων', 'κοινόχρηστα', 'καταβολή κοινοχρήστων']
+    labels: ['πληρωμή κοινοχρήστων', 'καταβολή κοινοχρήστων']
   },
   {
     value: 'ownerPayment',
@@ -245,10 +249,306 @@ const INTENTS: { value: MoneyIntent; labels: string[] }[] = [
   }
 ];
 
-export function matchIntent(utterance: string): Match<MoneyIntent> | null {
-  // Intents are long, distinctive phrases; a slightly higher floor keeps a
-  // stray «πληρωμή» in an unrelated sentence from starting a money dialogue.
-  return findBest(utterance, INTENTS, 0.72);
+// One word that names a payment by itself. A bare «πληρωμή» / «πλήρωσε» is a RENT payment
+// (the landlord's everyday «πληρωμή Χ 300 Μάιος», «ο Χ πλήρωσε 300»).
+const INTENT_WORDS: { value: MoneyIntent; forms: string[] }[] = [
+  {
+    value: 'rentPayment',
+    forms: [
+      'ενοίκιο',
+      'ενοικίου',
+      'ενοίκια',
+      'νοίκι',
+      'νοίκια',
+      'νοικιού',
+      'πληρωμή',
+      'πληρωμής',
+      'πλήρωσε',
+      'πλήρωσαν',
+      'πλήρωσα'
+    ]
+  },
+  { value: 'commonChargesPayment', forms: ['κοινόχρηστα', 'κοινοχρήστων'] }
+];
+// The other words of the command phrases: never a name, never a month.
+const COMMAND_WORDS = ['καταβολή', 'καταβολής', 'ιδιοκτήτη', 'ιδιοκτήτης', 'απόδοση'];
+// What may stand between the words of «Χ 300 για τον Αύγουστο» without making it a sentence.
+const FILLER_WORDS = [
+  'ο',
+  'η',
+  'το',
+  'τον',
+  'την',
+  'τη',
+  'του',
+  'της',
+  'τα',
+  'οι',
+  'για',
+  'στον',
+  'στην',
+  'στο',
+  'σε',
+  'ευρώ',
+  'euro',
+  'eur'
+];
+// What keeps an everyday form («ο Χ πλήρωσε 300», «πληρωμή Χ 300», the bare «Χ 300 Μάιος»)
+// from being a payment command: a negation, or a word of a bill or a utility.
+const NEGATION_WORDS = ['δεν', 'δε', 'μη', 'μην', 'όχι'];
+const BILL_WORD_PREFIXES = ['λογαριασμ', 'ρευμα', 'δεη', 'ευδαπ', 'νερο', 'νερου', 'τηλεφων', 'ιντερνετ'];
+const BILL_WORDS_LATIN = ['nova', 'deh', 'eydap', 'internet'];
+// The currency words that mark a number as an amount.
+const CURRENCY_WORDS = ['ευρώ', 'euro', 'eur'];
+
+/** One word of a message, without the punctuation around it. */
+export interface Word {
+  raw: string;
+  fold: string;
+  skel: string;
+  /** Holds a digit: an amount, a year, a date — never a name or a month. */
+  digits: boolean;
+  /** A number written with «€» (before or after) or followed by «ευρώ»: an amount. */
+  currency: boolean;
+  /** Digits AND letters in one word («427wifi»): not a number, not understood (Z1). */
+  mixed: boolean;
+}
+
+/** A number written as one: digits with their separators («1.200,50», «15/5»). */
+export const WRITTEN_NUMBER = /^\d[\d.,/]*$/;
+
+export function words(utterance: string): Word[] {
+  const out: Word[] = [];
+  let markNext = false;
+  let afterPunctuation = false;
+  for (const token of utterance.replace(/\u00a0/g, ' ').split(/\s+/)) {
+    let raw = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    // «317ευρώ»: the currency word glued to the number
+    const glued = raw.match(/^(\d[\d.,]*)(ευρώ|ευρω|euro|eur)$/i);
+    if (glued) raw = glued[1];
+    const mark = token.includes('€') || !!glued;
+    const last = out[out.length - 1];
+    if (!raw) {
+      // a lone «€» marks the number directly before it, unless punctuation stands
+      // between them («2025, € 317»): then the number after it
+      if (mark && last?.digits && !afterPunctuation) last.currency = true;
+      else if (mark) markNext = true;
+      continue;
+    }
+    afterPunctuation = /[^\p{L}\p{N}€]$/u.test(token);
+    const w: Word = {
+      raw,
+      fold: fold(greeklishToGreek(raw)),
+      skel: skeleton(raw),
+      digits: WRITTEN_NUMBER.test(raw),
+      currency: false,
+      mixed: /\d/.test(raw) && !WRITTEN_NUMBER.test(raw)
+    };
+    w.currency = w.digits && (mark || markNext);
+    markNext = false;
+    if (last?.digits && CURRENCY_WORDS.some((c) => w.fold === fold(c))) last.currency = true;
+    out.push(w);
+  }
+  return out;
+}
+
+/** A whole word against a whole label: 1 − edit distance / the longer of the two. */
+export function wordConfidence(a: string, b: string): number {
+  if (!a || !b) return 0;
+  return 1 - levenshtein(a, b) / Math.max(a.length, b.length);
+}
+
+/**
+ * The label ONE word names, with findBest's tie rule (another value within EPSILON →
+ * `tie`). The word is compared WHOLE: no window of a longer word can match, which is how
+ * «Μαρία» used to read as «Μάρτη».
+ */
+function bestOfWord<T>(
+  skel: string,
+  vocab: { value: T; labels: string[] }[],
+  floor: number
+): { value: T; confidence: number; matched: string; tie: boolean } | null {
+  let best: { value: T; confidence: number; matched: string } | null = null;
+  let rival = -Infinity;
+  for (const entry of vocab) {
+    for (const label of entry.labels) {
+      const conf = wordConfidence(skel, label);
+      if (conf < floor) continue;
+      if (!best) best = { value: entry.value, confidence: conf, matched: label };
+      else if (entry.value === best.value) {
+        if (conf > best.confidence) best = { value: entry.value, confidence: conf, matched: label };
+      } else if (conf > best.confidence) {
+        rival = Math.max(rival, best.confidence);
+        best = { value: entry.value, confidence: conf, matched: label };
+      } else rival = Math.max(rival, conf);
+    }
+  }
+  if (!best) return null;
+  return { ...best, tie: best.confidence - rival < 0.02 };
+}
+
+const formMatches = (w: Word, form: string): boolean => {
+  if (w.fold === fold(form)) return true;
+  // One slip is tolerated only in a long word: a short one («νοίκι») has the skeleton of
+  // a given name («Νίκη»).
+  const s = skeleton(form);
+  return s.length >= 6 && wordConfidence(w.skel, s) >= 0.8;
+};
+
+/** The payment a single word names («ενοίκιο», «νοίκι», «πληρωμή», «πλήρωσε»…), or null. */
+export function intentOfWord(w: Word): Match<MoneyIntent> | null {
+  if (w.digits || w.mixed) return null;
+  for (const entry of INTENT_WORDS) {
+    const form = entry.forms.find((f) => formMatches(w, f));
+    if (form) return { value: entry.value, confidence: 1, matched: form };
+  }
+  return null;
+}
+
+/** A word of a payment command: never read as a name or a month. */
+export function isCommandWord(w: Word): boolean {
+  return !!intentOfWord(w) || COMMAND_WORDS.some((f) => formMatches(w, f));
+}
+
+export function isFillerWord(w: Word): boolean {
+  return FILLER_WORDS.some((f) => w.fold === fold(f));
+}
+
+export function isNegationWord(w: Word): boolean {
+  return NEGATION_WORDS.some((f) => w.fold === fold(f));
+}
+
+/** «λογαριασμός», «ρεύμα», «ΔΕΗ», «ΕΥΔΑΠ», «νερό», «τηλέφωνο», «NOVA», «ίντερνετ»… */
+export function isBillWord(w: Word): boolean {
+  return (
+    BILL_WORD_PREFIXES.some((p) => w.fold.startsWith(p)) ||
+    BILL_WORDS_LATIN.includes(w.raw.toLowerCase())
+  );
+}
+
+/** A question: «;» (also the Greek question mark) or «?». */
+export function isQuestion(utterance: string): boolean {
+  return /[;?\u037e]/.test(utterance);
+}
+
+/**
+ * A command phrase in a TYPED message: each of its words stands in the message as a word,
+ * in the phrase's order, with nothing but filler words between them. (The window match of
+ * the whole text read «Ο Θήτα δεν πλήρωσε 317 τον Μάιο» as «πλήρωσε το ενοίκιο».)
+ */
+function phraseOfWords(ws: Word[]): Match<MoneyIntent> | null {
+  for (const entry of INTENTS) {
+    for (const label of entry.labels) {
+      const parts = label.split(' ').filter((p) => !FILLER_WORDS.some((f) => fold(f) === fold(p)));
+      for (let start = 0; start < ws.length; start++) {
+        let at = start;
+        let ok = true;
+        for (let k = 0; k < parts.length && ok; k++) {
+          if (k > 0) while (at < ws.length && isFillerWord(ws[at])) at++;
+          ok = at < ws.length && formMatches(ws[at], parts[k]);
+          at++;
+        }
+        if (ok) return { value: entry.value, confidence: 1, matched: label };
+      }
+    }
+  }
+  return null;
+}
+
+export function matchIntent(
+  utterance: string,
+  source: 'text' | 'voice' = 'text'
+): Match<MoneyIntent> | null {
+  // Typed: the phrase on its words. A recogniser's text: an approximate substring of the
+  // whole text (its spacing drifts inside a phrase), with a slightly higher floor so a
+  // stray «πληρωμή» in an unrelated sentence does not start a money dialogue.
+  const phrase = source === 'voice' ? findBest(utterance, INTENTS, 0.72) : phraseOfWords(words(utterance));
+  if (phrase) return phrase;
+  const hits = words(utterance)
+    .map(intentOfWord)
+    .filter((h): h is Match<MoneyIntent> => !!h);
+  // Two different payments named in one message is no command.
+  if (!hits.length || new Set(hits.map((h) => h.value)).size > 1) return null;
+  return hits[0];
+}
+
+// Greek number WORDS: only to RECOGNISE that a word is one (a spoken amount, a spoken
+// year), never to compute a value — an amount in words is read only by the voiceasr
+// container's grammar (see parseAmountText for why there is no word parser here).
+export const NUMBER_WORDS = [
+  'ένα',
+  'μία',
+  'μια',
+  'δύο',
+  'δυο',
+  'τρία',
+  'τρεις',
+  'τέσσερα',
+  'τέσσερις',
+  'πέντε',
+  'έξι',
+  'επτά',
+  'εφτά',
+  'οκτώ',
+  'οχτώ',
+  'εννέα',
+  'εννιά',
+  'δέκα',
+  'έντεκα',
+  'ένδεκα',
+  'δώδεκα',
+  'δεκατρία',
+  'δεκατέσσερα',
+  'δεκαπέντε',
+  'δεκαέξι',
+  'δεκαεπτά',
+  'δεκαεφτά',
+  'δεκαοκτώ',
+  'δεκαοχτώ',
+  'δεκαεννέα',
+  'δεκαεννιά',
+  'είκοσι',
+  'τριάντα',
+  'σαράντα',
+  'πενήντα',
+  'εξήντα',
+  'εβδομήντα',
+  'ογδόντα',
+  'ενενήντα',
+  'εκατό',
+  'εκατόν',
+  'διακόσια',
+  'διακόσιες',
+  'τριακόσια',
+  'τετρακόσια',
+  'πεντακόσια',
+  'εξακόσια',
+  'επτακόσια',
+  'εφτακόσια',
+  'οκτακόσια',
+  'οχτακόσια',
+  'εννιακόσια',
+  'εννεακόσια',
+  'χίλια',
+  'χιλιάδες',
+  'χιλιάδα'
+];
+const NUMBER_SKELETONS = NUMBER_WORDS.map(skeleton);
+const NUMBER_FOLDS = NUMBER_WORDS.map(fold);
+
+/**
+ * How surely a word is a number word: 1 for one of the list (by skeleton, so the
+ * recogniser's homophones count), the word confidence for a near miss of a LONG one
+ * («ΔΙΑΚΟΣ» for «διακόσια»), 0 otherwise.
+ */
+export function numberWordConfidence(w: Word): number {
+  if (w.digits || w.mixed || !w.skel) return 0;
+  let best = 0;
+  for (const s of NUMBER_SKELETONS) {
+    if (s === w.skel) return 1;
+    if (s.length >= 6) best = Math.max(best, wordConfidence(w.skel, s));
+  }
+  return best >= 0.75 ? best : 0;
 }
 
 // NOTE: services/voiceasr/src/pipeline.py carries the SAME month table for the
@@ -268,14 +568,47 @@ const MONTHS: { value: number; labels: string[] }[] = [
   { value: 11, labels: ['Νοέμβριος', 'Νοεμβρίου', 'Νοέμβρης', 'Νοέμβρη'] },
   { value: 12, labels: ['Δεκέμβριος', 'Δεκεμβρίου', 'Δεκέμβρης', 'Δεκέμβρη'] }
 ];
+// Every month form as it is written (and its accusative, «Αύγουστο»), folded.
+const MONTH_FOLDS = MONTHS.flatMap((m) => m.labels.flatMap((l) => [fold(l), fold(l).replace(/σ$/, '')]));
 
-export function matchMonth(utterance: string): Match<number> | null {
+/**
+ * The word IS a month form or a number word, exactly after folding — not one that only
+ * resembles one (the given name «Ιουλία», the surname «Μαρτίνος» are names).
+ */
+export function isMonthOrNumberWord(w: Word): boolean {
+  return MONTH_FOLDS.includes(w.fold) || NUMBER_FOLDS.includes(w.fold);
+}
+
+const MONTH_SKELETONS = MONTHS.map((m) => ({
+  value: m.value,
+  labels: m.labels.map(skeleton)
+}));
+
+/** The month ONE whole word names (`tie` when two months are equally near), or null. */
+export function monthOfWord(
+  w: Word
+): { value: number; confidence: number; tie: boolean; genitive: boolean } | null {
+  if (w.digits || w.mixed) return null;
   // Months are short; June/July («Ιούνιος»/«Ιούλιος») differ by one skeleton
   // character, so the floor must be strict enough that a typo in one cannot
   // fall into the other. 0.75 on a 5-6 char skeleton allows one edit — and
   // one edit keeps iunios/iulios DISTINCT (they differ in exactly one char, so
   // the true month always scores strictly higher).
-  return findBest(utterance, MONTHS, 0.75);
+  const m = bestOfWord(w.skel, MONTH_SKELETONS, 0.75);
+  // «Μαΐου», «Αυγούστου»: the case a date is written in
+  return m && { ...m, genitive: /ου$/.test(w.fold) };
+}
+
+/** The month a message names, word by word; two months, or an equidistant typo → null. */
+export function matchMonth(utterance: string): Match<number> | null {
+  let found: { value: number; confidence: number } | null = null;
+  for (const w of words(utterance)) {
+    const m = monthOfWord(w);
+    if (!m) continue;
+    if (m.tie || (found && found.value !== m.value)) return null;
+    if (!found || m.confidence > found.confidence) found = m;
+  }
+  return found ? { value: found.value, confidence: +found.confidence.toFixed(3), matched: '' } : null;
 }
 
 export function matchYesNo(utterance: string): 'yes' | 'no' | null {

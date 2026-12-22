@@ -826,8 +826,10 @@ export namespace CollectionTypes {
     amount?: number;
     amountSource?: 'voice' | 'text';
     month?: number;
+    year?: number;
     transcript?: { text: string; source: string }[];
     telegramFileIds?: string[];
+    telegramMessageIds?: number[];
     // One row per recognizer call — the raw scores the human outcome labels.
     decodes?: {
       mode: 'command' | 'amount' | 'yesno' | 'month';

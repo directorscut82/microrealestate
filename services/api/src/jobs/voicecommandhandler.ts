@@ -8,7 +8,8 @@
  *   · an ACTIVE dialogue exists for this realm → the message is its reply,
  *     whatever its modality (voice/audio → recognized; text → parsed);
  *   · else a voice/audio message → START a dialogue (its first utterance);
- *   · else a TEXT message whose intent matches → START a dialogue;
+ *   · else a TEXT message that is a command (a payment phrase, a payment word with
+ *     a name, an amount or a month, or the bare «Χ 300 Αύγουστος») → START a dialogue;
  *   · else → not a voice command; caller handles it.
  *
  * All I/O is injected (recognize, download, send, save, people) so the whole
@@ -18,14 +19,19 @@
 import {
   advance,
   activeSession,
+  couldBeCommand,
   endSession,
+  extractSlots,
+  isCommand,
+  restoreSession,
   startSession,
+  startsNewCommand,
   PersonEntry,
   Reply,
   Utterance,
+  VoiceDecode,
   VoiceSession
 } from '../managers/voicesession.js';
-import { matchIntent } from '../utils/greekmatch.js';
 import type { RecognizeMode, RecognizeResult } from '../managers/voiceasrclient.js';
 
 export interface VoiceHandlerDeps {
@@ -40,10 +46,12 @@ export interface VoiceHandlerDeps {
     text: string
   ) => Promise<number | null>;
   /** Persist the dialogue as a validation sample (InboxItem kind voiceCommand),
-   *  keyed on the TERMINAL message id for idempotency. */
-  saveSample: (session: VoiceSession, terminalMessageId: number) => Promise<void>;
+   *  keyed on the TERMINAL message id for idempotency; without one for a dialogue a
+   *  new command replaced (stored as abandoned). */
+  saveSample: (session: VoiceSession, terminalMessageId?: number) => Promise<void>;
   /**
-   * Has a voiceCommand sample already been written for this (realm, message_id)?
+   * Did a stored voiceCommand sample of this realm consume this message (its terminal
+   * message or any other message of its dialogue)?
    * Telegram re-delivers a whole batch when setOffset fails after handling, so
    * without this a re-delivered TERMINAL «ναι» starts a fresh dialogue, fails to
    * re-match the intent, and writes a phantom 'rejected' sample for a command the
@@ -54,6 +62,8 @@ export interface VoiceHandlerDeps {
 
 interface Msg {
   message_id: number;
+  /** Unix seconds Telegram stamped the message with. */
+  date?: number;
   chat: { id: number };
   voice?: { file_id: string };
   audio?: { file_id: string };
@@ -88,133 +98,156 @@ export async function handleVoiceCommand(
   // silent-bill-loss shape the recapture code already guards against).
   if (msg.document?.file_id || msg.photo?.length) return false;
 
-  const now = deps.now().getTime();
+  // The dialogue's clock is the MESSAGE's own time: an answer written within the time
+  // limit and processed after it (a slow tick, a retry) is still an answer. Telegram's
+  // date is in seconds; a message without one falls back to the processing time.
+  const now = msg.date != null ? msg.date * 1000 : deps.now().getTime();
   const existing = activeSession(realm.realmId, now);
   const fileId = msg.voice?.file_id || msg.audio?.file_id;
   const text = (msg.text || '').trim();
 
-  // Decide whether this message belongs to the dialogue at all — BEFORE any DB
-  // call. A non-command text (chit-chat, a bill caption) must fall through
-  // without touching mongo; putting the sampleExists dedup ahead of this ran a
-  // real query on every stray message and hung the poll path.
-  if (!existing) {
-    // A text message only STARTS a dialogue when it looks like a money command;
-    // a voice/audio message always does (the landlord sent a voice note).
-    if (!fileId && (!text || !matchIntent(text))) return false;
-  } else if (!fileId && !text) {
-    // Open session + neither audio nor text (sticker, contact, location…) is
-    // not a reply we can parse — leave it to default handling rather than
-    // feeding an empty utterance into the state machine.
-    return false;
+  // Neither audio nor text (sticker, contact, location…) is not a reply we can parse —
+  // leave it to default handling rather than feeding an empty utterance into the machine.
+  if (!fileId && !text) return false;
+
+  // IDEMPOTENCY: Telegram delivers a message again when its offset was not stored. A
+  // message a dialogue already consumed — the command, a middle answer, the final «ναι» —
+  // is swallowed silently (claimed, no reply, no second row): first the open dialogue's
+  // own messages, then those of the stored samples. Checked REGARDLESS of session
+  // liveness: a replayed TERMINAL message can arrive with a ghost dialogue live.
+  if (existing?.messageIds.includes(msg.message_id)) return true;
+  if (await deps.sampleExists(realm.realmId, msg.message_id)) return true;
+
+  // A text only STARTS a dialogue when it is a command; a voice/audio message always
+  // does (the landlord sent a voice note). The cheap test first, so chit-chat costs no
+  // tenant read.
+  let people: PersonEntry[] | null = null;
+  if (!existing && !fileId) {
+    if (!couldBeCommand(text)) return false;
+    people = await deps.peopleForRealm(realm.realmId);
+    if (!isCommand(extractSlots({ text, source: 'text' }, people, now))) return false;
   }
 
-  // IDEMPOTENCY (gate-8 findings 2 + 8): Telegram re-delivers a whole batch when
-  // the offset persist fails after handling. If a sample already exists for
-  // this exact message it is a replay — swallow silently (claimed, no reply, no
-  // second row). Checked REGARDLESS of session liveness: a batch replay can
-  // resurrect a ghost dialogue (msg1 starts a fresh session on replay), so the
-  // replayed TERMINAL message then arrives with that ghost session live — the
-  // earlier `!existing` guard let it through to a second «Καταγράφηκε» and an
-  // E11000 the catch swallowed. Keying on the message, not the session state,
-  // makes the replay a no-op at the door.
-  if (await deps.sampleExists(realm.realmId, msg.message_id)) {
-    return true;
-  }
+  // The dialogue as it was BEFORE this turn. If the turn fails (a save, a lookup) it is
+  // put back, so the scanner's retry of the same message meets the same state: a failed
+  // save at «ναι» left the dialogue «done», the retry found none and the confirmed
+  // command was lost; a retried voice turn stored its decode twice.
+  const before = existing ? structuredClone(existing) : null;
+  let session = existing || startSession(realm.realmId, deps.newId(), now);
+  let replaced = false;
+  try {
+    // Build the normalized utterance. Modality is erased AFTER this point.
+    let utt: Utterance;
+    let decode: VoiceDecode | null = null;
+    if (fileId) {
+      const audio = await deps.downloadFileById(realm.botToken, fileId);
+      if (!audio) {
+        return await refuse('Δεν μπόρεσα να κατεβάσω το ηχητικό. Δοκιμάστε ξανά ή γράψτε το.');
+      }
+      const mode = expectedMode(existing);
+      const rec = await deps.recognize(audio, mode);
+      if (!rec) {
+        return await refuse(
+          'Η φωνητική αναγνώριση δεν είναι διαθέσιμη αυτή τη στιγμή. Γράψτε την εντολή ή δοκιμάστε αργότερα.'
+        );
+      }
+      // Record the RAW scores beside the dialogue. The container returns p/lr/
+      // nFrames precisely so the api can calibrate thresholds from confirmed
+      // samples — dropping them here made every sample a label with no score to
+      // calibrate, which defeats the stated purpose of the shadow phase.
+      decode = {
+        mode,
+        value: rec.value == null ? null : String(rec.value),
+        p: typeof rec.p === 'number' ? rec.p : null,
+        lr: typeof rec.lr === 'number' ? rec.lr : null,
+        nFrames: typeof rec.nFrames === 'number' ? rec.nFrames : null,
+        truncMargin: typeof rec.truncMargin === 'number' ? rec.truncMargin : null,
+        truncAlt: typeof rec.truncAlt === 'number' ? rec.truncAlt : null,
+        accept: !!rec.accept,
+        reason: rec.reason || '',
+        ms: typeof rec.ms === 'number' ? rec.ms : null
+      };
+      utt = {
+        text: rec.transcript || '',
+        source: 'voice',
+        ...(mode === 'amount'
+          ? {
+              voiceAmount: {
+                value: typeof rec.value === 'number' ? rec.value : null,
+                accept: rec.accept,
+                reason: rec.reason
+              }
+            }
+          : {}),
+        ...(mode === 'yesno'
+          ? {
+              voiceYesNo: {
+                value: (rec.value as 'yes' | 'no' | null) ?? null,
+                accept: rec.accept
+              }
+            }
+          : {}),
+        ...(mode === 'month'
+          ? {
+              voiceMonth: {
+                value: typeof rec.value === 'number' ? rec.value : null,
+                accept: rec.accept
+              }
+            }
+          : {})
+      };
+    } else {
+      utt = { text, source: 'text' };
+    }
 
-  const session =
-    existing || startSession(realm.realmId, deps.newId(), now);
+    people = people ?? (await deps.peopleForRealm(realm.realmId));
+    // A NEW command while a piece is missing starts a new dialogue from this message;
+    // the one waiting is stored as abandoned, never mixed with it.
+    if (existing && startsNewCommand(existing, utt, people, now)) {
+      existing.outcome = 'abandoned';
+      // keyed on the message that replaced it, like a terminal sample: a repeated write
+      // (its first answer lost) stores one row (Z3)
+      await deps.saveSample(existing, msg.message_id);
+      endSession(realm.realmId);
+      replaced = true;
+      session = startSession(realm.realmId, deps.newId(), now);
+    }
+    if (decode) {
+      session.decodes.push(decode);
+      session.fileIds.push(fileId!);
+    }
+    session.messageIds.push(msg.message_id);
+    const reply: Reply = advance(session, utt, people, now);
 
-  // Build the normalized utterance. Modality is erased AFTER this point.
-  let utt: Utterance;
-  if (fileId) {
-    const audio = await deps.downloadFileById(realm.botToken, fileId);
-    if (!audio) {
-      await deps.sendReply(
-        realm.botToken,
-        msg.chat.id,
-        'Δεν μπόρεσα να κατεβάσω το ηχητικό. Δοκιμάστε ξανά ή γράψτε το.'
-      );
+    if (reply.outcome) {
+      // PERSIST BEFORE REPLYING, and let a failure THROW. The terminal message
+      // says «Καταγράφηκε ως δείγμα» — sending that before the write meant a
+      // mongo blip left the landlord told the sample was saved while it was
+      // silently lost. Saving first, and rethrowing, lets the scanner retry the
+      // message, and the catch below puts the dialogue back at its confirmation, so
+      // the only outcomes are "saved + told" or "not saved + not told, will retry".
+      // The terminal message id keys the dedup.
+      await deps.saveSample(session, msg.message_id);
+      await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
+      endSession(realm.realmId);
       return true;
     }
-    const mode = expectedMode(existing);
-    const rec = await deps.recognize(audio, mode);
-    if (!rec) {
-      await deps.sendReply(
-        realm.botToken,
-        msg.chat.id,
-        'Η φωνητική αναγνώριση δεν είναι διαθέσιμη αυτή τη στιγμή. Γράψτε την εντολή ή δοκιμάστε αργότερα.'
-      );
-      return true;
-    }
-    // Record the RAW scores beside the dialogue. The container returns p/lr/
-    // nFrames precisely so the api can calibrate thresholds from confirmed
-    // samples — dropping them here made every sample a label with no score to
-    // calibrate, which defeats the stated purpose of the shadow phase.
-    session.decodes.push({
-      mode,
-      value: rec.value == null ? null : String(rec.value),
-      p: typeof rec.p === 'number' ? rec.p : null,
-      lr: typeof rec.lr === 'number' ? rec.lr : null,
-      nFrames: typeof rec.nFrames === 'number' ? rec.nFrames : null,
-      truncMargin: typeof rec.truncMargin === 'number' ? rec.truncMargin : null,
-      truncAlt: typeof rec.truncAlt === 'number' ? rec.truncAlt : null,
-      accept: !!rec.accept,
-      reason: rec.reason || '',
-      ms: typeof rec.ms === 'number' ? rec.ms : null
-    });
-    utt = {
-      text: rec.transcript || '',
-      source: 'voice',
-      ...(mode === 'amount'
-        ? {
-            voiceAmount: {
-              value: typeof rec.value === 'number' ? rec.value : null,
-              accept: rec.accept,
-              reason: rec.reason
-            }
-          }
-        : {}),
-      ...(mode === 'yesno'
-        ? {
-            voiceYesNo: {
-              value: (rec.value as 'yes' | 'no' | null) ?? null,
-              accept: rec.accept
-            }
-          }
-        : {}),
-      ...(mode === 'month'
-        ? {
-            voiceMonth: {
-              value: typeof rec.value === 'number' ? rec.value : null,
-              accept: rec.accept
-            }
-          }
-        : {})
-    };
-    session.fileIds.push(fileId);
-  } else {
-    utt = { text, source: 'text' };
+    // Non-terminal turn: the dialogue continues, so just prompt. Whether Telegram accepted a
+    // confirmation decides whether a «ναι» may validate it (Z4).
+    const sent = await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
+    session.confirmationDelivered = reply.asked === 'confirm' ? sent != null : undefined;
+    return true;
+  } catch (err) {
+    if (before && !replaced) restoreSession(realm.realmId, before);
+    else endSession(realm.realmId);
+    throw err;
   }
 
-  const people = await deps.peopleForRealm(realm.realmId);
-  const reply: Reply = advance(session, utt, people, now);
-
-  if (reply.outcome) {
-    // PERSIST BEFORE REPLYING, and let a failure THROW. The terminal message
-    // says «Καταγράφηκε ως δείγμα» — sending that before the write meant a
-    // mongo blip left the landlord told the sample was saved while it was
-    // silently lost and unrecoverable (endSession wiped memory, the offset
-    // advanced). Saving first, and rethrowing, lets the scanner's contiguous-
-    // prefix retry re-deliver the batch; the sampleExists/unique-index dedup
-    // makes that retry idempotent, so the only outcomes are "saved + told" or
-    // "not saved + not told, will retry". The terminal message id keys the
-    // dedup.
-    await deps.saveSample(session, msg.message_id);
-    await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
-    endSession(realm.realmId);
+  // A voice note that cannot be heard leaves the dialogue as it was — and when it was
+  // the FIRST message, no dialogue at all (an empty one swallowed the next «γεια»).
+  async function refuse(say: string): Promise<boolean> {
+    if (!existing) endSession(realm.realmId);
+    await deps.sendReply(realm.botToken, msg.chat.id, say);
     return true;
   }
-  // Non-terminal turn: the dialogue continues, so just prompt.
-  await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
-  return true;
 }

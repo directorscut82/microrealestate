@@ -201,6 +201,8 @@ export interface InboxScanDeps {
     realm: TelegramRealmConfig,
     msg: NonNullable<TgUpdate['message']>
   ) => Promise<boolean>;
+  /** Persist a swept (abandoned) dialogue; the real writer when omitted. Injected for tests. */
+  saveVoiceSample?: (session: VoiceSession) => Promise<void>;
   /**
    * Document-orchestrator seams. Optional in the TYPE only — `scanTelegramInbox`
    * merges `{..._defaultDeps(), ...overrides}`, so an omitted seam is the REAL
@@ -858,7 +860,11 @@ export function _defaultDeps(): InboxScanDeps {
           !!(await Collections.InboxItem.exists({
             realmId,
             kind: 'voiceCommand',
-            telegramMessageId: messageId
+            // the terminal message, or any other message the dialogue consumed
+            $or: [
+              { telegramMessageId: messageId },
+              { 'voiceCommand.telegramMessageIds': messageId }
+            ]
           }))
       })
   };
@@ -869,14 +875,17 @@ export function _defaultDeps(): InboxScanDeps {
  * the 60s tick. sweepAbandoned removes the sessions from memory as it returns
  * them, so a persist failure loses only that one sample, never loops.
  */
-async function _sweepAbandonedVoiceSessions(): Promise<void> {
+async function _sweepAbandonedVoiceSessions(
+  now: number,
+  save: (session: VoiceSession) => Promise<void> = _saveVoiceSample
+): Promise<void> {
   // Per-item catch: sweepAbandoned has ALREADY removed every returned session
   // from memory, so if the first persist threw and propagated, every later
   // realm's sample would be lost with it (they can never be swept again). One
   // failure logs and the loop continues — matching this function's own comment.
-  for (const session of _sweepAbandonedVoice(Date.now())) {
+  for (const session of _sweepAbandonedVoice(now)) {
     try {
-      await _saveVoiceSample(session);
+      await save(session);
     } catch (err: any) {
       logger.error(
         `telegram-inbox: failed to persist abandoned voice sample for realm ${session.realmId}: ${err?.message || err}`
@@ -913,39 +922,48 @@ async function _saveVoiceSample(
     rejected: 'dismissed',
     abandoned: 'abandoned'
   };
-  await Collections.InboxItem.create({
-    realmId: session.realmId,
-    source: 'telegram',
-    kind: 'voiceCommand',
-    status: statusOf[session.outcome || 'abandoned'] || 'abandoned',
-    // Keys the re-delivery dedup (finding 2). Absent for a swept-abandoned
-    // dialogue (no single terminal message) — that row is written once by the
-    // sweep and never re-delivered, so it needs no key.
-    ...(terminalMessageId != null
-      ? { telegramMessageId: terminalMessageId }
-      : {}),
-    voiceCommand: {
-      intent: s.intent,
-      personId: s.person?.id,
-      personName: s.person?.name,
-      personConfidence: s.person?.confidence,
-      amount: s.amount?.value,
-      amountSource: s.amount?.source,
-      month: s.month,
-      transcript: session.transcript,
-      telegramFileIds: session.fileIds,
-      decodes: session.decodes,
-      corrections: session.corrections,
-      outcome: session.outcome
-    },
-    // Use createdDate — a DECLARED path that carries the TTL index. The bill
-    // lane's "received" timestamp field is undeclared on this schema, so
-    // mongoose strict would silently drop it (the chargeableAmount incident, in
-    // this file's own schema comments) and the sample would have no creation
-    // timestamp at all.
-    createdDate: new Date(),
-    updatedDate: new Date()
-  });
+  try {
+    await Collections.InboxItem.create({
+      realmId: session.realmId,
+      source: 'telegram',
+      kind: 'voiceCommand',
+      status: statusOf[session.outcome || 'abandoned'] || 'abandoned',
+      // Keys the re-delivery dedup (finding 2). Absent for a swept-abandoned
+      // dialogue (no single terminal message) — that row is written once by the
+      // sweep and never re-delivered, so it needs no key.
+      ...(terminalMessageId != null
+        ? { telegramMessageId: terminalMessageId }
+        : {}),
+      voiceCommand: {
+        intent: s.intent,
+        personId: s.person?.id,
+        personName: s.person?.name,
+        personConfidence: s.person?.confidence,
+        amount: s.amount?.value,
+        amountSource: s.amount?.source,
+        month: s.month,
+        year: s.year,
+        transcript: session.transcript,
+        telegramFileIds: session.fileIds,
+        telegramMessageIds: session.messageIds,
+        decodes: session.decodes,
+        corrections: session.corrections,
+        outcome: session.outcome
+      },
+      // Use createdDate — a DECLARED path that carries the TTL index. The bill
+      // lane's "received" timestamp field is undeclared on this schema, so
+      // mongoose strict would silently drop it (the chargeableAmount incident, in
+      // this file's own schema comments) and the sample would have no creation
+      // timestamp at all.
+      createdDate: new Date(),
+      updatedDate: new Date()
+    });
+  } catch (err: any) {
+    // A keyed sample written again (the first write committed, its answer was lost): the
+    // unique {realmId, telegramMessageId} says it is stored; one row (Z3).
+    if (terminalMessageId != null && err?.code === 11000) return;
+    throw err;
+  }
 }
 
 // --- Core scan (exported for unit tests) ------------------------------------
@@ -994,7 +1012,15 @@ export async function scanTelegramInbox(
       // retries. A genuinely poison update would otherwise wedge the queue, so
       // after MAX_UPDATE_RETRIES consecutive failures we skip past it.
       let committed = last;
+      // The offset is STORED after every handled update, not once per batch: a failed
+      // write (or a crash) can then repeat only the one update in flight, never a whole
+      // batch whose dialogue turns were already answered. A failed write stops here.
+      let stored = last;
       for (const u of updates) {
+        if (committed > stored) {
+          await deps.setOffset(realm.realmId, committed);
+          stored = committed;
+        }
         try {
           const handled = await _handleUpdate(realm, u, deps);
           if (handled === 'ingested') result.ingested++;
@@ -1062,7 +1088,7 @@ export async function scanTelegramInbox(
           break;
         }
       }
-      if (committed > last) {
+      if (committed > stored) {
         await deps.setOffset(realm.realmId, committed);
       }
     } catch (err: any) {
@@ -1135,7 +1161,7 @@ async function _handleUpdate(
     await deps.sendReply?.(
       realm.botToken,
       msg.chat.id,
-      'Έλαβα το μήνυμα, αλλά προς το παρόν διαβάζω μόνο λογαριασμούς που στέλνετε ως αρχείο ή φωτογραφία. Για καταβολές και άλλες κινήσεις χρησιμοποιήστε την εφαρμογή.'
+      'Έλαβα το μήνυμα, αλλά δεν αναγνώρισα εντολή. Για καταβολή ενοικίου γράψτε ή πείτε π.χ. «ενοίκιο Βήτας 350 Αύγουστος». Για λογαριασμό, στείλτε τον ως ΑΡΧΕΙΟ ή φωτογραφία.'
     );
     return 'skipped';
   }
@@ -1811,7 +1837,7 @@ async function _parseAndFinish(
               ? ' Το Telegram συμπιέζει τις φωτογραφίες — στείλτε το ίδιο αρχείο ως ΑΡΧΕΙΟ (συνημμένο) για πλήρη ανάλυση.'
               : ''
         } Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
-      : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${parsed.totalAmount}€)` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
+      : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
   );
 }
 
@@ -1832,6 +1858,18 @@ export async function runInboxPollOnce(
     if (r.updates > 0 || r.errors > 0) {
       logger.info(
         `telegram-inbox: realms=${r.realms} updates=${r.updates} ingested=${r.ingested} skipped=${r.skipped} errors=${r.errors}`
+      );
+    }
+    // Persist timed-out voice dialogues as 'abandoned' samples — the give-up signal the
+    // validation dataset needs. AFTER the scan and inside this guard: an answer written
+    // in time is handled before its dialogue is swept, and a sweep never runs in the
+    // middle of a turn. Not after a scan with errors: an unprocessed answer may wait.
+    if (!r.errors) {
+      await _sweepAbandonedVoiceSessions(
+        (overrides.now ? overrides.now() : new Date()).getTime(),
+        overrides.saveVoiceSample
+      ).catch((err) =>
+        logger.error(`telegram-inbox: voice sweep failed: ${err?.message || err}`)
       );
     }
     return r;
@@ -2032,12 +2070,7 @@ export function startTelegramInboxCron(): void {
     sweepStalledProcessing().catch((err) =>
       logger.error(`telegram-inbox: sweep failed: ${err?.message || err}`)
     );
-    // Persist timed-out voice dialogues as 'abandoned' samples — the give-up
-    // signal the validation dataset needs (gate-8 finding 1). Best-effort; a
-    // failure logs and the session is already dropped from memory.
-    _sweepAbandonedVoiceSessions().catch((err) =>
-      logger.error(`telegram-inbox: voice sweep failed: ${err?.message || err}`)
-    );
+    // The voice sweep runs inside runInboxPollOnce, after the scan (VOICE0 A5).
     runInboxPollOnce().catch((err) => {
       logger.error(
         `telegram-inbox: unexpected rejection: ${err?.message || err}`
