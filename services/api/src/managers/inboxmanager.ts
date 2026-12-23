@@ -21,7 +21,10 @@ import * as billStorage from './billstorage.js';
 import { buildE9Preview } from './buildingmanager.js';
 import { classifyAgainstExisting } from './pdfimportmanager.js';
 import { confirmBills } from './billmanager.js';
-import { findDuplicateBillByIdentity } from './billidentity.js';
+import {
+  billIdentityKey,
+  findDuplicateBillByIdentity
+} from './billidentity.js';
 import { refusal } from '../utils/refusal.js';
 import { validateObjectId } from '../validators.js';
 
@@ -83,7 +86,38 @@ export async function list(req: Req, res: Res): Promise<void> {
         p,
         Number(p.proposedTerm)
       );
-      return duplicate ? { ...item, duplicate } : item;
+      // TWOBILLS: the bills already in the month this item lands on — every amount, for
+      // the card's line and its choice — and whether this document is one of them (a copy).
+      const stored: any[] = await Collections.Bill.find({
+        realmId,
+        buildingId: String(m.buildingId),
+        expenseId: String(m.expenseId),
+        term: Number(p.proposedTerm)
+      }).lean();
+      const key = billIdentityKey(p);
+      const month = stored.length
+        ? {
+            existingAmounts: stored.map((b) => b.totalAmount),
+            // a stored bill by the key it was written with, else by its fields
+            ...(key &&
+            stored.some((b) => (b.identityKey || billIdentityKey(b)) === key)
+              ? {
+                  copy: true,
+                  // V3: the stored bill was not charged (it says it put 0): the card can
+                  // still charge it. (A bill from before the change says nothing here;
+                  // the confirm decides it by the legacy rule.)
+                  ...(stored.some(
+                    (b) =>
+                      (b.identityKey || billIdentityKey(b)) === key &&
+                      b.chargedAmount === 0
+                  )
+                    ? { copyUncharged: true }
+                    : {})
+                }
+              : {})
+          }
+        : {};
+      return duplicate ? { ...item, ...month, duplicate } : { ...item, ...month };
     })
   );
   res.json(withWarnings);
@@ -162,7 +196,7 @@ export async function listVoiceSamples(req: Req, res: Res): Promise<void> {
 
 /**
  * POST /inbox/:id/confirm
- * Body: {buildingId, expenseId, chargeThisMonth?, replaceExisting?,
+ * Body: {buildingId, expenseId, chargeThisMonth?, replaceExisting?, onOccupied?,
  *        [amended parsed fields: totalAmount, term, periodStart, periodEnd,
  *         issueDate, dueDate, expenseName]}.
  * Reuses the confirmBills pipeline verbatim by dispatching a one-bill batch
@@ -237,6 +271,8 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     expenseId,
     chargeThisMonth,
     replaceExisting,
+    // TWOBILLS: 'add' | 'replace' when the month already holds a bill (confirmBills)
+    onOccupied,
     expenseName,
     // Optional amendments — the bell card lets the landlord correct OCR slips
     // before confirming, same as the import dialog's editable fields.
@@ -281,6 +317,10 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     // Without this, Telegram-imported bills had an empty match bag.
     ocrText: p.ocrText,
     replaceExisting: !!replaceExisting,
+    onOccupied,
+    // TWOBILLS T2: the identity of the document as the bot READ it (the item's stored
+    // reading), never one sent with the request
+    identityKey: billIdentityKey(p) || undefined,
     chargeThisMonth: !!chargeThisMonth,
     expenseName
   };
@@ -298,75 +338,39 @@ export async function confirm(req: Req, res: Res): Promise<void> {
 
   const row = Array.isArray(captured.body) ? captured.body[0] : undefined;
   if (!row || row.saveFailed) {
-    // A 409 duplicate needs disambiguation: if a crash landed BETWEEN the Bill
-    // save and the status flip below on a PRIOR confirm, the Bill already
-    // exists but the item is still pending — so every retry would 409 forever
-    // and the item is permanently stranded (ingress+error-path audit 2026-07).
-    // Reconcile idempotently, but ONLY when we can PROVE the existing bill is
-    // the exact one THIS confirm wrote (Step-7: billingId alone is too weak — it
-    // is the αριθμός παροχής, IDENTICAL across every monthly bill for the meter,
-    // so matching on it would silently confirm a DIFFERENT bill in the slot,
-    // e.g. an έναντι→εκκαθαριστικός clearing bill or a user-AMENDED amount, and
-    // discard its data). Require the occupying bill to match BOTH the same
-    // billingId AND the exact totalAmount this confirm is submitting: a genuine
-    // strand retry replays the identical payload, so both match; a different or
-    // amended bill differs in amount → falls through to a safe 409 that forces
-    // the landlord to use replaceExisting.
-    if (row?.status === 409) {
-      const resolvedTerm = term !== undefined ? term : p.proposedTerm;
+    // A COPY (TWOBILLS A2): this document is already a bill of that month —
+    // confirmBills names it (`copyOf`, found by its own lookup in this organisation,
+    // building, expense and month). The item is closed and the stored bill returned,
+    // nothing written or charged a second time. It is also how a confirm stranded
+    // between the Bill save and the status flip below is recovered: its retry replays
+    // the same document. Any other 409 (another bill in an occupied month, no choice
+    // made) leaves the item pending, with its choice.
+    if (row?.status === 409 && row.copyOf) {
       const existing: any = await Collections.Bill.findOne({
+        _id: row.copyOf,
         realmId,
         buildingId,
-        expenseId,
-        term: resolvedTerm
+        expenseId
       }).lean();
-      const itemBillingId = p.billingId;
-      const submittedTotal = Number(billPayload.totalAmount);
-      // Compare a submitted date field against the occupying bill's. Equal when
-      // both are absent, or both parse to the same day (ms tolerance). A
-      // mismatch means this confirm carries a DATE amendment the existing bill
-      // doesn't have → it is NOT the same bill → fall through to a safe 409 so
-      // the amendment isn't silently discarded (Step-7 round-2 LOW residual).
-      const sameDate = (a: any, b: any): boolean => {
-        const ta = a ? new Date(a).getTime() : NaN;
-        const tb = b ? new Date(b).getTime() : NaN;
-        const aMissing = !a || Number.isNaN(ta);
-        const bMissing = !b || Number.isNaN(tb);
-        if (aMissing && bMissing) return true;
-        if (aMissing !== bMissing) return false;
-        return Math.abs(ta - tb) <= 1000;
-      };
-      // Strand recovery requires POSITIVE identity, not merely absence of
-      // conflict (Step-7 round-3 latent LOW): require the period to be PRESENT
-      // and equal on both sides, so a hypothetical future date-less provider
-      // with a repeated identical amount + shared billingId can't false-match on
-      // sameDate(absent,absent)=true. Every real (DEH) bill has a period, so a
-      // genuine strand always satisfies this.
-      const periodPresentAndEqual =
-        !!billPayload.periodStart &&
-        !!existing?.periodStart &&
-        !!billPayload.periodEnd &&
-        !!existing?.periodEnd &&
-        sameDate(billPayload.periodStart, existing.periodStart) &&
-        sameDate(billPayload.periodEnd, existing.periodEnd);
-      const sameBill =
-        existing &&
-        itemBillingId &&
-        String(existing.billingId) === String(itemBillingId) &&
-        Number.isFinite(submittedTotal) &&
-        Math.abs(Number(existing.totalAmount) - submittedTotal) <= 0.005 &&
-        periodPresentAndEqual &&
-        // The optional dates must also match any submitted amendment.
-        sameDate(billPayload.issueDate, existing.issueDate) &&
-        sameDate(billPayload.dueDate, existing.dueDate);
-      if (sameBill) {
+      if (existing) {
         await Collections.InboxItem.updateOne(
           { _id: id, realmId },
           { $set: { status: 'confirmed', updatedDate: new Date() } }
         );
-        res.json(existing);
+        res.json({ ...existing, copy: true });
         return;
       }
+    }
+    // An OCCUPIED month (T6): the answer carries the amounts of the bills that stand
+    // there, so the card — that may not have known it — can offer the choice.
+    if (row?.status === 409 && Array.isArray(row.existingAmounts) && row.el === true) {
+      (res as any).status(409).json({
+        status: 409,
+        message: row.error,
+        el: true,
+        existingAmounts: row.existingAmounts
+      });
+      return;
     }
     // Surface the per-bill failure as a proper HTTP error — the item stays
     // pending so the landlord can amend and retry (or dismiss).

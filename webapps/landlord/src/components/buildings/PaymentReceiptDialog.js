@@ -21,6 +21,12 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import NumberFormat from '../NumberFormat';
 import {
+  dayText,
+  periodText,
+  readsTheSame,
+  readsTheSameWithPeriod
+} from '../../utils/monthBills';
+import {
   amountSent,
   amountShown,
   canConfirm,
@@ -341,6 +347,25 @@ function ReceiptMatchCard({
                       remaining: formatMoney(c.remaining)
                     })}
               </div>
+              {/* Two bills of one supply in one month read the same: the period says
+                  which is which (TWOBILLS T7). */}
+              {readsTheSame(c, candidates) &&
+              periodText(c.periodStart, c.periodEnd) ? (
+                <div
+                  className="text-xs text-muted-foreground mt-0.5"
+                  data-cy="receiptCandidatePeriod"
+                >
+                  {t('Period')} {periodText(c.periodStart, c.periodEnd)}
+                </div>
+              ) : null}
+              {readsTheSameWithPeriod(c, candidates) && dayText(c.issueDate) ? (
+                <div
+                  className="text-xs text-muted-foreground mt-0.5"
+                  data-cy="receiptCandidateIssue"
+                >
+                  {t('Issue date')} {dayText(c.issueDate)}
+                </div>
+              ) : null}
               {chipsOf(c, candidates).length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   <span className="text-[11px] text-muted-foreground">

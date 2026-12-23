@@ -5,7 +5,8 @@ import {
 import { buildingLabel } from '../../utils/entityLabels';
 import ChargeOutcomeList from './ChargeOutcomeList';
 import { LuReceipt } from 'react-icons/lu';
-import { amountOf, monthClosedForAll } from '../../utils/chargeOutcome';
+import { amountOf, monthClosedForAll, unitNameOf } from '../../utils/chargeOutcome';
+import { heldShares, monthTotalOf } from '../../utils/monthBills';
 import NumberFormat from '../NumberFormat';
 import { providerLabel } from '../../utils/billExpensePrefill';
 import useTranslation from 'next-translate/useTranslation';
@@ -20,7 +21,9 @@ import useTranslation from 'next-translate/useTranslation';
  */
 export default function ImportedBillCard({ bill, building }) {
   const { t, lang } = useTranslation('common');
-  const outcomes = bill.chargeOutcome || [];
+  // What each tenant's rent HOLDS (TWOBILLS B5), and what a closed month did not take.
+  const { list: outcomes, notCharged } = heldShares(bill.chargeOutcome);
+  const total = monthTotalOf(bill);
   // ('' for a term that names no month: then the month is simply not said)
   const billMonth = termMonthYearAccusative(bill.term, lang);
   const closedMonth = termMonthYearNominative(bill.term, lang);
@@ -58,7 +61,8 @@ export default function ImportedBillCard({ bill, building }) {
           </div>
         )}
 
-        {bill.chargeRequested && (bill.chargeError || outcomes.length > 0) && (
+        {bill.chargeRequested &&
+          (bill.chargeError || outcomes.length > 0 || bill.statementErrorEl) && (
           <div data-cy="importedBillCharge">
             <div className="mb-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-ink-muted">
               {t('Charged to tenants')}
@@ -71,6 +75,14 @@ export default function ImportedBillCard({ bill, building }) {
               <div className="text-sm text-oxide">⚠ {t('not charged')}</div>
             ) : (
               <>
+                {/* Charged — the month holds it — but the statement answered an error
+                    after saving (a tenant's rent could not be recomputed): said as the
+                    api wrote it (TWOBILLS U1). */}
+                {bill.statementErrorEl && bill.statementError ? (
+                  <div className="mb-1 text-xs text-oxide" data-cy="statementError">
+                    ⚠ {bill.statementError}
+                  </div>
+                ) : null}
                 {closedMonth && monthClosedForAll(outcomes) ? (
                   <p className="mb-1 text-pretty text-xs text-muted-foreground">
                     {t(
@@ -80,11 +92,75 @@ export default function ImportedBillCard({ bill, building }) {
                   </p>
                 ) : null}
                 <ChargeOutcomeList outcomes={outcomes} building={building} />
+                <MonthLines notCharged={notCharged} total={null} building={building} />
               </>
             )}
           </div>
         )}
+        {/* U5: the month's total stands under every card of the month, charged or not */}
+        <MonthLines notCharged={[]} total={total} building={building} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * Under the shares (TWOBILLS B5), the same in the window and in the bell: for a tenant
+ * whose month was already closed when the bill came, what was NOT charged; and, when the
+ * month holds more than one bill, the month's total for the expense.
+ */
+export function MonthLines({ notCharged, total, building }) {
+  const { t } = useTranslation('common');
+  if (!notCharged?.length && !total) return null;
+  // the amount inside a sentence, written as every amount of the card is (NumberFormat)
+  const AT = '\u0001';
+  const withAmount = (text, amount) => {
+    const [before, after = ''] = String(text).split(AT);
+    return (
+      <>
+        {before}
+        <NumberFormat value={amount} showZero />
+        {after}
+      </>
+    );
+  };
+  return (
+    <div className="mt-1.5 space-y-0.5 text-xs">
+      {(notCharged || []).map((n, i) => (
+        <div
+          key={`${n.propertyId}:${n.tenantId}:${i}`}
+          className="text-pretty text-oxide"
+          data-cy="shareNotCharged"
+        >
+          {[unitNameOf(building, n.propertyId), n.tenantName]
+            .map((s) => String(s ?? '').trim())
+            .filter(Boolean)
+            .join(' · ')}
+          {' — '}
+          {withAmount(
+            t('{{amount}} not charged: the month was already closed for the tenant.', {
+              amount: AT
+            }),
+            n.amount
+          )}
+        </div>
+      ))}
+      {total ? (
+        <div className="text-muted-foreground" data-cy="monthTotal">
+          {withAmount(
+            total.all
+              ? t('Month total for the expense: {{amount}} ({{count}} bills).', {
+                  amount: AT,
+                  count: total.count
+                })
+              : t(
+                  'Month total for the expense: {{amount}} (bills charged: {{charged}} of {{count}}).',
+                  { amount: AT, charged: total.charged, count: total.count }
+                ),
+            total.amount
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

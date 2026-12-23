@@ -763,6 +763,12 @@ export namespace CollectionTypes {
     status: BillStatus;
     ocrText?: string;
     receipts?: BillReceipt[];
+    /** What the document prints, as one text (billidentity `billIdentityKey`): the same
+     *  bill given again in its month is a copy. Absent before 2026-12 and when empty. */
+    identityKey?: string;
+    /** What this bill put into the month's figure of its expense (0: not charged); the
+     *  figure is the sum over the month's bills. Absent before 2026-12. */
+    chargedAmount?: number;
     paymentProofUrl?: string;
     paymentDate?: Date;
     createdDate?: Date;

@@ -1,9 +1,9 @@
 /**
  * Physical-bill identity — BILL-IDENTITY (bill-OCR audit 2026-07).
  *
- * THE BUG THIS EXISTS FOR. A Bill's stored identity is the unique index
+ * THE BUG THIS EXISTS FOR. A Bill's place is its month,
  * `{realmId, buildingId, expenseId, term}` (services/common/src/collections/
- * bill.ts:66-69). `term` is DERIVED from the OCR'd `periodEnd` by
+ * bill.ts). `term` is DERIVED from the OCR'd `periodEnd` by
  * computeDefaultTerm, and that derivation is fallible — a re-photographed bill
  * whose `Περίοδος Κατανάλωσης` end date reads one day differently (or is parsed
  * across the Athens UTC+3 boundary, see billparser/deh.ts:37) lands in a
@@ -174,4 +174,70 @@ export async function findDuplicateBillByIdentity(
   }
 
   return undefined;
+}
+
+/**
+ * THE SAME BILL inside its month (TWOBILLS, 2026-12): one text made ONLY of what the
+ * document prints — the supply number as `normalizeBillingId` writes it, the issue day,
+ * the period's first and last day, the total in cents, the payment code it prints (its
+ * amount code, else its RF; two documents alike in all else but this code are two
+ * bills); an absent part is empty. Computed at the PARSE, from the document as it was
+ * read, and stored as it was computed (`identityKey`): an amount edited on the card does
+ * not change it. Never a
+ * value the server fills in (the month, the record's dates, the status, what was charged):
+ * a field the server may default makes the same document two «different» bills, the
+ * defect of BILL_OCR_INBOX_PLAN §16 (an idempotency key holding a server-defaultable field).
+ *
+ * '' (no identity: never a copy, outside the unique index) only for a bill with no total.
+ * A bill with no dates still has one, from its supply and its total.
+ *
+ * A month may hold several bills of one supply (two periods billed in one month), so the
+ * supply alone is not the bill. A STORED bill is compared by its stored key, else by this
+ * same function over its fields (`storedIdentityOf`).
+ */
+export function billIdentityKey(bill: {
+  billingId?: string | null;
+  issueDate?: Date | string | null;
+  periodStart?: Date | string | null;
+  periodEnd?: Date | string | null;
+  totalAmount?: number | string | null;
+  paymentCode?: string | null;
+  rfCode?: string | null;
+}): string {
+  const total =
+    bill?.totalAmount === undefined ||
+    bill?.totalAmount === null ||
+    bill?.totalAmount === ''
+      ? NaN
+      : Number(bill.totalAmount);
+  if (!Number.isFinite(total)) return '';
+  // the same rule as billparser `normalizeBillingId` (not imported: this module keeps to
+  // `Collections`, see the header)
+  const supply =
+    typeof bill.billingId === 'string' ? bill.billingId.replace(/[\s\-.]/g, '') : '';
+  // The parsers write a printed day as UTC midnight (deh.ts `parseGreekDate`), so the
+  // UTC day is the printed day.
+  const day = (d: Date | string | null | undefined): string => {
+    if (!d) return '';
+    const t = new Date(d);
+    return Number.isNaN(t.getTime()) ? '' : t.toISOString().slice(0, 10);
+  };
+  const code = [bill.paymentCode, bill.rfCode]
+    .map((c) => (typeof c === 'string' ? c.replace(/\s/g, '').toUpperCase() : ''))
+    .find(Boolean);
+  return [
+    supply,
+    day(bill.issueDate),
+    day(bill.periodStart),
+    day(bill.periodEnd),
+    String(Math.round(total * 100)),
+    code || ''
+  ].join('|');
+}
+
+/** The identity of a STORED bill: the key it was written with, else read from its fields. */
+export function storedIdentityOf(stored: any): string {
+  return typeof stored?.identityKey === 'string' && stored.identityKey
+    ? stored.identityKey
+    : billIdentityKey(stored || {});
 }

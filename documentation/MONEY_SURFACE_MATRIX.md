@@ -156,6 +156,42 @@ Three separate 2026-07 audit findings were this one bug in three places (receipt
 - **A description-keyed identity must be re-keyed AT RENAME TIME, while the old name still exists.** Once the rename lands, the link to the old key is unrecoverable. (The 2026-07 fix site: `buildingmanager.ts:3016-3035` + the strip at `:3054-3061`.)
 - **Ask which DIRECTION a "safer" dedup fails in.** Tightening a dedup makes it drop real money; loosening it double-counts. Dropping is worse — it is silent and unrecoverable, while a double-count is visible on the ledger.
 
+### A month of an expense may hold several bills; its figure is the sum of what they charged
+
+Since TWOBILLS (2026-12-23) a month of an expense holds any number of bills of one supply.
+The month's figure (`inputAmount` of its rows) is the sum of `Bill.chargedAmount` over that
+month's bills of the expense, read from the bills on every charged confirm (not «the figure
+that is there plus this one»); the contributions are added as they are and the statement
+route rounds them, so one bill sends exactly its own amount. The confirms of one building
+run one at a time in the api process (`billmanager.ts` `buildingTurn`; one api process is
+deployed): the decision, the bill's write, the legacy marks and the bridge of one confirm
+end before the next starts. A bill is written with what is true
+then (a new bill 0; a replaced bill keeps what it had), the statement is sent the sum the
+month will hold (tried again on a version conflict of the building, up to three times),
+and the month's figure is READ BACK: only when it holds that sum (to half a cent, and no row of
+the month being a figure of 0) is the bill's `chargedAmount` written, whatever the
+statement route answered (it can answer an error after saving). A bill whose write
+committed while its answer was lost is looked for by its key before «not stored» is said. The confirms are keyed by the loaded building's id, and one repair of the
+old index runs at a time in the process. A hand save of the month panel is not in that queue: it can still race a bill's
+bridge, which is why the bridge retries.
+
+A second bill is added only on the landlord's «Προσθήκη» (also when two bills of one month
+are uploaded together). The same DOCUMENT again — found by the key its parse computed,
+never by a card's edited fields — CHARGES the stored bill with that bill's own amount when
+it was not charged and the charge switch is on («charge later», as before this change: no
+second bill, its file kept); otherwise it is refused as a copy: its identity (`billidentity.ts`
+`billIdentityKey`: supply, issue day, period, total in cents, printed payment code) is the
+one the PARSE computed from the document as it was read, so an amount edited on the card
+does not make the same paper another bill. Where the same paper was READ differently (a
+date missing, a cent of drift) the key differs and the landlord chooses.
+«Αντικατάσταση» is offered only when the month holds one bill. A bill stored before the
+change has no `chargedAmount`: it counts as charged when the month's figure equals its
+chargeable amount to the cent, and the finding is written on it once the confirm that read
+it has stored its own bill (`legacyChargedOf`). Readers of «the bill of an expense and month»
+show all of them (building page `ExpenseBills`; a receipt's candidates that read the same
+show their periods); a result card shows what each rent HOLDS, the part a closed month did
+not take (D-14), and the month's total whenever it holds more than one stored bill.
+
 ### `moment(undefined)` is NOW — an unguarded date parse converts a loud failure into a silent lie
 
 A locale/format swap at a site with no validity guard doesn't throw; it yields the current date and the money lands on the wrong term. Any `moment(x)` on external input needs `moment.utc(x, FORMAT, true)` (strict) plus an `isValid()` branch. See also the timezone section in `CLAUDE.md` — mixing `moment()` and `moment.utc()` in one comparison is the same class of defect.

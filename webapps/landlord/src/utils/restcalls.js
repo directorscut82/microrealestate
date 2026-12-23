@@ -627,6 +627,9 @@ export async function parseBillPdfs(files) {
   return response.data;
 }
 
+// Each bill may carry `onOccupied`: 'add' (keep it beside the bills already in its
+// month) or 'replace' (take the place of the month's ONE bill). Without it a bill for an
+// occupied month is refused (409), and so is the same document again (409, `copyOf`).
 export async function confirmBills(bills) {
   const response = await apiFetcher().post('/bills/confirm', { bills });
   return response.data;
@@ -694,9 +697,9 @@ export async function pollRecapture(id) {
 /**
  * Bills, optionally scoped to a building or a status.
  *
- * The expense panel matches a bill to a δαπάνη row on `(expenseId, term)` — which
- * is already the Bill collection's unique index, so the mapping is exact rather
- * than heuristic. Fetched ONCE per building, never per row: the panel renders up
+ * The expense panel matches a bill to a δαπάνη row on `(expenseId, term)` — the
+ * server's own month of a bill — and a month may hold several bills, so a row shows
+ * every one of them. Fetched ONCE per building, never per row: the panel renders up
  * to 12 months x N expenses and a per-row fetch would be a request storm.
  */
 export async function fetchBills({ buildingId, status } = {}) {

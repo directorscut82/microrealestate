@@ -58,7 +58,10 @@ beforeAll(async () => {
       },
       buildE9Preview: () => {},
       classifyAgainstExisting: () => {},
-      findDuplicateBillByIdentity: async () => null
+      findDuplicateBillByIdentity: async () => null,
+      // TWOBILLS: inboxmanager imports it too (a mock must name every export the module under
+      // test imports); an empty key means «no identity»
+      billIdentityKey: () => ''
     }));
   }
   await jest.unstable_mockModule('@microrealestate/common', () => {

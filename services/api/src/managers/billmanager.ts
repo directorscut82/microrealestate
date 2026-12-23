@@ -16,6 +16,8 @@ import {
 import { paymentBarcodeOf } from './billparser/nova.js';
 import * as billStorage from './billstorage.js';
 import {
+  billIdentityKey,
+  storedIdentityOf,
   findDuplicateBillByIdentity,
   type DuplicateBillMatch
 } from './billidentity.js';
@@ -86,6 +88,34 @@ export function buildStatementEntries(
   description: string,
   term: number
 ): { expenseId: string; amount: number; description: string }[] {
+  const entries = monthStatementEntries(building, term);
+  // Merge (add or replace) the bill's expense at its full amount.
+  const billIdx = entries.findIndex((e) => e.expenseId === String(expenseId));
+  if (billIdx >= 0) {
+    entries[billIdx] = { expenseId: String(expenseId), amount, description };
+  } else {
+    entries.push({ expenseId: String(expenseId), amount, description });
+  }
+  return entries;
+}
+
+/** The month's figure of one expense as the building holds it today; null when none. */
+export function monthFigureOf(
+  building: any,
+  expenseId: string,
+  term: number
+): number | null {
+  const entry = monthStatementEntries(building, term).find(
+    (e) => e.expenseId === String(expenseId)
+  );
+  return entry ? entry.amount : null;
+}
+
+// Every expense entry of `term` as the building's rows hold it (see buildStatementEntries).
+function monthStatementEntries(
+  building: any,
+  term: number
+): { expenseId: string; amount: number; description: string }[] {
   // H1: monthlyCharges also carry REPAIR charges (repairId set, expenseId=null —
   // building schema defaults expenseId to null). Those must NOT be echoed as
   // expense entries: String(null)==='null' would send {expenseId:'null'} and
@@ -152,21 +182,123 @@ export function buildStatementEntries(
     }
     return shareSum;
   };
-  const entries = [...byExpense.entries()].map(([eid, v]) => ({
+  return [...byExpense.entries()].map(([eid, v]) => ({
     expenseId: eid,
     // Prefer the landlord-typed full figure (inputAmount); else reconstruct the
     // full statement amount for legacy rows (thousandths-aware, O6).
     amount: v.inputAmount != null ? v.inputAmount : reconstructLegacy(eid, v.shareSum),
     description: v.description
   }));
-  // Merge (add or replace) the bill's expense at its full amount.
-  const billIdx = entries.findIndex((e) => e.expenseId === String(expenseId));
-  if (billIdx >= 0) {
-    entries[billIdx] = { expenseId: String(expenseId), amount, description };
-  } else {
-    entries.push({ expenseId: String(expenseId), amount, description });
+}
+
+/** A text with the shape of `billIdentityKey`'s (six parts; days and cents where they go). */
+export function isIdentityKey(key: unknown): key is string {
+  return (
+    typeof key === 'string' &&
+    key.length <= 300 &&
+    /^[^|]*\|(\d{4}-\d{2}-\d{2})?\|(\d{4}-\d{2}-\d{2})?\|(\d{4}-\d{2}-\d{2})?\|-?\d+\|[^|]*$/.test(
+      key
+    )
+  );
+}
+
+/**
+ * U4: ONE repair of the bills' indexes at a time in the process. Every confirm that meets
+ * the old unique index — of any building — waits for the same repair, then writes again
+ * once; a second `syncIndexes` started beside the first would fail and refuse its bill.
+ */
+let billIndexRepair: Promise<unknown> | null = null;
+export function repairBillIndexes(): Promise<unknown> {
+  if (!billIndexRepair) {
+    billIndexRepair = Collections.Bill.syncIndexes().finally(() => {
+      billIndexRepair = null;
+    });
   }
-  return entries;
+  return billIndexRepair;
+}
+
+/** A duplicate key on the OLD unique index of a month (realm, building, expense, term). */
+export function onOldMonthIndex(err: any): boolean {
+  if (!err || err.code !== 11000 || !err.keyPattern) return false;
+  return (
+    Object.keys(err.keyPattern).sort().join(',') ===
+    'buildingId,expenseId,realmId,term'
+  );
+}
+
+/**
+ * B3 (TWOBILLS): what a bill stored before `chargedAmount` existed put into the month's
+ * figure. Nothing on such a bill says whether it was charged, and the month held one bill
+ * then, so: its chargeable amount (else its total) when the month's figure of the expense
+ * equals that amount to the cent, else nothing (the charge was off, or the figure was
+ * changed by hand since — and then the figure is not this bill's).
+ */
+export function legacyChargedOf(bill: any, monthFigure: number | null): number {
+  const own = Number(
+    bill?.chargeableAmount === undefined || bill?.chargeableAmount === null
+      ? bill?.totalAmount
+      : bill.chargeableAmount
+  );
+  return monthFigure !== null &&
+    Number.isFinite(own) &&
+    Math.abs(monthFigure - own) < 0.005
+    ? own
+    : 0;
+}
+
+/** A stored bill read with `.lean()`, answered as a document is (`toObject`). */
+function storedDoc(stored: any): any {
+  const doc: any = { ...stored };
+  Object.defineProperty(doc, 'toObject', {
+    enumerable: false,
+    value: () => ({ ...doc })
+  });
+  return doc;
+}
+
+/** What a bill puts into its month's figure when it is charged: its chargeable amount, else its total. */
+export function ownChargeOf(bill: any): number {
+  return Number(
+    bill?.chargeableAmount === undefined || bill?.chargeableAmount === null
+      ? bill?.totalAmount
+      : bill.chargeableAmount
+  );
+}
+
+/**
+ * Whether a stored bill has been charged: what it put in is more than 0; a bill stored
+ * before `chargedAmount` existed by the legacy rule (B3) against the month's figure.
+ */
+export function isChargedBill(bill: any, monthFigure: number | null): boolean {
+  const put =
+    bill?.chargedAmount === undefined || bill?.chargedAmount === null
+      ? legacyChargedOf(bill, monthFigure)
+      : Number(bill.chargedAmount);
+  return Number.isFinite(put) && put > 0;
+}
+
+/**
+ * The month's figure of an expense, from its bills (B2): the sum of what each one charged,
+ * and how many bills that sum holds. Never «the figure that is there plus this one»: a
+ * confirm that is repeated, or a figure typed by hand meanwhile, gives the same sum.
+ */
+export function monthChargeOf(bills: any[]): {
+  sum: number;
+  count: number;
+  stored: number;
+} {
+  let sum = 0;
+  let count = 0;
+  for (const b of bills || []) {
+    const charged = Number(b?.chargedAmount);
+    if (!Number.isFinite(charged) || charged <= 0) continue;
+    sum += charged;
+    count += 1;
+  }
+  // T3: the contributions are added as they are and the statement route rounds them, as
+  // it always did — one bill sends exactly its own amount. (Only the float noise of
+  // the addition goes, at the sixth decimal.)
+  return { sum: Math.round(sum * 1e6) / 1e6, count, stored: (bills || []).length };
 }
 
 async function bridgeChargeToStatement(
@@ -880,8 +1012,13 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       logger.debug(`payment code generation failed for ${file.originalname}: ${e}`);
     }
 
-    // Check for existing bill in same term+expense
+    // Check for existing bills in same term+expense
     let existingAmount: number | undefined;
+    // TWOBILLS: a month may hold several bills — every amount, for the card to name them;
+    // and whether THIS document is one of them (A2: a copy, which cannot be confirmed).
+    let existingAmounts: number[] | undefined;
+    let copy: true | undefined;
+    let copyUncharged: true | undefined;
     // BILL-IDENTITY (bill-OCR audit 2026-07): the probe above keys on the term
     // DERIVED from the OCR'd periodEnd, so it is blind to the failure where the
     // same physical bill derives a DIFFERENT term (misread end date, or the
@@ -891,14 +1028,29 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     let duplicate: DuplicateBillMatch | undefined;
     if (match) {
       const proposedTerm = computeDefaultTerm(bill);
-      const existing = await Collections.Bill.findOne({
+      const stored: any[] = await Collections.Bill.find({
         realmId,
         buildingId: String(match.building._id),
         expenseId: String(match.expense._id),
         term: proposedTerm
       }).lean();
-      if (existing) {
-        existingAmount = (existing as any).totalAmount;
+      if (stored.length) {
+        existingAmount = stored[0].totalAmount;
+        existingAmounts = stored.map((b) => b.totalAmount);
+        const key = billIdentityKey(bill);
+        const same = key ? stored.find((b) => storedIdentityOf(b) === key) : undefined;
+        if (same) {
+          copy = true;
+          // V3: a copy of a bill that was not charged can still be charged from the card
+          if (
+            !isChargedBill(
+              same,
+              monthFigureOf(match.building, String(match.expense._id), proposedTerm)
+            )
+          ) {
+            copyUncharged = true;
+          }
+        }
       }
       // Only when the same-term probe found nothing — otherwise the operator
       // gets two banners for one file and the actionable one (Replace) is
@@ -997,6 +1149,12 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       // provider and χιλιοστά allocation — never single_unit.
       sharedMeterMatch,
       existingAmount,
+      existingAmounts,
+      copy,
+      copyUncharged,
+      // TWOBILLS T2: the identity of the document as it was READ; the card sends it back
+      // at the confirm, so an amount edited on the card does not make it another bill
+      identityKey: billIdentityKey(bill) || undefined,
       // BILL-IDENTITY: `{term, totalAmount, matchedOn}` when this same physical
       // bill is already stored under a DIFFERENT term, else undefined. Optional
       // additive field — an older cached landlord bundle just ignores it.
@@ -1033,8 +1191,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
 
   for (const billData of bills) {
     const {
-      buildingId,
-      expenseId,
+      buildingId: sentBuildingId,
+      expenseId: sentExpenseId,
       provider,
       billingId,
       totalAmount,
@@ -1059,9 +1217,35 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // bag from ocrText at match time — see parsePaymentReceipts).
       ocrText,
       replaceExisting,
+      // TWOBILLS: what to do when the month already holds a bill of this expense —
+      // 'add' (keep both) or 'replace' (only when it holds exactly one). The old
+      // `replaceExisting: true` still means 'replace'.
+      onOccupied,
+      // TWOBILLS T2: the identity the PARSE computed from the document as it was read
+      // (the card sends it back): an amount edited on the card does not make the same
+      // paper another bill. Absent from an older client: built from the fields below.
+      identityKey: sentIdentityKey,
       chargeThisMonth,
       expenseName
     } = billData;
+
+    // TWOBILLS U2: the building and the expense by the ids of the LOADED documents, as
+    // text — an id spelled another way (upper case) is the same building, one turn, one
+    // month. Until they are loaded, what the request sent (for the refusals' log line).
+    let buildingId: string = sentBuildingId;
+    let expenseId: string = sentExpenseId;
+    // TWOBILLS T1: one confirm of a building's bill at a time — the decision («is the
+    // month occupied, is this a copy»), the bill's write, the legacy marks and the
+    // bridge of one confirm end before the next one of that building starts. Taken once
+    // the building is known (below) and given back in the `finally` of its try.
+    let release: () => void = () => {};
+    // U1: once this bill is stored, no answer says it was not
+    let storedBill: any = null;
+    // FIX-5: the bill existed before this request (the charge-later path): every answer
+    // says so (`existed: true`), and the window then sends no file for it
+    let existedBefore = false;
+    // V2: once the bill's write has been SENT, how to find it if its answer is lost
+    let lookForStored: (() => Promise<any>) | null = null;
 
     // Per-bill isolation: the batch is NON-atomic by design (each bill is an
     // independent Bill doc + optional charge). A validation/save failure on one
@@ -1071,30 +1255,38 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
     // the client can report accurate partial success.
     try {
       // Verify building belongs to this realm
-      const building = await Collections.Building.findOne({
-        _id: buildingId,
+      const found = await Collections.Building.findOne({
+        _id: sentBuildingId,
         realmId
       }).lean();
-      if (!building) {
+      if (!found) {
         throw refusal(
           'Το κτίριο δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
           404
         );
       }
+      buildingId = String((found as any)._id);
+      release = await buildingTurn(buildingId);
+      // read again inside the turn: the confirm before this one may have charged it
+      const building =
+        (await Collections.Building.findOne({ _id: buildingId, realmId }).lean()) ||
+        found;
 
       // Verify expense exists on this building
       // Name the MISSING field when there is no id at all. Without this the row
       // reported «Η δαπάνη undefined δεν βρέθηκε στο κτίριο» — the landlord reads
       // that as "the expense vanished" when in fact no expense was ever selected.
-      if (!expenseId) {
+      if (!sentExpenseId) {
         throw refusal(
           'Δεν επιλέχθηκε δαπάνη για αυτόν τον λογαριασμό.',
           422
         );
       }
-      const expenseExists = (building as any).expenses?.some(
-        (e: any) => String(e._id) === expenseId
+      const loadedExpense = (building as any).expenses?.find(
+        (e: any) => String(e._id).toLowerCase() === String(sentExpenseId).toLowerCase()
       );
+      const expenseExists = !!loadedExpense;
+      if (expenseExists) expenseId = String(loadedExpense._id);
       if (!expenseExists) {
         throw refusal(
           typeof expenseName === 'string' && expenseName
@@ -1255,6 +1447,124 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         throw refusal('Δεν βρέθηκε το αναγνωριστικό λογαριασμού.', 422);
       }
 
+      // TWOBILLS — the month of this expense may already hold bills (it held at most one
+      // until 2026-12: a unique index). The STORED name of the expense (the one
+      // `expenseExists` found), not the client's `expenseName`.
+      const storedName = (building as any).expenses?.find(
+        (e: any) => String(e._id) === expenseId
+      )?.name;
+      // (T6: with the amounts of the bills that stand there, so a card that did not know
+      // the month was occupied can offer the choice)
+      let standing: number[] = [];
+      const occupied = () =>
+        Object.assign(
+          refusal(
+            `Η δαπάνη «${storedName}» έχει ήδη λογαριασμό για τον ${monthYearAccusative(term)}.`,
+            409
+          ),
+          standing.length ? { existingAmounts: standing } : {}
+        );
+      // A2: the same document again. `copyOf` is the stored bill this server found in
+      // this organisation, building, expense and month — the bell closes its item on it.
+      const isCopyOf = (stored: any) =>
+        Object.assign(
+          refusal(
+            `Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί για τον ${monthYearAccusative(term)}.`,
+            409
+          ),
+          { copyOf: String(stored._id) }
+        );
+      // U3: the key the parse SENT (when it has the key's shape) is the one stored; a
+      // copy is found by it OR by the key of the fields, so a malformed key sent with
+      // the same reading does not make it another bill.
+      const fieldsKey = billIdentityKey({
+        billingId,
+        issueDate,
+        periodStart,
+        periodEnd,
+        totalAmount,
+        paymentCode,
+        rfCode
+      });
+      const identityKey = isIdentityKey(sentIdentityKey) ? sentIdentityKey : fieldsKey;
+      const monthKey = { realmId, buildingId, expenseId, term };
+      const monthBills: any[] = await Collections.Bill.find(monthKey).lean();
+      standing = monthBills.map((b) => b.totalAmount);
+      const keys = [identityKey, fieldsKey].filter(Boolean);
+      // B3: a bill stored before `chargedAmount` existed is read once, against the
+      // month's figure as it stands BEFORE this bill changes it — also before a replace
+      // overwrites its amounts. What was found is written before this bill (below).
+      const figureBefore = monthFigureOf(building, expenseId, term);
+      const legacyFound = monthBills
+        .filter((old) => old.chargedAmount === undefined || old.chargedAmount === null)
+        .map((old) => ({ _id: old._id, found: legacyChargedOf(old, figureBefore) }));
+      // W1: the PARSE key (sent by the window when well-formed; the bell's is the item's
+      // stored reading) says which bill the document IS, and decides when the fields'
+      // key finds another one. The fields' key alone (an edited card, a request with no
+      // key) may only refuse.
+      const parseKey = isIdentityKey(sentIdentityKey) ? sentIdentityKey : '';
+      const byParse = parseKey
+        ? monthBills.find((b) => storedIdentityOf(b) === parseKey)
+        : undefined;
+      const sameBill =
+        byParse ||
+        (keys.length
+          ? monthBills.find((b) => keys.includes(storedIdentityOf(b)))
+          : undefined);
+      // V3 «charge later» (as `nas` allows it): the same DOCUMENT again (found by its
+      // parse key), sent with the charge ON, while the stored bill has not been charged —
+      // the STORED bill is charged with its own amount, no second bill, its values
+      // untouched. Any other copy is refused as a copy.
+      let chargeStored: any = null;
+      if (sameBill) {
+        if (
+          !(
+            sameBill === byParse &&
+            chargeThisMonth &&
+            !isChargedBill(sameBill, figureBefore)
+          )
+        ) {
+          throw isCopyOf(sameBill);
+        }
+        chargeStored = sameBill;
+        // W3: this bill existed before the request — whatever fails from here on, it
+        // is answered «stored, not charged», never «not stored»
+        storedBill = storedDoc(sameBill);
+        existedBefore = true;
+      }
+      // A3: another bill in an occupied month is kept only on the landlord's word, and
+      // replaces only when there is exactly ONE bill to replace.
+      const mode =
+        onOccupied === 'add' || onOccupied === 'replace'
+          ? onOccupied
+          : replaceExisting
+            ? 'replace'
+            : null;
+      if (
+        !chargeStored &&
+        monthBills.length > 0 &&
+        (mode === null || (mode === 'replace' && monthBills.length !== 1))
+      ) {
+        throw occupied();
+      }
+      const replacing: any =
+        !chargeStored && mode === 'replace' && monthBills.length === 1
+          ? monthBills[0]
+          : null;
+
+      // THE FIX. This split ΠΛΗΡΩΤΕΟ, so on a bill carrying a prior balance the
+      // landlord's arrears were distributed across the tenants: with ΜΕΡΙΚΟ
+      // ΣΥΝΟΛΟ 75,87 and ΠΛΗΡΩΤΕΟ 275,87 a 100‰ tenant was billed 27,59 instead
+      // of 7,59. `?? totalAmount` keeps every existing bill and every ΔΕΗ bill
+      // byte-identical — only a document that states BOTH figures changes, which
+      // is exactly the case that was wrong. (What THIS bill puts into the month's
+      // figure: `chargedAmount`, B1.)
+      const amountToCharge = chargeStored
+        ? ownChargeOf(chargeStored)
+        : chargeableAmount === undefined || chargeableAmount === null
+          ? Number(totalAmount)
+          : Number(chargeableAmount);
+
       // If replacing, remove existing bill for same term+expense. Safe now that
       // the required fields above are validated — the subsequent save won't
       // throw a ValidationError after the delete.
@@ -1273,13 +1583,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         paymentDate?: Date;
         priorTotalAmount?: number;
       } | null = null;
-      if (replaceExisting) {
-        const existing: any = await Collections.Bill.findOne({
-          realmId,
-          buildingId,
-          expenseId,
-          term
-        }).lean();
+      if (replacing) {
+        const existing: any = replacing;
         if (
           existing &&
           ((Array.isArray(existing.receipts) && existing.receipts.length) ||
@@ -1320,7 +1625,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
 
       // buildBill is used ONLY on the non-replace (fresh insert) path, where
       // priorPayment is always null (it is captured only inside
-      // `if (replaceExisting)`). So a new bill is always 'pending' with no
+      // `if (replacing)`). So a new bill is always 'pending' with no
       // carried receipts — the payment carry-forward + O4 status logic lives
       // entirely in the replace PIPELINE above. (Was duplicated here before;
       // the pipeline is the single source of truth for the replace case.)
@@ -1352,15 +1657,38 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           // Slice 6 — raw OCR text for receipt matching (single source of truth;
           // the matcher rebuilds the element bag from this at match time).
           ocrText: ocrText || undefined,
+          identityKey: identityKey || undefined,
+          // U1: what is TRUE when it is written — nothing charged yet (written below
+          // once the month's figure is read back holding it)
+          chargedAmount: 0,
           status: 'pending',
           createdDate: new Date(),
           updatedDate: new Date()
         });
 
+      // T1: the bill is known to be storable before anything is written (a value that
+      // cannot be cast — a date — is refused here, not half-way through).
+      const fresh = buildBill();
+      await fresh.validate();
+      // B3: what was found on the month's older bills, written before this bill (U1: a
+      // failure here ends the request with nothing else written).
+      for (const { _id, found } of legacyFound) {
+        await Collections.Bill.updateOne(
+          { _id, realmId, chargedAmount: { $exists: false } },
+          { $set: { chargedAmount: found } }
+        );
+      }
+
       let bill: any;
-      if (replaceExisting) {
-        // ATOMIC replace-or-insert via an aggregation-PIPELINE update on the
-        // unique (realmId,buildingId,expenseId,term) key (mongo 4.4+).
+      if (chargeStored) {
+        // V3: the stored bill itself, as it stands (its legacy mark, if any, just written)
+        const legacy = legacyFound.find((l) => String(l._id) === String(chargeStored._id));
+        bill = storedDoc(legacy ? { ...chargeStored, chargedAmount: legacy.found } : chargeStored);
+      } else if (replacing) {
+        lookForStored = async () =>
+          Collections.Bill.findOne({ _id: replacing._id, realmId, identityKey }).lean();
+        // ATOMIC replace-or-insert via an aggregation-PIPELINE update of the month's
+        // ONE bill, by its id (mongo 4.4+).
         //   - Step-7 probe 1b (crash / delete-then-insert): closed — single op.
         //   - O9 (destructive-write audit 2026-07, concurrent-receipt race):
         //     the earlier findOneAndReplace wrote a STALE receipts snapshot,
@@ -1378,7 +1706,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         const now = new Date();
         const newTotal = Number(totalAmount);
         bill = await Collections.Bill.findOneAndUpdate(
-          { realmId, buildingId, expenseId, term },
+          { _id: replacing._id, realmId, buildingId, expenseId, term },
           [
             // STAGE 1 — write metadata, preserve LIVE payment state, and SEED
             // originalTotalAmount ONCE. $ifNull keeps the existing field on a
@@ -1407,6 +1735,16 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
                 irisCodeUrl: inlineIris ?? null,
                 pdfUrl: sourcePdfUrl || null,
                 ocrText: ocrText || null,
+                // B4: the new bill's chargeable amount and identity — the old ones are
+                // another document's. What it charged changes only with the charge on
+                // (with it off the old charge stays, and so does its `chargedAmount`).
+                chargeableAmount:
+                  chargeableAmount === undefined || chargeableAmount === null
+                    ? '$$REMOVE'
+                    : Number(chargeableAmount),
+                identityKey: identityKey || '$$REMOVE',
+                // (U1: `chargedAmount` is not touched here: the replaced bill keeps what
+                // it had put in until the figure is read back holding the new one)
                 createdDate: { $ifNull: ['$createdDate', now] },
                 updatedDate: now,
                 // Preserve LIVE payment state; fall back to the snapshot only
@@ -1495,25 +1833,50 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           { upsert: true, new: true }
         );
       } else {
-        bill = buildBill();
+        bill = fresh;
+        lookForStored = async () =>
+          Collections.Bill.findOne({ ...monthKey, identityKey, _id: fresh._id }).lean();
         try {
-          await bill.save();
+          try {
+            await bill.save();
+          } catch (err: any) {
+            // The OLD one-bill index (unique on the month): a database copy made before
+            // 2026-12 brings it back under a running api. Repaired once, here, as every
+            // service start does (mongoclient syncIndexes); the save is retried once.
+            if (!onOldMonthIndex(err)) throw err;
+            try {
+              await repairBillIndexes();
+            } catch {
+              throw err;
+            }
+            await bill.save();
+          }
         } catch (err: any) {
-          // Duplicate-key on the unique index → a proper 409.
-          if (err && err.code === 11000) {
-            // The STORED name of the expense (the one `expenseExists` found), not the
-            // client's `expenseName`.
-            const storedName = (building as any).expenses?.find(
-              (e: any) => String(e._id) === expenseId
-            )?.name;
-            throw refusal(
-              `Η δαπάνη «${storedName}» έχει ήδη λογαριασμό για τον ${monthYearAccusative(term)}.`,
-              409
+          // Duplicate-key → a proper 409. On the identity index it is a double submit:
+          // another request stored this very document after the lookup above.
+          if (onOldMonthIndex(err)) {
+            lookForStored = null;
+            logger.error(
+              `bills: the old unique index of a month could not be repaired (building ${buildingId}, expense ${expenseId}, term ${term})`
             );
+            throw occupied();
+          }
+          if (err && err.code === 11000) {
+            // (refused by an index: nothing of this request was written)
+            lookForStored = null;
+            const stored: any = identityKey
+              ? await Collections.Bill.findOne({ ...monthKey, identityKey }).lean()
+              : null;
+            if (stored) {
+              throw isCopyOf(stored);
+            }
+            throw occupied();
           }
           throw err;
         }
       }
+
+      storedBill = bill;
 
       // Slice 5: archive the IRIS QR PNG to B2 (best-effort). On success,
       // replace the inline data-URI with the B2 key and drop the base64 blob
@@ -1544,56 +1907,129 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       }
       // «Χρέωση ενοικιαστών» — bridge the amount into the tenant-charge engine.
       // Runs AFTER the Bill doc is saved so a bridge failure never blocks the
-      // tracking record. Best-effort: the Bill exists regardless; the charge can
-      // be retried from the building's monthly statement.
+      // tracking record. The charge can be retried from the building's statement.
       let chargeError: string | undefined;
+      let chargeErrorEl = false;
       // where each tenant's share of this bill ended up (see bridgeChargeToStatement)
       let chargeOutcome: unknown[] = [];
+      // the statement's own error when it answered one AFTER saving (a tenant's rent
+      // could not be recomputed): the month holds the sum all the same
+      let statementError: { message: string; el: boolean } | undefined;
+      let charged = false;
       if (chargeThisMonth) {
-        try {
-          // THE FIX. This split ΠΛΗΡΩΤΕΟ, so on a bill carrying a prior balance the
-          // landlord's arrears were distributed across the tenants: with ΜΕΡΙΚΟ
-          // ΣΥΝΟΛΟ 75,87 and ΠΛΗΡΩΤΕΟ 275,87 a 100‰ tenant was billed 27,59 instead
-          // of 7,59. `?? totalAmount` keeps every existing bill and every ΔΕΗ bill
-          // byte-identical — only a document that states BOTH figures changes, which
-          // is exactly the case that was wrong.
-          const amountToCharge =
-            chargeableAmount === undefined || chargeableAmount === null
-              ? Number(totalAmount)
-              : Number(chargeableAmount);
-          chargeOutcome = await bridgeChargeToStatement(
-            realmId,
-            buildingId,
-            expenseId,
-            term,
-            amountToCharge,
-            expenseName || provider || 'Bill'
-          );
-        } catch (err: any) {
-          const reason =
-            err?.response?.data?.message || err?.message || String(err);
-          logger.error(
-            `bridgeChargeToStatement failed for bill ${bill._id}: ${reason}`
-          );
-          chargeError = reason;
+        // B2 + U1: the sum the month WILL hold — what the other bills of the month put
+        // in, plus this bill's own `amountToCharge`; then the figure is READ BACK and
+        // believed, whatever the statement route answered.
+        const others = (await Collections.Bill.find(monthKey).lean()).filter(
+          (b: any) => String(b._id) !== String(bill._id)
+        );
+        const amountToChargeForMonth =
+          Math.round((monthChargeOf(others).sum + amountToCharge) * 1e6) / 1e6;
+        let bridgeErr: any;
+        // T1c: a hand save of the month panel can still race the statement's write (the
+        // building's version): tried again, up to three times.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            chargeOutcome = await bridgeChargeToStatement(
+              realmId,
+              buildingId,
+              expenseId,
+              term,
+              amountToChargeForMonth,
+              expenseName || provider || 'Bill'
+            );
+            bridgeErr = undefined;
+            break;
+          } catch (err: any) {
+            bridgeErr = err;
+            if (err?.response?.status !== 409 || attempt >= 3) break;
+          }
+        }
+        const after: any = await Collections.Building.findOne({
+          _id: buildingId,
+          realmId
+        }).lean();
+        // V1: with the building read, no row of the expense and month IS a figure of 0
+        // (a sum of 0 is stored as no rows); the statement rounds to the cent, so half a
+        // cent apart (inclusive, and a float's breadth) is the same figure. The building
+        // not read at all: unknown, not charged.
+        const figureAfter = after ? (monthFigureOf(after, expenseId, term) ?? 0) : null;
+        charged =
+          figureAfter !== null &&
+          Math.abs(figureAfter - amountToChargeForMonth) <= 0.005 + 1e-9;
+        const reason = bridgeErr
+          ? bridgeErr?.response?.data?.message || bridgeErr?.message || String(bridgeErr)
+          : undefined;
+        const reasonEl = bridgeErr?.response?.data?.el === true;
+        if (bridgeErr) {
+          logger.error(`bridgeChargeToStatement failed for bill ${bill._id}: ${reason}`);
+        }
+        if (charged) {
+          try {
+            await Collections.Bill.updateOne(
+              { _id: bill._id, realmId },
+              { $set: { chargedAmount: amountToCharge } }
+            );
+            bill.chargedAmount = amountToCharge;
+          } catch (err: any) {
+            // (logged by the ruling: one small write after everything else succeeded)
+            logger.error(
+              `bill ${bill._id}: the month holds its charge but chargedAmount was not written: ${err?.message || err}`
+            );
+          }
+          if (bridgeErr) statementError = { message: String(reason), el: reasonEl };
+        } else {
+          chargeError = reason || 'the month’s figure does not hold this bill';
+          chargeErrorEl = !!reason && reasonEl;
         }
       }
+      // B5 + U5: the month's numbers, read from the bills, in every stored answer — read
+      // LAST, and alone (W4): that read failing leaves the answer's true state, without
+      // the numbers
+      let month = {};
+      try {
+        const monthCharge = monthChargeOf(await Collections.Bill.find(monthKey).lean());
+        month = {
+          monthSum: monthCharge.sum,
+          monthBills: monthCharge.count,
+          monthStored: monthCharge.stored
+        };
+      } catch (err: any) {
+        logger.error(
+          `confirmBills: the month's numbers could not be read (building ${buildingId}, expense ${expenseId}, term ${term}): ${err?.message || err}`
+        );
+      }
 
-      // H2: merge chargeError into the RETURNED object out-of-band. Setting it on
-      // the Mongoose doc then calling toObject() strips it (not a schema path), so
-      // the client would never learn the charge silently failed. Spread the object
-      // and add the flag after toObject().
+      // The answer says one of three things, each true (U1): stored and charged (with
+      // the statement's own error when it answered one after saving); stored and not
+      // charged (why); not stored (the catch below). H2: flags are added after
+      // toObject(), which strips what is not a schema path.
       saved.push(
-        chargeError
-          ? { ...bill.toObject(), chargeRequested: true, chargeError }
-          : chargeThisMonth
+        !chargeThisMonth
+          ? { ...bill.toObject(), ...month }
+          : charged
             ? {
                 ...bill.toObject(),
+                ...(chargeStored ? { chargedStored: true, existed: true } : {}),
                 chargeRequested: true,
                 charged: true,
-                chargeOutcome
+                chargeOutcome,
+                ...month,
+                ...(statementError
+                  ? {
+                      statementError: statementError.message,
+                      ...(statementError.el ? { statementErrorEl: true } : {})
+                    }
+                  : {})
               }
-            : bill.toObject()
+            : {
+                ...bill.toObject(),
+                ...(chargeStored ? { chargedStored: true, existed: true } : {}),
+                chargeRequested: true,
+                chargeError,
+                ...(chargeErrorEl ? { chargeErrorEl: true } : {}),
+                ...month
+              }
       );
     } catch (err: any) {
       // Index-aligned failure record. status carried through so the client can
@@ -1604,16 +2040,67 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       logger.error(
         `confirmBills failed for one bill (building ${buildingId}, expense ${expenseId}, term ${term}): ${reason}`
       );
+      // V2: a write that committed while its answer was lost — the bill is looked for
+      // by its own key before «not stored» is said (that look-up failing too: logged)
+      if (!storedBill && lookForStored) {
+        try {
+          storedBill = await lookForStored();
+        } catch (lookErr: any) {
+          logger.error(
+            `confirmBills: the bill could not be looked for after a failed write (building ${buildingId}, expense ${expenseId}, term ${term}): ${lookErr?.message || lookErr}`
+          );
+        }
+      }
+      // U1: a bill that is stored is never answered «not stored» — stored, not charged
+      if (storedBill) {
+        saved.push({
+          ...(typeof storedBill.toObject === 'function'
+            ? storedBill.toObject()
+            : storedBill),
+          ...(chargeThisMonth ? { chargeRequested: true } : {}),
+          ...(existedBefore ? { existed: true } : {}),
+          chargeError: reason
+        });
+        continue;
+      }
       saved.push({
         saveFailed: true,
         status,
         error: reason,
-        ...(err?.el === true ? { el: true } : {})
+        ...(err?.el === true ? { el: true } : {}),
+        // a copy (A2): the stored bill it is a copy of
+        ...(err?.copyOf ? { copyOf: String(err.copyOf) } : {}),
+        // an occupied month (T6): the amounts of the bills that stand there
+        ...(Array.isArray(err?.existingAmounts)
+          ? { existingAmounts: err.existingAmounts }
+          : {})
       });
+    } finally {
+      // V4: the building's turn is given back on every way out of this bill
+      release();
     }
   }
 
   res.json(saved);
+}
+
+/**
+ * One building's confirms, one at a time, in THIS process. Enough because the
+ * installation runs ONE api process (docker-compose: one `api` service, no replicas);
+ * a second api process would need the lock in the database instead.
+ */
+const buildingTurns = new Map<string, Promise<void>>();
+export async function buildingTurn(buildingId: string): Promise<() => void> {
+  const before = buildingTurns.get(buildingId) || Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((resolve) => (release = resolve));
+  const tail = before.then(() => mine);
+  buildingTurns.set(buildingId, tail);
+  await before;
+  return () => {
+    release();
+    if (buildingTurns.get(buildingId) === tail) buildingTurns.delete(buildingId);
+  };
 }
 
 /**
@@ -1942,7 +2429,13 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
           total === undefined
             ? undefined
             : Math.round((total - paidSoFar) * 100) / 100,
-        term: bill.term
+        term: bill.term,
+        // TWOBILLS T7: two bills of one supply in one month can read the same; their
+        // periods tell them apart
+        periodStart: bill.periodStart,
+        periodEnd: bill.periodEnd,
+        // U6: … and when their periods are the same too, their issue days
+        issueDate: bill.issueDate
       }
     });
   }

@@ -16,6 +16,7 @@ const EXPENSE_ID = 'e0000000000000000000000a';
 let buildings; // buildingId -> the building
 let parseBillPdf;
 let saveImpl;
+let monthBills; // the bills the month already holds
 const logged = [];
 
 jest.unstable_mockModule('@microrealestate/common', () => ({
@@ -28,11 +29,23 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
         Object.assign(this, doc);
         this._id = 'bill-1';
       }
+      // TWOBILLS T1: confirmBills validates the bill before it writes anything
+      async validate() {}
+
       async save() {
         return saveImpl(this);
       }
       toObject() {
         return { ...this };
+      }
+
+      // TWOBILLS: confirmBills reads the month's bills before it saves
+      static find() {
+        return { lean: async () => monthBills };
+      }
+
+      static findOne() {
+        return { lean: async () => null };
       }
     }
   },
@@ -101,6 +114,7 @@ beforeEach(() => {
     'b-1': { _id: 'b-1', expenses: [{ _id: EXPENSE_ID, name: 'ΔΕΗ κοινοχρήστων' }] }
   };
   saveImpl = async () => undefined;
+  monthBills = [];
 });
 
 describe('item 1 (row 1): a second bill for the same month', () => {
@@ -117,6 +131,22 @@ describe('item 1 (row 1): a second bill for the same month', () => {
       status: 409,
       error: 'Η δαπάνη «ΔΕΗ κοινοχρήστων» έχει ήδη λογαριασμό για τον Οκτώβριο 2026.',
       el: true
+    });
+  });
+
+  it('the month holds another bill (read before saving): the same sentence, a 409, nothing saved', async () => {
+    saveImpl = async () => {
+      throw new Error('must not be saved');
+    };
+    monthBills = [{ _id: 'other', totalAmount: 50, billingId: '999935585032', term: 2026100100 }];
+    const [row] = await confirm([validBill()]);
+    expect(row).toStrictEqual({
+      saveFailed: true,
+      status: 409,
+      error: 'Η δαπάνη «ΔΕΗ κοινοχρήστων» έχει ήδη λογαριασμό για τον Οκτώβριο 2026.',
+      el: true,
+      // the amounts that stand there (TWOBILLS T6)
+      existingAmounts: [50]
     });
   });
 

@@ -1024,6 +1024,23 @@ Recorded because the plan should not read as if it were right the first time:
 
 ---
 
+### 16.x Several bills of one supply in one month (TWOBILLS, 2026-12-23)
+
+The unique index `{realmId, buildingId, expenseId, term}` is a plain index now: a month may
+hold several bills (the landlord's ΔΕΗ issues two bills of one supply in one month, for two
+periods). A unique PARTIAL index on the same key plus `identityKey` (what the document
+prints, as the parse read it) stores a double submit once; every service's start
+(`syncIndexes`) replaces the old index, and a confirm that meets it (a database copy from
+before the change) repairs it once and saves again. Confirm: one building's confirms one at
+a time (in the one api process); a copy → 409 «Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί για
+τον <μήνα>.» with `copyOf`, except a copy of a bill stored without a charge sent with the
+charge on, which charges the stored bill (`chargedStored: true`); another bill of an occupied month needs `onOccupied: 'add' |
+'replace'` (replace only with one bill there; `replaceExisting: true` still means replace),
+and its 409 carries the amounts that stand there; the bridge sends the sum of the month's
+`chargedAmount`. The window asks the same choice of the later of two cards of one upload
+for one expense and month; the bell closes an item on a copy, and asks the choice before
+«Καταχώρηση» or after a 409. See MONEY_SURFACE_MATRIX and DEFERRED_DECISIONS D-14.
+
 ## 17. Slice 3 — the samples were never missing (correcting a 5-day-old false blocker)
 
 ### 17.1 What actually happened

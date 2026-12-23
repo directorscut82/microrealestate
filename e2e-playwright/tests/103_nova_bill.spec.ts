@@ -344,7 +344,12 @@ test('the card of a NOVA bill with a previous balance, in Greek', async ({
   await expect(dialog.getByAltText('Barcode πληρωμής')).toBeVisible();
   await expect(dialog).toContainText('Σαρώστε για πληρωμή');
   await expect(dialog).not.toContainText('Σαρώστε για πληρωμή (IRIS)');
-  await expect(dialog.locator('[data-cy=confirmBills]')).toBeVisible();
+  // The same bill was confirmed and charged by the test before: its card is a COPY
+  // (TWOBILLS, rule A4), which says so and cannot be confirmed again.
+  await expect(dialog).toContainText(
+    'Ο λογαριασμός φαίνεται να έχει καταχωρηθεί ήδη'
+  );
+  await expect(dialog.locator('[data-cy=confirmBills]')).toHaveCount(0);
   await page.screenshot({
     path: path.join(WORK, 'nova-card.png'),
     fullPage: true

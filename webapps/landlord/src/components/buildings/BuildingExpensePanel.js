@@ -37,6 +37,7 @@ import { termMonthYearGenitive } from '../../utils/greekMonths';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { isRowOfExpense } from '../../utils/expenseRows';
 import { billTermIsOutsideExpense } from '../../utils/billTerm';
+import { billsOfMonth, paidStateKey } from '../../utils/monthBills';
 import BillSourceDialog from './BillSourceDialog';
 import {
   LuFileText,
@@ -382,9 +383,35 @@ function BillPills({ bill, onOpen, t }) {
   );
 }
 
-function ExpenseRow({ row, value, onChange, onSave, saving, t, bill, onOpenBill }) {
-  const store = useContext(StoreContext);
+/**
+ * EVERY bill of an expense and month, when the month holds more than one (TWOBILLS): its
+ * amount, its paid state and its pills — so no bill of the month is out of reach. A month
+ * with one bill keeps its pills on the row, as before.
+ */
+export function ExpenseBills({ bills, onOpen, t }) {
+  if (!Array.isArray(bills) || bills.length < 2) return null;
   return (
+    <ul className="pl-4 pb-1 space-y-0.5" data-cy="expenseRowBills">
+      {bills.map((bill) => (
+        <li
+          key={String(bill._id)}
+          className="flex items-center gap-2 text-xs text-ink-muted"
+          data-cy="expenseRowBill"
+        >
+          <NumberFormat value={Number(bill.totalAmount) || 0} />
+          <span>·</span>
+          <span>{t(paidStateKey(bill))}</span>
+          <BillPills bill={bill} onOpen={onOpen} t={t} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ExpenseRow({ row, value, onChange, onSave, saving, t, bills = [], onOpenBill }) {
+  const store = useContext(StoreContext);
+  const several = bills.length > 1;
+  const line = (
     // The tenant and owner lists render the SAME expense name, so a test (or a
     // screenshot reviewer) cannot tell the two rows apart from their text. The side
     // and the expense id are the only way to address one unambiguously.
@@ -401,7 +428,9 @@ function ExpenseRow({ row, value, onChange, onSave, saving, t, bill, onOpenBill 
             landlord doesn't need to see HOW it's split on the statement line). */}
         {expenseDisplayLabel(t, row.name, row.type)}
       </span>
-      <BillPills bill={bill} onOpen={onOpenBill} t={t} />
+      {several ? null : (
+        <BillPills bill={bills[0]} onOpen={onOpenBill} t={t} />
+      )}
       {row.kind === 'variable' ? (
         <div className="flex items-center gap-1.5 shrink-0">
           <Input
@@ -436,6 +465,14 @@ function ExpenseRow({ row, value, onChange, onSave, saving, t, bill, onOpenBill 
       )}
     </div>
   );
+  return several ? (
+    <div>
+      {line}
+      <ExpenseBills bills={bills} onOpen={onOpenBill} t={t} />
+    </div>
+  ) : (
+    line
+  );
 }
 
 export default function BuildingExpensePanel({ building }) {
@@ -459,22 +496,14 @@ export default function BuildingExpensePanel({ building }) {
   );
   const [selectedTerm, setSelectedTerm] = useState(currentTerm);
   // The archived λογαριασμός / απόδειξη behind a δαπάνη row. ONE request per
-  // building (not per row) — the Bill collection's unique index is exactly
-  // (realmId, buildingId, expenseId, term), so the lookup below is an exact match
-  // on the same key the server uses, not a heuristic.
+  // building (not per row). A row's bills are those of its (expenseId, term) — the
+  // server's own month of a bill — and a month may hold SEVERAL (TWOBILLS): each row
+  // gets all of them (billsOfMonth), never one picked at random.
   const { data: bills = [] } = useQuery({
     queryKey: [QueryKeys.BILLS, building?._id],
     queryFn: () => fetchBills({ buildingId: building?._id }),
     enabled: !!building?._id
   });
-  const billByExpenseTerm = useMemo(() => {
-    const m = new Map();
-    for (const b of Array.isArray(bills) ? bills : []) {
-      if (!b?.expenseId || !b?.term) continue;
-      m.set(`${String(b.expenseId)}:${String(b.term)}`, b);
-    }
-    return m;
-  }, [bills]);
   const [sourceDialog, setSourceDialog] = useState(null);
 
   /**
@@ -857,9 +886,7 @@ export default function BuildingExpensePanel({ building }) {
                     key={`t-${row.expenseId}`}
                     row={row}
                     value={drafts[`tenant:${row.expenseId}`]}
-                    bill={billByExpenseTerm.get(
-                      `${row.expenseId}:${selectedTerm}`
-                    )}
+                    bills={billsOfMonth(bills, row.expenseId, selectedTerm)}
                     onOpenBill={handleOpenBill}
                     onChange={(id, v) => handleDraftChange(id, v, false)}
                     onSave={handleSaveRow}
@@ -891,9 +918,7 @@ export default function BuildingExpensePanel({ building }) {
                     key={`o-${row.expenseId}`}
                     row={row}
                     value={drafts[`owner:${row.expenseId}`]}
-                    bill={billByExpenseTerm.get(
-                      `${row.expenseId}:${selectedTerm}`
-                    )}
+                    bills={billsOfMonth(bills, row.expenseId, selectedTerm)}
                     onOpenBill={handleOpenBill}
                     onChange={(id, v) => handleDraftChange(id, v, true)}
                     onSave={handleSaveRow}

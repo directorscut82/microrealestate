@@ -44,7 +44,8 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
   }
 }));
 
-const { buildStatementEntries } = await import('../managers/billmanager.js');
+const { buildStatementEntries, legacyChargedOf, monthChargeOf, monthFigureOf } =
+  await import('../managers/billmanager.js');
 
 const TERM = 2026070100;
 
@@ -324,5 +325,57 @@ describe('buildStatementEntries — C6/C7 no-clobber', () => {
     };
     const entries = buildStatementEntries(b, 'other', 10, 'X', TERM);
     expect(entries.find((e) => e.expenseId === 'gen').amount).toBe(100);
+  });
+});
+
+// TWOBILLS (2026-12) — a month may hold several bills of one expense. The bridge is then
+// given the SUM of what the month's bills charged (monthChargeOf, from the bills), and
+// buildStatementEntries still REPLACES the expense's entry with the figure it is given:
+// one entry per expense, the sum — never «the figure that is there plus this one».
+describe('TWOBILLS — the figure the bridge sends is the sum of the month’s bills', () => {
+  it('two charged bills: the sum and the number of bills in it', () => {
+    expect(
+      monthChargeOf([{ chargedAmount: 120 }, { chargedAmount: 60 }])
+    ).toEqual({ sum: 180, count: 2, stored: 2 });
+  });
+
+  it('a bill recorded with the charge off (0) adds nothing and is not counted', () => {
+    expect(
+      monthChargeOf([{ chargedAmount: 120 }, { chargedAmount: 0 }, { chargedAmount: 30 }])
+    ).toEqual({ sum: 150, count: 2, stored: 3 });
+  });
+
+  it('the contributions are added as they are (the statement route rounds, as always)', () => {
+    expect(monthChargeOf([{ chargedAmount: 0.1 }, { chargedAmount: 0.2 }]).sum).toBe(0.3);
+    expect(monthChargeOf([{ chargedAmount: 0.004 }, { chargedAmount: 0.004 }])).toEqual({
+      sum: 0.008,
+      count: 2,
+      stored: 2
+    });
+    expect(monthChargeOf([{ chargedAmount: 0.005 }]).sum).toBe(0.005);
+  });
+
+  it('the sum replaces the expense’s entry: one entry, the sum', () => {
+    const { sum } = monthChargeOf([{ chargedAmount: 50 }, { chargedAmount: 25 }]);
+    const entries = buildStatementEntries(buildingWithTwoCharges(), 'water', sum, 'Νερό', TERM);
+    expect(entries.filter((e) => e.expenseId === 'water')).toEqual([
+      { expenseId: 'water', amount: 75, description: 'Νερό' }
+    ]);
+    expect(entries.find((e) => e.expenseId === 'power').amount).toBe(80);
+  });
+
+  it('the month’s figure of an expense as the building holds it (inputAmount), else none', () => {
+    expect(monthFigureOf(buildingWithTwoCharges(), 'water', TERM)).toBe(50);
+    expect(monthFigureOf(buildingWithTwoCharges(), 'elevator', TERM)).toBeNull();
+    expect(monthFigureOf(buildingWithTwoCharges(), 'water', 2026060100)).toBeNull();
+  });
+
+  it('a bill stored before the change counts only when the figure IS its amount, to the cent', () => {
+    expect(legacyChargedOf({ totalAmount: 120 }, 120)).toBe(120);
+    expect(legacyChargedOf({ totalAmount: 120 }, 100)).toBe(0);
+    expect(legacyChargedOf({ totalAmount: 120 }, 120.01)).toBe(0);
+    expect(legacyChargedOf({ totalAmount: 120 }, null)).toBe(0);
+    expect(legacyChargedOf({ totalAmount: 120, chargeableAmount: 50 }, 50)).toBe(50);
+    expect(legacyChargedOf({ totalAmount: 120, chargeableAmount: 50 }, 120)).toBe(0);
   });
 });

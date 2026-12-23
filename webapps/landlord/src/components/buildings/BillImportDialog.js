@@ -39,6 +39,13 @@ import ImportedBillCard from './ImportedBillCard';
 import { Input } from '../ui/input';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
+import {
+  atTheEnd,
+  cardState,
+  earlierInBatch,
+  sendsSource
+} from '../../utils/monthBills';
+import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { parseGreekMoney } from '../../utils/numberformat';
 import { greekReasonOf, markedText } from '../../utils/serverReason';
 import ResponsiveDialog from '../ResponsiveDialog';
@@ -96,6 +103,94 @@ const MISSING_FIELD_LABEL = {
   dueDate: 'Due Date'
 };
 
+/**
+ * What the card says about the month the bill lands on, when that month already holds
+ * bills (TWOBILLS): a copy of one of them is said to be one (it cannot be recorded
+ * again); another bill names what is there and asks — none chosen — whether to ADD it
+ * as another bill of the month or to REPLACE the month's one bill (offered only when
+ * one is there). Shared by the upload window and the bell.
+ */
+export function MonthChoice({ state, choice, onChoose, idPrefix }) {
+  const { t } = useTranslation('common');
+  const { month } = state;
+  if (month.copy) {
+    return (
+      <div>
+        <div data-cy="billCopy">{t('This bill appears to be already imported')}</div>
+        {month.copyUncharged ? (
+          <div data-cy="billCopyUncharged">
+            {t('The bill was recorded without charging the tenants.')}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  if (!month.occupied) return null;
+  const amountsOf = (list) =>
+    list.map((amount, i) => (
+      <Fragment key={i}>
+        {i > 0 ? ', ' : null}
+        <NumberFormat value={amount} />
+      </Fragment>
+    ));
+  // (the amounts inside the sentence, written as every amount of the card is)
+  const AT = '\u0001';
+  const [batchBefore, batchAfter = ''] = t(
+    'Another bill of this import is for the same expense and month ({{amount}}).',
+    { amount: AT }
+  ).split(AT);
+  return (
+    <div className="min-w-0 flex-1" data-cy="monthOccupied">
+      {month.amounts.length ? (
+        <div>
+          {t('A bill already exists for this period')}
+          {' — '}
+          {t('Existing amount')}: {amountsOf(month.amounts)}
+        </div>
+      ) : null}
+      {month.batch.length ? (
+        <div data-cy="monthInThisImport">
+          {batchBefore}
+          {amountsOf(month.batch)}
+          {batchAfter}
+        </div>
+      ) : null}
+      <RadioGroup
+        name={`${idPrefix}-month`}
+        value={choice || ''}
+        onValueChange={onChoose}
+        className="mt-1.5 gap-1"
+      >
+        <RadioGroupItem
+          id={`${idPrefix}-add`}
+          value="add"
+          className="text-xs"
+          data-cy="occupiedAdd"
+        >
+          {t('Add as another bill of the month')}
+        </RadioGroupItem>
+        {month.canReplace ? (
+          <RadioGroupItem
+            id={`${idPrefix}-replace`}
+            value="replace"
+            className="text-xs"
+            data-cy="occupiedReplace"
+          >
+            {t('Replace the existing bill')}
+          </RadioGroupItem>
+        ) : null}
+      </RadioGroup>
+      {state.needsChoice ? (
+        <div className="mt-1 font-medium" data-cy="occupiedNeedsChoice">
+          {state.choices.length === 1
+            ? t('Choose add to record it.')
+            : t('Choose add or replace.')}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ResultCard({
   result,
   buildings,
@@ -108,8 +203,11 @@ function ResultCard({
   onAssignBuilding,
   onAssignExpense,
   onCreateExpense,
-  onToggleReplace,
-  replaceFlags,
+  // the landlord's answer for a bill whose month is already occupied: {uid: 'add'|'replace'}
+  onChoose,
+  choices,
+  // T5: the earlier cards of this import on the same expense and month
+  earlier,
   chargeFlags,
   onToggleCharge,
   amountOverride,
@@ -341,6 +439,10 @@ function ResultCard({
   }
 
   const { parsed, match, existingAmount, duplicate } = result;
+  const monthState = cardState(result, choices[keyOf(result)], {
+    earlier,
+    charge: !!chargeFlags[keyOf(result)]
+  });
   // Effective assignment: an exact server match wins; otherwise the user's
   // in-dialog selection (assignment). An unmatched result is confirmable only
   // once BOTH building and expense are chosen.
@@ -499,7 +601,10 @@ function ResultCard({
     String(identifiedBuildingId) !== String(openedFromBuilding._id);
 
   return (
-    <div className="rounded-lg border border-border overflow-hidden">
+    <div
+      className="rounded-lg border border-border overflow-hidden"
+      data-cy="billImportCard"
+    >
       {/* ─ HEADER ────────────────────────────────────────────────────────────
           One line of identity: the file, then the provider and the month this
           bill will POST TO. The month used to be absent even though two of the
@@ -575,7 +680,8 @@ function ResultCard({
             it is the remedy for that specific warning. */}
         {(wrongBuilding ||
           startsAfterBillTerm ||
-          existingAmount !== undefined ||
+          monthState.month.occupied ||
+          monthState.month.copy ||
           hasArrears ||
           parserWarnings.length > 0 ||
           duplicate) && (
@@ -665,30 +771,18 @@ function ResultCard({
               </div>
             )}
 
-            {/* Same term, different amount: offer the upsert, because replacing
-                at THIS term is exactly the right remedy here. */}
-            {existingAmount !== undefined && (
+            {/* The same month already holds bills: this document is one of them (a
+                copy, not confirmable), or the landlord chooses to add it or to replace
+                the month's one bill — nothing is added silently. */}
+            {(monthState.month.occupied || monthState.month.copy) && (
               <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
                 <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                <div className="min-w-0 flex-1">
-                  <div>
-                    {t('A bill already exists for this period')}
-                    {' — '}
-                    {t('Existing amount')}:{' '}
-                    <NumberFormat value={existingAmount} />
-                  </div>
-                  <label
-                    htmlFor={`replace-${keyOf(result)}`}
-                    className="mt-1.5 flex cursor-pointer items-center gap-2"
-                  >
-                    <Switch
-                      id={`replace-${keyOf(result)}`}
-                      checked={!!replaceFlags[keyOf(result)]}
-                      onCheckedChange={() => onToggleReplace(keyOf(result))}
-                    />
-                    <span>{t('Replace the existing bill')}</span>
-                  </label>
-                </div>
+                <MonthChoice
+                  state={monthState}
+                  choice={choices[keyOf(result)]}
+                  onChoose={(value) => onChoose(keyOf(result), value)}
+                  idPrefix={`month-${keyOf(result)}`}
+                />
               </div>
             )}
 
@@ -1005,7 +1099,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
   const [results, setResults] = useState([]);
   // The bills that were saved, once the window shows its result (state 'done').
   const [done, setDone] = useState([]);
-  const [replaceFlags, setReplaceFlags] = useState({});
+  // What the landlord chose for a bill whose month already holds bills: {_uid: 'add'|'replace'}
+  const [choices, setChoices] = useState({});
   // O3: per-result edited amount (raw string as typed) overriding the parsed
   // total when the operator corrects an OCR misread. {_uid: '123,45'}
   const [amountOverrides, setAmountOverrides] = useState({});
@@ -1033,7 +1128,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
       setFiles([]);
       setResults([]);
       setDone([]);
-      setReplaceFlags({});
+      setChoices({});
       setChargeFlags({});
       setAssignments({});
       setAmountOverrides({});
@@ -1210,10 +1305,25 @@ export default function BillImportDialog({ open, setOpen, building }) {
     },
     [assignments]
   );
+  // …and its month allows it (TWOBILLS): not a copy, and a month that already holds a
+  // bill only once the landlord chose to add or to replace.
+  const earlier = useMemo(
+    () => earlierInBatch(results, resolvedAssignment),
+    [results, resolvedAssignment]
+  );
+  const monthAllows = useCallback(
+    (result) =>
+      cardState(result, choices[result._uid], {
+        earlier: earlier.get(result._uid),
+        charge: !!chargeFlags[result._uid]
+      }).confirmable,
+    [choices, earlier, chargeFlags]
+  );
 
   const handleConfirm = useCallback(async () => {
     const confirmable = results
       .filter((r) => r.success)
+      .filter((r) => monthAllows(r))
       .map((r) => ({ r, a: resolvedAssignment(r) }))
       .filter(({ a }) => !!a);
     if (confirmable.length === 0) return;
@@ -1282,7 +1392,10 @@ export default function BillImportDialog({ open, setOpen, building }) {
           // Slice 6 — carry the raw OCR text to persist on the Bill for later
           // απόδειξη matching (the server rebuilds the match bag from it).
           ocrText: r.parsed.ocrText,
-          replaceExisting: !!replaceFlags[r._uid],
+          onOccupied: cardState(r, choices[r._uid], { earlier: earlier.get(r._uid) })
+            .onOccupied,
+          // T2: the identity of the document as the parse READ it
+          identityKey: r.identityKey,
           chargeThisMonth: !!chargeFlags[r._uid],
           expenseName
         };
@@ -1299,7 +1412,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
       // source PDF wasn't stored (the bill itself saved fine).
       const archiveResults = await Promise.all(
         (Array.isArray(savedBills) ? savedBills : []).map((row, k) => {
-          if (!row || row.saveFailed || !row._id) return null;
+          if (!sendsSource(row)) return null;
           const uid = confirmable[k]?.r?._uid;
           const idx = uid ? Number(String(uid).split(':')[0]) : NaN;
           const file = Number.isInteger(idx) ? files[idx] : undefined;
@@ -1405,15 +1518,24 @@ export default function BillImportDialog({ open, setOpen, building }) {
           term: row.term ?? sent.term,
           amount: row.totalAmount ?? sent.totalAmount,
           buildingId: sent.buildingId,
+          expenseId: sent.expenseId,
           expenseName: sent.expenseName,
           chargeRequested: !!row.chargeRequested,
           chargeError: row.chargeError || null,
+          // U1: charged, and the statement's own error after saving
+          statementError: row.statementError,
+          statementErrorEl: row.statementErrorEl === true,
           chargeOutcome: Array.isArray(row.chargeOutcome)
             ? row.chargeOutcome
-            : []
+            : [],
+          // the month's sum for the expense and the number of bills in it (TWOBILLS)
+          monthSum: row.monthSum,
+          monthBills: row.monthBills,
+          monthStored: row.monthStored
         }));
       if (finished.some((b) => b.chargeRequested)) {
-        setDone(finished);
+        // T4a: every card of one expense and month says what stands at the end
+        setDone(atTheEnd(finished));
         setState('done');
       } else {
         handleClose();
@@ -1429,7 +1551,9 @@ export default function BillImportDialog({ open, setOpen, building }) {
     results,
     files,
     resolvedAssignment,
-    replaceFlags,
+    monthAllows,
+    earlier,
+    choices,
     chargeFlags,
     // Was MISSING: effectiveAmount() reads amountOverrides, so without it the
     // memoised callback closed over the pre-edit map and a corrected OCR amount
@@ -1446,11 +1570,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
     t
   ]);
 
-  const handleToggleReplace = useCallback((uid) => {
-    setReplaceFlags((prev) => ({
-      ...prev,
-      [uid]: !prev[uid]
-    }));
+  const handleChoose = useCallback((uid, value) => {
+    setChoices((prev) => ({ ...prev, [uid]: value }));
   }, []);
 
   const handleToggleCharge = useCallback((uid) => {
@@ -1461,7 +1582,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
   }, []);
 
   const confirmableCount = results.filter(
-    (r) => r.success && !!resolvedAssignment(r)
+    (r) => r.success && !!resolvedAssignment(r) && monthAllows(r)
   ).length;
   const failedCount = results.filter((r) => !r.success).length;
   const unassignedCount = results.filter(
@@ -1583,8 +1704,9 @@ export default function BillImportDialog({ open, setOpen, building }) {
                     onAssignBuilding={assignBuilding}
                     onAssignExpense={assignExpense}
                     onCreateExpense={handleCreateExpense}
-                    onToggleReplace={handleToggleReplace}
-                    replaceFlags={replaceFlags}
+                    onChoose={handleChoose}
+                    choices={choices}
+                    earlier={earlier.get(result._uid)}
                     chargeFlags={chargeFlags}
                     onToggleCharge={handleToggleCharge}
                     amountOverride={amountOverrides[result._uid]}

@@ -947,6 +947,39 @@ client, and the form's box is the only warning. In the form, a date typed digit 
 passes through the years 0002, 0020 and 0202; those are not read as lease dates (years
 1900–2999 are). An expense added in the form has no state and does not follow the lease's dates.
 
+
+## D-14 — A second bill of a month is not billed to a tenant whose month was already closed — OPEN (2026-12-23)
+
+**What was decided (TWOBILLS, owner decision 23/12/2026).** A month of an expense may hold
+several bills of one supply (two periods billed in one month): both are kept and both are
+charged. The month's figure of the expense is the SUM of what its charged bills put in
+(`Bill.chargedAmount`, computed from the bills — `billmanager.ts` `monthChargeOf`), one row
+per flat, expense and month as before.
+
+**The limit.** When a tenant's month is already closed (over, or paid in full) and his
+rent already holds a line for that expense and month, a later increase of the month's
+figure — a second bill added — is NOT billed to him: a closed rent keeps the line it took
+when it closed, and that line covers the row whatever its new amount
+(`businesslogic/carriedshares.ts` `coverRows`, rule 1). The same is true today of a figure
+raised by hand. Measured on the sandbox (TEST organisation, 23/12/2026): bill A 120,00
+charged in December (Α's share 48,00), Α pays December in full, bill B 60,00 added with
+«Προσθήκη»: the row of Α's flat becomes 72,00, Α's December rent holds 48,00 and his
+January rent holds nothing of it; the outcome says `billed`, `billedAmount: 48`.
+
+**What the screens say.** The upload window's result card and the bell's card show for
+each tenant what his rent HOLDS (48,00), and under the list «<flat · tenant> — Δεν
+χρεώθηκαν 24,00 €: ο μήνας είχε ήδη κλείσει για τον ενοικιαστή.» (`utils/monthBills.js`
+`heldShares`). No card prints a share as charged that no rent holds.
+
+**What stays open.** Carrying such a difference to the tenant's next open month (as D-10
+does for a share of a month that was closed before its row existed) is another order: it
+needs a second line per (unit, expense, month), which the payment keys
+(`chargecarry.ts` `buildingLineKey`) and `saveMonthlyStatement` do not allow today.
+
+**The index.** A database copy made before this change brings the old unique index back;
+the first second bill of a month repairs it (`confirmBills`: one `syncIndexes`, one retry),
+and so does any service start.
+
 ---
 
 When a deferred decision becomes urgent, move it from this file to an

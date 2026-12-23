@@ -34,6 +34,8 @@ import {
 import { useCallback, useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
+import { bellMonthOf, cardState } from '../utils/monthBills';
+import { MonthChoice } from './buildings/BillImportDialog';
 import { Button } from './ui/button';
 import ConfirmedBillCard from './ConfirmedBillCard';
 import { ExpenseFormDialog } from './buildings/ExpenseFormDialog';
@@ -423,10 +425,13 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const queryClient = useQueryClient();
   const [assignment, setAssignment] = useState(null); // {buildingId, expenseId}
   const [charge, setCharge] = useState(false);
+  // TWOBILLS: 'add' | 'replace' when the bill's month already holds a bill
+  const [choice, setChoice] = useState(undefined);
   const [error, setError] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
 
   const parsed = useMemo(() => item.parsed || {}, [item.parsed]);
+
   // A suggestion is only a MATCH when it names an expense. A κοινόχρηστος
   // shared-meter hit identifies the BUILDING but has no δαπάνη yet (the poller
   // returns expenseId:''), so it must render the no-match card — which offers the
@@ -448,6 +453,16 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   );
   const expenseOptions = (selectedBuilding?.expenses || []).filter(
     (e) => !e.endTerm
+  );
+
+  // What the month this bill lands on already holds: GET /inbox says it for the
+  // suggested expense; a refusal (409) says it for the one the landlord picked (T6). A
+  // copy is recorded by closing the item; another bill waits for the landlord's choice.
+  const [occupiedAfter, setOccupiedAfter] = useState(null); // {buildingId, expenseId, amounts}
+  const monthState = cardState(
+    bellMonthOf(item, { match, buildingId, expenseId }, occupiedAfter),
+    choice,
+    { lane: 'bell', charge }
   );
 
   const invalidateAfterConfirm = useCallback(
@@ -479,6 +494,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         buildingId,
         expenseId,
         chargeThisMonth: charge,
+        onOccupied: monthState.onOccupied,
         expenseName:
           match?.expenseName ||
           expenseOptions.find((e) => String(e._id) === String(expenseId))?.name
@@ -502,10 +518,23 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         chargeError: row?.chargeError || null,
         chargeOutcome: Array.isArray(row?.chargeOutcome)
           ? row.chargeOutcome
-          : []
+          : [],
+        // the server's answer to a copy: the bill already recorded, nothing charged
+        copy: row?.copy === true,
+        statementError: row?.statementError,
+        statementErrorEl: row?.statementErrorEl === true,
+        monthSum: row?.monthSum,
+        monthBills: row?.monthBills
       });
     },
     onError: (err) => {
+      const standing = err?.response?.data?.existingAmounts;
+      if (err?.response?.status === 409 && Array.isArray(standing)) {
+        // the month turned out to be occupied: the card shows what stands there and asks
+        setOccupiedAfter({ buildingId, expenseId, amounts: standing });
+        setChoice(undefined);
+        return;
+      }
       setError(
         greekReasonOf(err, { statuses: [403, 404, 409, 422] }) ||
           t('Failed to save bills')
@@ -886,6 +915,18 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </>
       )}
 
+      {(monthState.month.occupied || monthState.month.copy) && (
+        <div className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
+          <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
+          <MonthChoice
+            state={monthState}
+            choice={choice}
+            onChoose={setChoice}
+            idPrefix={`inbox-month-${item._id}`}
+          />
+        </div>
+      )}
+
       {error && (
         <div className="text-xs rounded-md bg-destructive/5 border border-destructive/30 p-2 text-destructive">
           {error}
@@ -917,7 +958,9 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           </Button>
           <Button
             size="sm"
-            disabled={busy || !buildingId || !expenseId}
+            disabled={
+              busy || !buildingId || !expenseId || !monthState.confirmable
+            }
             onClick={() => {
               setError(null);
               confirmMutation.mutate();

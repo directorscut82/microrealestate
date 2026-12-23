@@ -84,15 +84,32 @@ const BillSchema = new mongoose.Schema<CollectionTypes.Bill>({
       createdDate: Date
     }
   ],
+  // TWOBILLS (2026-12): the identity of the DOCUMENT — what it prints and nothing the
+  // server fills in (billidentity.ts `billIdentityKey`). Absent on a bill stored before
+  // it existed, and on a bill whose key is empty (no total): such a bill is outside the
+  // unique index below and is compared by the same parts, read from its fields.
+  identityKey: String,
+  // What this bill put into the month's figure of its expense when it was confirmed with
+  // «Χρέωση ενοικιαστών» (its chargeable amount, else its total), 0 when it was not
+  // charged. The month's figure is the SUM of these over the month's bills of the
+  // expense, computed from the bills. Absent on a bill stored before it existed: read
+  // once by the legacy rule (billmanager `resolveLegacyCharged`) and written then.
+  chargedAmount: Number,
   paymentProofUrl: String,
   paymentDate: Date,
   createdDate: Date,
   updatedDate: Date
 });
 
+// A month of an expense may hold several bills (TWOBILLS): this was a UNIQUE index, so a
+// second bill of the same supply in a month was refused or overwrote the first. Every
+// service's start (mongoclient syncIndexes) replaces the old unique index by this one.
+BillSchema.index({ realmId: 1, buildingId: 1, expenseId: 1, term: 1 });
+// The same DOCUMENT twice in one month is stored once: a double submit of one confirm
+// (two requests that both found the month without it) leaves one bill.
 BillSchema.index(
-  { realmId: 1, buildingId: 1, expenseId: 1, term: 1 },
-  { unique: true }
+  { realmId: 1, buildingId: 1, expenseId: 1, term: 1, identityKey: 1 },
+  { unique: true, partialFilterExpression: { identityKey: { $type: 'string' } } }
 );
 BillSchema.index({ realmId: 1, status: 1 });
 BillSchema.index({ realmId: 1, billingId: 1 });

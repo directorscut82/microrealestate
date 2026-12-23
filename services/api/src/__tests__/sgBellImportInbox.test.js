@@ -35,7 +35,8 @@ jest.unstable_mockModule('../managers/billmanager.js', () => ({
   confirmBills: async () => {}
 }));
 jest.unstable_mockModule('../managers/billidentity.js', () => ({
-  findDuplicateBillByIdentity: async () => null
+  findDuplicateBillByIdentity: async () => null,
+  billIdentityKey: () => ''
 }));
 jest.unstable_mockModule('../managers/buildingmanager.js', () => ({
   buildE9Preview: async () => ({})
