@@ -420,6 +420,8 @@ export function toRentData(
 
 export function toOccupantData(inputOccupant: AnyRecord): AnyRecord {
   const occupant: AnyRecord = JSON.parse(JSON.stringify(inputOccupant));
+  // the bot's own record of what it wrote (rentmanager.ts recordBotRentPayment): never sent
+  delete occupant.botReceipts;
 
   Object.assign(occupant, {
     beginDate: _dateOrToday(occupant.beginDate).format('DD/MM/YYYY'),

@@ -10,8 +10,9 @@ import {
 } from '@microrealestate/common';
 import type { ReqNoParams, ReqWithId, ReqWithIdTerm, ReqWithYearMonth, Res } from '../types/requests.js';
 import axios from 'axios';
+import crypto from 'crypto';
 import moment from 'moment';
-import { num } from '../utils/greektext.js';
+import { monthYear, monthYearAccusative, num } from '../utils/greektext.js';
 import { orgNow } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
 import type { CollectionTypes } from '@microrealestate/types';
@@ -836,6 +837,12 @@ export async function updateByTerm(req: ReqWithIdTerm, res: Res) {
 // writes against the same baseline but not stale single-tab writes.
 // This is intentional PUT semantics — confirm with product before changing
 // to merge/append behavior.
+//
+// The writer is in two parts. COMPUTE (`_computeByTerm`) reads the tenant and its
+// buildings, validates the payments and prices the ledger; it writes nothing. COMMIT
+// (`_commitByTerm`) is the write, conditional on the version COMPUTE read.
+// `_updateByTerm` runs them for the payment window and the express payment, with the
+// e-mail status read between them, as it always did.
 async function _updateByTerm(
   authorizationHeader: string | undefined,
   locale: string | undefined,
@@ -846,6 +853,102 @@ async function _updateByTerm(
   // in the same request (express): the version of that copy.
   snapshot?: { version: number | undefined }
 ): Promise<AnyRecord> {
+  const computed = await _computeByTerm(realm, term, paymentData, snapshot);
+
+  const emailStatus =
+    (await _getEmailStatus(
+      authorizationHeader,
+      locale,
+      realm,
+      Number(term)
+    ).catch((e) => logger.error(String(e)))) || {};
+
+  const savedOccupant: AnyRecord = await _commitByTerm(realm, computed);
+
+  if (!savedOccupant) {
+    throw new ServiceError(
+      'Payment conflict: another update was made simultaneously. Please retry.',
+      409
+    );
+  }
+
+  const rent = savedOccupant.rents.filter(
+    (rent: AnyRecord) => rent.term === Number(term)
+  )[0];
+
+  return FD.toRentData(
+    rent,
+    savedOccupant,
+    (emailStatus as AnyRecord)?.[String(savedOccupant._id)],
+    // Wave-17 B3: savedOccupant.rents contains the full ledger here (no
+    // term filter has been applied), so the running-balance check sees
+    // every prior/later rent including the just-saved settlement.
+    savedOccupant.rents
+  );
+}
+
+// A copy of stored values that keeps every kind as read (NaN, Infinity, dates, the
+// driver's ObjectId and Decimal128): lists and plain objects are copied, a date is copied,
+// any other value is kept as it is (the pricing never changes one in place).
+// a date of any realm
+const _isDate = (v: unknown): boolean =>
+  Object.prototype.toString.call(v) === '[object Date]';
+// A plain object (of any realm), not an instance of a class.
+const _plain = (v: unknown): boolean => {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || _isDate(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+};
+
+function _storedCopy(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(_storedCopy);
+  if (_isDate(v)) return new Date((v as Date).getTime());
+  if (v && typeof v === 'object') {
+    if (!_plain(v)) return v;
+    const out: AnyRecord = {};
+    for (const key of Object.keys(v)) out[key] = _storedCopy((v as AnyRecord)[key]);
+    return out;
+  }
+  return v;
+}
+
+type ComputedTerm = {
+  // the tenant as read (its `rents` replaced by the new ledger)
+  occupant: AnyRecord;
+  documentVersion: number | undefined;
+  // the stored ledger, and its month of the term, as they were before the pricing
+  rentsBefore: AnyRecord[];
+  monthBefore: AnyRecord | undefined;
+  rents: AnyRecord[];
+};
+
+// COMMIT: the tenant's ledger replaced, only if the tenant is still at the version
+// COMPUTE read (and, for the bot, matches its own conditions and takes its receipt).
+// The updated document, or null when the filter matched nothing.
+async function _commitByTerm(
+  realm: CollectionTypes.Realm | null | undefined,
+  computed: ComputedTerm,
+  // the bot's own conditions and its own update, which names its paths
+  bot?: { filter: AnyRecord; update: AnyRecord }
+): Promise<AnyRecord> {
+  return (await Collections.Tenant.findOneAndUpdate(
+    {
+      _id: computed.occupant._id,
+      realmId: realm!._id,
+      __v: computed.documentVersion,
+      ...(bot ? bot.filter : {})
+    },
+    bot ? bot.update : { $set: { rents: computed.rents }, $inc: { __v: 1 } },
+    { new: true }
+  ).lean()) as AnyRecord;
+}
+
+async function _computeByTerm(
+  realm: CollectionTypes.Realm | null | undefined,
+  term: string,
+  paymentData: AnyRecord,
+  snapshot?: { version: number | undefined }
+): Promise<ComputedTerm> {
   if (!paymentData.promo || Number(paymentData.promo) <= 0) {
     paymentData.promo = 0;
     paymentData.notepromo = null;
@@ -897,6 +1000,14 @@ async function _updateByTerm(
       409
     );
   }
+
+  // The stored ledger as it was, untouched (`Contract.payTerm` replaces the entries of
+  // the array it is given in place). Taken after the version checks, as nothing else
+  // reads the ledger before them; an empty entry among the rents is kept as it is.
+  const rentsBefore: AnyRecord[] = _storedCopy(occupant.rents || []) as AnyRecord[];
+  const monthBefore: AnyRecord | undefined = rentsBefore.find(
+    (r: AnyRecord) => !!r && Number(r.term) === Number(term)
+  );
 
   // Fetch buildings for the tenant's properties so building charges (and
   // their VATs) are recomputed when the rent is repaid. Without this,
@@ -1437,44 +1548,13 @@ async function _updateByTerm(
     throw new ServiceError(msg, 422);
   }
 
-  const emailStatus =
-    (await _getEmailStatus(
-      authorizationHeader,
-      locale,
-      realm,
-      Number(term)
-    ).catch((e) => logger.error(String(e)))) || {};
-
-  const savedOccupant: AnyRecord = await Collections.Tenant.findOneAndUpdate(
-    {
-      _id: occupant._id,
-      realmId: realm!._id,
-      __v: documentVersion
-    },
-    { $set: { rents: occupant.rents }, $inc: { __v: 1 } },
-    { new: true }
-  ).lean();
-
-  if (!savedOccupant) {
-    throw new ServiceError(
-      'Payment conflict: another update was made simultaneously. Please retry.',
-      409
-    );
-  }
-
-  const rent = savedOccupant.rents.filter(
-    (rent: AnyRecord) => rent.term === Number(term)
-  )[0];
-
-  return FD.toRentData(
-    rent,
-    savedOccupant,
-    (emailStatus as AnyRecord)?.[String(savedOccupant._id)],
-    // Wave-17 B3: savedOccupant.rents contains the full ledger here (no
-    // term filter has been applied), so the running-balance check sees
-    // every prior/later rent including the just-saved settlement.
-    savedOccupant.rents
-  );
+  return {
+    occupant,
+    documentVersion,
+    rentsBefore,
+    monthBefore,
+    rents: occupant.rents
+  };
 }
 
 export async function rentsOfOccupant(req: ReqWithId, res: Res) {
@@ -1592,4 +1672,720 @@ export async function all(req: ReqWithYearMonth, res: Res) {
       'months'
     )
   );
+}
+
+// ── The bot's door: PREVIEW and RECORD of one rent payment ────────────────────────────
+//
+// For the Telegram bot's confirmed «rent payment» command. PREVIEW answers what the month
+// owes and what ONE more payment of this amount and type would leave (the QUOTE the
+// landlord confirms), sealed by the server; RECORD writes exactly that payment, only for a
+// quote PREVIEW sealed, only if every part of it is still true, at most once per dialogue
+// and on one tenant only (its receipt is pushed onto `botReceipts` by the same conditional
+// write; a unique index over the organisation and the dialogue holds it across tenants),
+// and never changing anything stored in any month. Both go through COMPUTE / COMMIT above
+// with the payments the payment window would send: the month's stored payments + the new
+// one. No e-mail status read: there is no user token.
+
+type BotRefusalCode =
+  | 'notStarted'
+  | 'noMonth'
+  | 'notMonthly'
+  | 'archived'
+  | 'amount'
+  | 'type'
+  | 'full'
+  | 'sameLabel'
+  | 'notAppendable'
+  | 'ledger'
+  | 'changed'
+  | 'quote';
+
+export type BotRefusal = { code: BotRefusalCode; text: string };
+
+export type BotQuote = {
+  tenantId: string;
+  label: string;
+  term: number;
+  amountCents: number;
+  type: string;
+  date: string;
+  version: number | undefined;
+  beforeCents: number;
+  afterCents: number;
+  attribution: { category: string; lineKey: string; amountCents: number }[];
+  archived: false;
+  terminationDate: string | null;
+  monthly: true;
+  recentReceipts: { amountCents: number; at: string }[];
+  // HMAC-SHA256 of the quote by the server (`_botSealOf`)
+  seal: string;
+};
+
+type BotRecordAnswer =
+  | { state: 'recorded' | 'already'; receipt: AnyRecord }
+  | ({ state: 'refused' } & BotRefusal);
+
+const BOT_PAYMENT_TYPES = ['cash', 'transfer', 'cheque'];
+const BOT_REFERENCE = 'Telegram';
+// the routes' cap (validateArrayMaxLength(paymentData.payments, 20, …))
+const BOT_MAX_PAYMENTS = 20;
+// the writer's cap on an amount: 10.000.000,00 €
+const BOT_MAX_CENTS = 1000000000;
+const BOT_RECENT_MS = 24 * 60 * 60 * 1000;
+
+function _botText(code: BotRefusalCode, term: unknown): string {
+  const month = monthYear(term as string);
+  const monthAcc = monthYearAccusative(term as string);
+  switch (code) {
+    case 'notStarted':
+      return `Ο ${month} δεν έχει αρχίσει ακόμη, γι' αυτό δεν δέχεται καταβολή.`;
+    case 'noMonth':
+      return monthAcc
+        ? `Ο ενοικιαστής δεν έχει ενοίκιο για τον ${monthAcc}.`
+        : 'Ο ενοικιαστής δεν έχει ενοίκιο για αυτόν τον μήνα.';
+    case 'notMonthly':
+      return 'Η μίσθωση του ενοικιαστή δεν είναι μηνιαία: η καταβολή καταχωρείται στην εφαρμογή.';
+    case 'archived':
+      return 'Ο ενοικιαστής είναι αρχειοθετημένος: η καταβολή καταχωρείται στην εφαρμογή.';
+    case 'amount':
+      return 'Το ποσό πρέπει να είναι από 0,01 € έως 10.000.000,00 €.';
+    case 'type':
+      return 'Ο τρόπος πληρωμής πρέπει να είναι μετρητά, μεταφορά ή επιταγή.';
+    case 'full':
+      return `Ο ${month} έχει ήδη 20 καταβολές, όσες δέχεται ένας μήνας: η καταβολή καταχωρείται στην εφαρμογή.`;
+    case 'sameLabel':
+      return 'Υπάρχει κι άλλος ενοικιαστής με το ίδιο όνομα και τα ίδια ακίνητα: η καταβολή καταχωρείται στην εφαρμογή.';
+    case 'notAppendable':
+      return `Ο ${month} έχει καταχωρήσεις που θα άλλαζαν αν η καταβολή αποθηκευόταν από το bot: καταχωρήστε την στην εφαρμογή.`;
+    case 'changed':
+      return 'Δεν καταχωρήθηκε: τα στοιχεία άλλαξαν από την επιβεβαίωση. Στείλτε ξανά την εντολή.';
+    case 'quote':
+      return 'Η επιβεβαίωση δεν είναι έγκυρη. Στείλτε ξανά την εντολή.';
+    default:
+      return 'Η εφαρμογή δεν δέχεται αυτή την καταβολή: καταχωρήστε την στην εφαρμογή.';
+  }
+}
+const BOT_TEXT_RACE =
+  'Ο ενοικιαστής άλλαξε την ίδια στιγμή από άλλο σημείο της εφαρμογής. Στείλτε ξανά την εντολή.';
+
+const _botRefused = (code: BotRefusalCode, term: unknown) => ({
+  refused: { code, text: _botText(code, term) } as BotRefusal
+});
+
+const _cents = (n: unknown): number => Math.round((Number(n) || 0) * 100);
+const _str = (v: unknown): string =>
+  v === undefined || v === null ? '' : String(v);
+const _same = (a: unknown, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+const _isId = (v: unknown): boolean =>
+  typeof v === 'string' && /^[a-f0-9]{24}$/i.test(v);
+/** «name · the lease's properties», as the confirmation names the tenant. */
+function _botLabel(tenant: AnyRecord): string {
+  const properties = ((tenant?.properties || []) as AnyRecord[])
+    .map((p) => p?.property?.name)
+    .filter(Boolean)
+    .map(String);
+  return [_str(tenant?.name), ...(properties.length ? [properties.join(', ')] : [])].join(' · ');
+}
+
+// The month's stored payments as the payment window sends them back with a new one
+// (webapps/landlord/src/components/payment/PaymentTabs.js `_normalizedRentPayments`).
+function _botStoredPayments(month: AnyRecord): AnyRecord[] {
+  // a month whose payments are not a list is refused by `_botAppendOnlyDiff`
+  return ((Array.isArray(month?.payments) ? month.payments : []) as AnyRecord[])
+    .filter((p) => Number(p?.amount) > 0)
+    .map((p) => ({
+      amount: Number(p.amount) || 0,
+      date: p.date || '',
+      type: p.type || 'transfer',
+      reference: p.reference || '',
+      description: p.description || '',
+      promo: Number(p.promo) || 0,
+      notepromo: p.notepromo || '',
+      extracharge: Number(p.extracharge) || 0,
+      noteextracharge: p.noteextracharge || '',
+      allocation: Array.isArray(p.allocation) ? p.allocation : []
+    }));
+}
+
+// THE CHECK. The bot WRITES only A1 to A3 (`_botUpdate` names those paths); the
+// computation must agree with the store at every other key of every month, at every
+// depth, with A4 and A5 the only differences the check tolerates (they are not written).
+// The stored ledger is read as stored (`_storedCopy`: no conversion of any kind).
+//
+//  A1. the month of the term: its stored payments, in their order, then ONE new payment;
+//  A2. the month of the term: `total.payment`, by exactly the new payment's amount (the
+//      only total a payment moves: `7_total.ts`);
+//  A3. every month after it: `total.balance` and `total.grandTotal` (the carry, D-8);
+//  A4. empty stays empty: a field empty in the store (absent, undefined, null, '', and
+//      for an attribution also []) may come out empty in another spelling or as its
+//      neutral default ('' or 0); in the month of the term a stored payment's empty
+//      attribution may be filled and its empty type may become transfer.
+//  A5. an identifier a later version of the pricing writes on a line stored before it
+//      (`BOT_ADDED_IDENTIFIERS`): absent in the store, it may come out with a value; every
+//      other key of the line is compared as stored, and a stored value of it is kept.
+// So a month is never priced again by the bot: base lines that would move are a refusal.
+
+// A5's identifiers, by ruling; nothing is added to them without one: what `_lineIds` of
+// `1_base.ts` writes on a building charge line since 29a1b92e (23/11/2026). A line priced
+// before that day carries none of them.
+const BOT_ADDED_IDENTIFIERS: { list: string; key: string; since: string }[] = [
+  { list: 'buildingCharges', key: 'propertyId', since: '29a1b92e' },
+  { list: 'buildingCharges', key: 'expenseId', since: '29a1b92e' },
+  { list: 'buildingCharges', key: 'repairId', since: '29a1b92e' }
+];
+
+const _absent = (v: unknown): boolean => v === undefined || v === null;
+const _finite = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The stored months as the bot can append to them: each an object with a finite numeric
+ * term, its payments a list or absent, the terms strictly ascending.
+ */
+function _botMonthsInOrder(rents: unknown): boolean {
+  if (!Array.isArray(rents)) return false;
+  let last = -Infinity;
+  for (const month of rents) {
+    if (_kind(month) !== 'object') return false;
+    const { term, payments } = month as AnyRecord;
+    if (!_finite(term) || term <= last) return false;
+    if (payments !== undefined && !Array.isArray(payments)) return false;
+    last = term;
+  }
+  return true;
+}
+
+// NaN and Infinity are values, never «empty».
+const _empty = (v: unknown, attribution: boolean): boolean =>
+  v === undefined ||
+  v === null ||
+  v === '' ||
+  (attribution && Array.isArray(v) && v.length === 0);
+const _kind = (v: unknown): string => {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return 'array';
+  if (_isDate(v)) return 'date';
+  // a value of the driver (ObjectId, Decimal128, …): compared as a whole
+  if (typeof v === 'object' && !_plain(v)) {
+    return `value:${(v as AnyRecord).constructor?.name || '?'}`;
+  }
+  return typeof v;
+};
+
+type BotAllowance = (path: string[], before: unknown, after: unknown) => boolean;
+
+/** null when `after` is `before` exactly (A4 and `allowed` aside), else the first path that differs. */
+function _botWalk(
+  before: unknown,
+  after: unknown,
+  path: string[],
+  allowed: BotAllowance
+): string | null {
+  if (allowed(path, before, after)) return null;
+  const at = path.join('.');
+  const attribution = path[path.length - 1] === 'allocation';
+  if (_empty(before, attribution)) {
+    return _empty(after, attribution) || after === 0 ? null : at;
+  }
+  if (_kind(before) !== _kind(after)) return at;
+  if (Array.isArray(before)) {
+    const out = after as unknown[];
+    if (before.length !== out.length) return `${at}.length`;
+    for (let i = 0; i < before.length; i++) {
+      const differs = _botWalk(before[i], out[i], [...path, String(i)], allowed);
+      if (differs) return differs;
+    }
+    return null;
+  }
+  if (_kind(before) === 'object') {
+    const keys = new Set([
+      ...Object.keys(before as AnyRecord),
+      ...Object.keys(after as AnyRecord)
+    ]);
+    for (const key of keys) {
+      const differs = _botWalk(
+        (before as AnyRecord)[key],
+        (after as AnyRecord)[key],
+        [...path, key],
+        allowed
+      );
+      if (differs) return differs;
+    }
+    return null;
+  }
+  if (_kind(before) === 'date') {
+    const [b, a] = [(before as Date).getTime(), (after as Date).getTime()];
+    return b === a || (Number.isNaN(b) && Number.isNaN(a)) ? null : at;
+  }
+  if (_kind(before).startsWith('value:')) {
+    return String(before) === String(after) ? null : at;
+  }
+  return before === after || (Number.isNaN(before) && Number.isNaN(after)) ? null : at;
+}
+
+/**
+ * Is the candidate ledger the stored one with ONLY A1 to A4 changed, for one payment
+ * {amount, date, type, reference 'Telegram', no note} on the month `term`? null when it
+ * is, else the path of the first difference.
+ */
+export function _botAppendOnlyDiff(
+  rentsBefore: AnyRecord[],
+  rentsAfter: AnyRecord[],
+  term: number | string,
+  added: { amount: number; date: string; type: string }
+): string | null {
+  const before = Array.isArray(rentsBefore) ? rentsBefore : [];
+  const after = Array.isArray(rentsAfter) ? rentsAfter : [];
+  if (!_botMonthsInOrder(before)) return 'rents.order';
+  const t = before.findIndex((r) => !!r && Number(r.term) === Number(term));
+  if (t < 0) return 'rents.term';
+  const paymentsAt = ['rents', String(t), 'payments'];
+  const totalPaymentAt = ['rents', String(t), 'total', 'payment'];
+  const is = (path: string[], wanted: string[]) =>
+    path.length === wanted.length && path.every((p, i) => p === wanted[i]);
+  // A1 and A2 are checked below; A3 here
+  const allowed: BotAllowance = (path, was, comes) =>
+    is(path, paymentsAt) ||
+    is(path, totalPaymentAt) ||
+    (path.length === 4 &&
+      path[0] === 'rents' &&
+      before[Number(path[1])]?.term > before[t].term &&
+      path[2] === 'total' &&
+      (path[3] === 'balance' || path[3] === 'grandTotal') &&
+      (_absent(was) || _finite(was)) &&
+      _finite(comes)) ||
+    // A5
+    (path.length === 5 &&
+      path[0] === 'rents' &&
+      /^\d+$/.test(path[3]) &&
+      BOT_ADDED_IDENTIFIERS.some(({ list, key }) => list === path[2] && key === path[4]) &&
+      was === undefined &&
+      typeof comes === 'string' &&
+      comes !== '');
+  const differs = _botWalk(before, after, ['rents'], allowed);
+  if (differs) return differs;
+
+  // A1: the stored payments as they were (A4: an empty attribution may be filled, an empty
+  // type may become transfer), then the one new payment
+  const storedPayments = before[t].payments;
+  if (!_empty(storedPayments, false) && !Array.isArray(storedPayments)) {
+    return paymentsAt.join('.');
+  }
+  const old: unknown[] = Array.isArray(storedPayments) ? storedPayments : [];
+  const out: unknown[] = Array.isArray(after[t]?.payments) ? after[t].payments : [];
+  if (out.length !== old.length + 1) return `${paymentsAt.join('.')}.length`;
+  for (let i = 0; i < old.length; i++) {
+    const at = [...paymentsAt, String(i)];
+    const differs = _botWalk(old[i], out[i], at, (path, b, a) =>
+      path.length === at.length + 1 &&
+      ((path[at.length] === 'allocation' && _empty(b, true)) ||
+        (path[at.length] === 'type' && _empty(b, false) && a === 'transfer'))
+    );
+    if (differs) return differs;
+  }
+  const last = (out[old.length] || {}) as AnyRecord;
+  const expected: AnyRecord = {
+    ...added,
+    reference: BOT_REFERENCE,
+    description: '',
+    promo: 0,
+    notepromo: '',
+    extracharge: 0,
+    noteextracharge: ''
+  };
+  for (const key of new Set([...Object.keys(expected), ...Object.keys(last)])) {
+    if (key === 'allocation') continue;
+    if (!_same(last[key], expected[key])) {
+      return `${paymentsAt.join('.')}.${old.length}.${key}`;
+    }
+  }
+  // A2: the month's total paid, moved by exactly the new payment
+  const paidBefore = before[t].total?.payment;
+  if (!_finite(paidBefore)) return totalPaymentAt.join('.');
+  if (after[t].total?.payment !== _round((paidBefore as number) + added.amount)) {
+    return totalPaymentAt.join('.');
+  }
+  return null;
+}
+
+// THE QUOTE'S CANONICAL FORM: every part, in a fixed order, nested values as plain lists.
+// The seal is computed over it, and two quotes are compared in it, part by part: a quote
+// whose nested keys come back from a store in another order is the same quote.
+const BOT_QUOTE_FORM: [keyof BotQuote, (q: AnyRecord) => unknown][] = [
+  ['tenantId', (q) => q?.tenantId],
+  ['label', (q) => q?.label],
+  ['term', (q) => q?.term],
+  ['amountCents', (q) => q?.amountCents],
+  ['type', (q) => q?.type],
+  ['date', (q) => q?.date],
+  ['version', (q) => q?.version ?? null],
+  ['beforeCents', (q) => q?.beforeCents],
+  ['afterCents', (q) => q?.afterCents],
+  [
+    'attribution',
+    (q) =>
+      (Array.isArray(q?.attribution) ? q.attribution : []).map((a: AnyRecord) => [
+        a?.category,
+        a?.lineKey,
+        a?.amountCents
+      ])
+  ],
+  ['archived', (q) => q?.archived],
+  ['terminationDate', (q) => q?.terminationDate ?? null],
+  ['monthly', (q) => q?.monthly],
+  [
+    'recentReceipts',
+    (q) =>
+      (Array.isArray(q?.recentReceipts) ? q.recentReceipts : []).map(
+        (r: AnyRecord) => [r?.amountCents, r?.at]
+      )
+  ]
+];
+const _botQuoteForm = (q: AnyRecord): [string, string][] =>
+  BOT_QUOTE_FORM.map(([part, read]) => [part, JSON.stringify(read(q)) ?? 'null']);
+
+/** null when the two quotes are the same in every part of the canonical form, else the first part that differs. */
+export function _botQuoteDiff(given: AnyRecord, now: AnyRecord): string | null {
+  const a = _botQuoteForm(given);
+  const b = _botQuoteForm(now);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][1] !== b[i][1]) return a[i][0];
+  }
+  return null;
+}
+
+// THE SEAL. A key of its own, derived from the api's CIPHER_KEY (the key that already
+// encrypts the organisations' third-party settings at rest: it must stay the same across
+// restarts and deployments, or those settings could not be read either).
+function _botSealKey(): Buffer {
+  const { CIPHER_KEY } = Service.getInstance().envConfig.getValues() as AnyRecord;
+  if (!CIPHER_KEY) throw new ServiceError('the api has no CIPHER_KEY', 500);
+  return crypto
+    .createHmac('sha256', String(CIPHER_KEY))
+    .update('microrealestate:bot-rent-quote-seal:v1')
+    .digest();
+}
+
+/** HMAC-SHA256 over the organisation and the quote's canonical form. */
+export function _botSealOf(realmId: string, q: AnyRecord): string {
+  const canonical = `[${[
+    JSON.stringify(String(realmId)),
+    ..._botQuoteForm(q).map(([, value]) => value)
+  ].join(',')}]`;
+  return crypto.createHmac('sha256', _botSealKey()).update(canonical).digest('hex');
+}
+
+function _botSealHolds(realmId: string, q: AnyRecord): boolean {
+  if (typeof q?.seal !== 'string' || !/^[0-9a-f]{64}$/.test(q.seal)) return false;
+  return crypto.timingSafeEqual(
+    Buffer.from(_botSealOf(realmId, q), 'hex'),
+    Buffer.from(q.seal, 'hex')
+  );
+}
+
+function _botReceiptOf(tenant: AnyRecord | null, dialogueId: string) {
+  return ((tenant?.botReceipts || []) as AnyRecord[]).find(
+    (r) => r?.dialogueId === dialogueId
+  );
+}
+
+async function _botRealm(realmId: string): Promise<CollectionTypes.Realm | null> {
+  if (!_isId(realmId)) return null;
+  const realm = (await Collections.Realm.findOne({ _id: realmId }).lean()) as AnyRecord | null;
+  if (!realm) return null;
+  realm._id = String(realm._id);
+  return realm as CollectionTypes.Realm;
+}
+
+async function _botPreview(
+  realm: CollectionTypes.Realm,
+  {
+    tenantId,
+    term,
+    amountCents,
+    type
+  }: { tenantId: unknown; term: unknown; amountCents: unknown; type: unknown }
+): Promise<{ quote: BotQuote; computed: ComputedTerm } | { refused: BotRefusal }> {
+  const termStr = _str(term);
+  if (
+    !/^\d{6}0100$/.test(termStr) ||
+    !moment.utc(termStr, 'YYYYMMDDHH', true).isValid()
+  ) {
+    return _botRefused('noMonth', termStr);
+  }
+  // one reading of the organisation's clock for the whole preview
+  const now = orgNow();
+  if (Number(termStr) > Number(now.clone().startOf('month').format('YYYYMMDDHH'))) {
+    return _botRefused('notStarted', termStr);
+  }
+  if (!_isId(tenantId)) return _botRefused('noMonth', termStr);
+  const date = now.format('DD/MM/YYYY');
+  const cents = amountCents as number;
+
+  // A tenant written between this read and COMPUTE's own is a 409 there: read again.
+  for (let attempt = 0; ; attempt++) {
+    const tenant = (await Collections.Tenant.findOne({
+      _id: tenantId,
+      realmId: realm._id
+    }).lean()) as AnyRecord | null;
+    if (!tenant) return _botRefused('noMonth', termStr);
+    const month = ((tenant.rents || []) as AnyRecord[]).find(
+      (r) => Number(r?.term) === Number(termStr)
+    );
+    const eligibility: [BotRefusalCode, () => boolean][] = [
+      ['noMonth', () => !month],
+      ['notMonthly', () => (tenant.frequency || 'months') !== 'months'],
+      ['archived', () => tenant.archived === true],
+      [
+        'amount',
+        () => !(Number.isInteger(cents) && cents >= 1 && cents <= BOT_MAX_CENTS)
+      ],
+      ['type', () => !BOT_PAYMENT_TYPES.includes(type as string)],
+      ['full', () => (month?.payments || []).length >= BOT_MAX_PAYMENTS]
+    ];
+    for (const [code, refuses] of eligibility) {
+      if (refuses()) return _botRefused(code, termStr);
+    }
+
+    const label = _botLabel(tenant);
+    const others = (await Collections.Tenant.find(
+      { realmId: realm._id, _id: { $ne: tenant._id } },
+      { name: 1, properties: 1 }
+    ).lean()) as AnyRecord[];
+    if (others.some((other) => _botLabel(other) === label)) {
+      return _botRefused('sameLabel', termStr);
+    }
+    // Z3: months the bot cannot append to (out of order, doubled, an empty entry, a term
+    // or payments of another kind)
+    if (!_botMonthsInOrder(tenant.rents)) return _botRefused('notAppendable', termStr);
+
+    const added = { amount: cents / 100, date, type: type as string };
+    const paymentData: AnyRecord = {
+      _id: String(tenant._id),
+      month: Number(termStr.slice(4, 6)),
+      year: Number(termStr.slice(0, 4)),
+      payments: [
+        ..._botStoredPayments(month!),
+        { ...added, reference: BOT_REFERENCE, description: '' }
+      ]
+    };
+    let computed: ComputedTerm;
+    try {
+      computed = await _computeByTerm(realm, termStr, paymentData, {
+        version: tenant.__v
+      });
+    } catch (error: any) {
+      // the pricing could not read the stored ledger: known, nothing written
+      if (error instanceof TypeError || error instanceof RangeError) {
+        return _botRefused('ledger', termStr);
+      }
+      if (!(error instanceof ServiceError)) throw error;
+      if (error.statusCode === 409 && attempt < 2) continue;
+      if (error.statusCode === 404) return _botRefused('noMonth', termStr);
+      if (error.statusCode === 409) {
+        return { refused: { code: 'ledger', text: BOT_TEXT_RACE } };
+      }
+      if (error.statusCode === 422) {
+        return {
+          refused: {
+            code: 'ledger',
+            text: (error as AnyRecord).el === true ? error.message : _botText('ledger', termStr)
+          }
+        };
+      }
+      throw error;
+    }
+
+    const candidate = computed.rents.find(
+      (r: AnyRecord) => !!r && Number(r.term) === Number(termStr)
+    );
+    if (!candidate || !computed.monthBefore) return _botRefused('ledger', termStr);
+    if (
+      _botAppendOnlyDiff(computed.rentsBefore, computed.rents, termStr, added) !== null
+    ) {
+      return _botRefused('notAppendable', termStr);
+    }
+    const newPayment = candidate.payments[candidate.payments.length - 1];
+    const nowMs = Date.now();
+    const quote = {
+      tenantId: String(tenant._id),
+      label,
+      term: Number(termStr),
+      amountCents: cents,
+      type: type as string,
+      date,
+      version: tenant.__v,
+      beforeCents: _cents(FD.toRentData(computed.monthBefore).newBalance),
+      afterCents: _cents(FD.toRentData(candidate).newBalance),
+      attribution: ((newPayment?.allocation || []) as AnyRecord[]).map((a) => ({
+        category: _str(a.category),
+        lineKey: _str(a.lineKey),
+        amountCents: _cents(a.amount)
+      })),
+      archived: false,
+      terminationDate: tenant.terminationDate
+        ? new Date(tenant.terminationDate).toISOString()
+        : null,
+      monthly: true,
+      // the bot's receipts of this month from the last 24 hours, by true instants
+      recentReceipts: ((tenant.botReceipts || []) as AnyRecord[])
+        .filter((r) => {
+          const at = new Date(r?.at).getTime();
+          return (
+            Number(r?.term) === Number(termStr) &&
+            at > nowMs - BOT_RECENT_MS &&
+            at <= nowMs
+          );
+        })
+        .map((r) => ({
+          amountCents: Number(r.amountCents),
+          at: new Date(r.at).toISOString()
+        }))
+    } as BotQuote;
+    quote.seal = _botSealOf(String(realm._id), quote);
+    return { quote, computed };
+  }
+}
+
+/**
+ * THE BOT'S UPDATE NAMES ITS PATHS, and holds nothing else: the one new payment pushed
+ * onto the month of the term, that month's total paid, the carried balance and grand
+ * total of each later month whose figure moves, the version and the receipt. Positions
+ * are those of the ledger as read; the write's version filter keeps them true. What a
+ * save of the month would normalise besides (an older payment's attribution or type, the
+ * identifiers of A5, null into '') is not written: the check tolerates it, nothing more.
+ */
+function _botUpdate(
+  computed: ComputedTerm,
+  term: number,
+  receipt: AnyRecord
+): AnyRecord {
+  const before = computed.rentsBefore;
+  const after = computed.rents;
+  const t = before.findIndex((r) => r?.term === term);
+  const payments = after[t].payments as AnyRecord[];
+  const $set: AnyRecord = { [`rents.${t}.total.payment`]: after[t].total.payment };
+  for (let j = 0; j < before.length; j++) {
+    if (!(before[j].term > term)) continue;
+    for (const key of ['balance', 'grandTotal']) {
+      if (!Object.is(before[j].total?.[key], after[j].total?.[key])) {
+        $set[`rents.${j}.total.${key}`] = after[j].total[key];
+      }
+    }
+  }
+  return {
+    $push: {
+      [`rents.${t}.payments`]: payments[payments.length - 1],
+      botReceipts: receipt
+    },
+    $set,
+    $inc: { __v: 1 }
+  };
+}
+
+/**
+ * What one more payment of `amountCents` by `type` on the tenant's month `term` would
+ * do, dated the organisation's today: `{ quote }` (sealed), or `{ refused: { code, text } }`
+ * with a Greek text. Never writes.
+ */
+export async function previewBotRentPayment(
+  realmId: string,
+  input: { tenantId: string; term: number | string; amountCents: number; type: string }
+): Promise<{ quote: BotQuote } | { refused: BotRefusal }> {
+  const realm = await _botRealm(realmId);
+  if (!realm) return _botRefused('ledger', '');
+  const result = await _botPreview(realm, input || ({} as AnyRecord));
+  return 'refused' in result ? result : { quote: result.quote };
+}
+
+/**
+ * Records the payment of a `quote` that PREVIEW sealed, for the dialogue `dialogueId`,
+ * once: `recorded` (with the receipt the write stored), `already` (this dialogue's receipt
+ * is on the quote's tenant: nothing done), or `refused` with a code and a Greek text
+ * (nothing written). Never a refusal for a dialogue that has paid. Throws only when the
+ * outcome is not known (a database error).
+ */
+export async function recordBotRentPayment(
+  realmId: string,
+  { dialogueId, quote }: { dialogueId: string; quote: BotQuote }
+): Promise<BotRecordAnswer> {
+  const refused = (code: BotRefusalCode, text?: string): BotRecordAnswer => ({
+    state: 'refused',
+    code,
+    text: text ?? _botText(code, '')
+  });
+  const realm = await _botRealm(realmId);
+  if (!realm) return refused('ledger');
+  if (
+    typeof dialogueId !== 'string' ||
+    !dialogueId ||
+    !quote ||
+    typeof quote !== 'object'
+  ) {
+    return refused('ledger');
+  }
+
+  // The dialogue's receipt, on whichever tenant of the organisation holds it: on the
+  // quote's tenant the dialogue has paid; on another, this quote is not the dialogue's.
+  const paid = async (): Promise<BotRecordAnswer | null> => {
+    const holder = (await Collections.Tenant.findOne({
+      realmId: realm._id,
+      'botReceipts.dialogueId': dialogueId
+    }).lean()) as AnyRecord | null;
+    if (!holder) return null;
+    return String(holder._id) === String(quote.tenantId)
+      ? { state: 'already', receipt: _botReceiptOf(holder, dialogueId)! }
+      : refused('quote');
+  };
+  // every refusal is answered only after looking for the receipt once more
+  const refusedUnlessPaid = async (code: BotRefusalCode, text?: string) =>
+    (await paid()) ?? refused(code, text);
+
+  // (1) the receipt first
+  const first = await paid();
+  if (first) return first;
+  // (2) only a quote PREVIEW issued
+  if (!_botSealHolds(String(realm._id), quote)) return refusedUnlessPaid('quote');
+
+  // (3) the same computation again, and every part of its quote as confirmed
+  const fresh = await _botPreview(realm, quote);
+  if ('refused' in fresh) {
+    return refusedUnlessPaid(fresh.refused.code, fresh.refused.text);
+  }
+  if (_botQuoteDiff(quote, fresh.quote) !== null) return refusedUnlessPaid('changed');
+
+  // (4) ONE conditional write: the ledger and the receipt, or nothing
+  const receipt = {
+    dialogueId,
+    term: fresh.quote.term,
+    amountCents: fresh.quote.amountCents,
+    type: fresh.quote.type,
+    date: fresh.quote.date,
+    at: new Date(),
+    beforeCents: fresh.quote.beforeCents,
+    afterCents: fresh.quote.afterCents,
+    attribution: fresh.quote.attribution
+  };
+  let saved: AnyRecord | null;
+  try {
+    saved = await _commitByTerm(realm, fresh.computed, {
+      filter: {
+        archived: { $ne: true },
+        terminationDate: fresh.quote.terminationDate
+          ? new Date(fresh.quote.terminationDate)
+          : null,
+        'botReceipts.dialogueId': { $ne: dialogueId }
+      },
+      update: _botUpdate(fresh.computed, fresh.quote.term, receipt)
+    });
+  } catch (error: any) {
+    // the unique index: another tenant took this dialogue's receipt meanwhile
+    if (error?.code === 11000) return refusedUnlessPaid('changed');
+    throw error;
+  }
+
+  // (5) the write matched nothing: another write came first
+  if (!saved) return refusedUnlessPaid('changed');
+  // (6) the receipt as the written document holds it
+  return { state: 'recorded', receipt: _botReceiptOf(saved, dialogueId)! };
 }

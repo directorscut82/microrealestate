@@ -59,6 +59,9 @@ function _stringToDate(dateString?: string): Date | undefined {
   return m.toDate();
 }
 
+// `botReceipts`, or a part of it, in any letter case
+const BOT_RECEIPTS_KEY = /^botreceipts(?:$|[.[])/i;
+
 function _formatTenant(tenant: AnyRecord): AnyRecord {
   const formattedTenant: AnyRecord = {
     ...tenant,
@@ -79,6 +82,12 @@ function _formatTenant(tenant: AnyRecord): AnyRecord {
     })),
     reference: tenant.reference || nanoid()
   };
+  // The bot's receipts are written by its own payment write alone (rentmanager.ts
+  // recordBotRentPayment): a request never sets, empties or replaces them, nor any part of
+  // them — a key such as `botReceipts.0.dialogueId` would be a path of the `$set`.
+  Object.keys(formattedTenant)
+    .filter((key) => BOT_RECEIPTS_KEY.test(key))
+    .forEach((key) => delete formattedTenant[key]);
 
   if (!formattedTenant.isCompany) {
     formattedTenant.company = null;

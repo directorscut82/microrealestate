@@ -69,6 +69,23 @@
 > the pending records (a read per organisation) and the stalled bills once a minute. The
 > timings of the dialogue (10 minutes, 3 minutes of grace) are unchanged.
 
+> **State 2026-12-23 (EXEC-1a):** the ledger has a door for the bot, and NOTHING calls it yet:
+> no route, no import in the dialogue's files (a jest test pins both), so a confirmed command
+> still only stores a sample. `rentmanager.ts` `previewBotRentPayment` answers what a month
+> owes and what one more payment of an amount and a type would leave (the quote, or a refusal
+> with a Greek sentence) and never writes; `recordBotRentPayment` writes exactly that payment,
+> dated the organisation's day, with the reference «Telegram», only for a quote the server
+> sealed (an HMAC with a key derived from the api's `CIPHER_KEY`), only if every part of the
+> quote is still true, once per dialogue and on one tenant only (its receipt is pushed onto the
+> tenant's `botReceipts` by the same conditional write; a unique index over the organisation and
+> the dialogue holds across tenants). The bot writes one payment, the month's paid total and the
+> carried balances of the later months (and its receipt and the version); nothing else of the
+> tenant is written; when the pricing would move anything else, it refuses. Both run the
+> payment window's own computation; on the sandbox the ledger they leave is byte for byte what
+> the window's request leaves, except what the window's save would normalise besides (an older
+> payment's missing fields and attribution), which the bot leaves as stored. Wiring them into the
+> dialogue is the next order (EXEC-1b).
+
 ## What is shipped
 
 | Piece | Where | What it does |

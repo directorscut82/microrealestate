@@ -467,6 +467,19 @@ export namespace CollectionTypes {
     archived?: boolean;
     lastExpiryNoticeSentAt?: Date | null;
     expiryNoticesSent?: Array<{ window: number; sentAt: Date }>;
+    // The bot's receipts of the rent payments it recorded (api rentmanager.ts
+    // recordBotRentPayment). Never taken from a request, never in a response.
+    botReceipts?: Array<{
+      dialogueId: string;
+      term: number;
+      amountCents: number;
+      type: string;
+      date: string;
+      at: Date;
+      beforeCents: number;
+      afterCents: number;
+      attribution: { category: string; lineKey: string; amountCents: number }[];
+    }>;
     // Read-side enrichment fields produced by frontdata.toOccupantData on
     // the wire (NOT stored in mongo). Document them so the API
     // response shape is type-checked end-to-end.

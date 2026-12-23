@@ -209,6 +209,31 @@ const TenantSchema = new mongoose.Schema<CollectionTypes.Tenant>({
       )
     ],
     default: []
+  },
+  // The receipts of the rent payments the Telegram bot recorded, one per dialogue
+  // (api rentmanager.ts `recordBotRentPayment`, whose conditional write pushes it
+  // together with the payment). The bot's alone: never taken from a request, never in
+  // a response. No default: a tenant the bot never paid for has no such field.
+  botReceipts: {
+    type: [
+      new mongoose.Schema(
+        {
+          dialogueId: { type: String, required: true },
+          term: Number,
+          amountCents: Number,
+          type: { type: String },
+          date: String,
+          at: Date,
+          beforeCents: Number,
+          afterCents: Number,
+          attribution: [
+            { _id: false, category: String, lineKey: String, amountCents: Number }
+          ]
+        },
+        { _id: false }
+      )
+    ],
+    default: undefined
   }
 }, {
   // Match Building/Realm: Mongoose enforces __v on save() paths. The
@@ -223,6 +248,16 @@ TenantSchema.index({ realmId: 1 });
 TenantSchema.index({ realmId: 1, name: 1 });
 TenantSchema.index({ leaseId: 1 });
 TenantSchema.index({ 'properties.propertyId': 1 });
+// One dialogue of the bot pays ONE tenant: a dialogue's receipt is on at most one tenant
+// of the organisation (api rentmanager.ts `recordBotRentPayment` reads a duplicate-key
+// answer of its write as that). Only the tenants that hold receipts are indexed.
+TenantSchema.index(
+  { realmId: 1, 'botReceipts.dialogueId': 1 },
+  {
+    unique: true,
+    partialFilterExpression: { 'botReceipts.dialogueId': { $exists: true } }
+  }
+);
 
 // Embedding `Property.schema` inside `properties[].property` causes Mongoose
 // to inherit Property's unique compound index on (realmId, atakNumber). On

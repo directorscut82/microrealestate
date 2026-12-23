@@ -60,6 +60,7 @@ Every money mutation must invalidate the keys for the surfaces above. The establ
 | Set owner-expense paid flag | `setOwnerExpensePaid` (server) | refetch building |
 | Uncollected coverage payment | `UncollectedPaymentDialog.js` | `[BUILDINGS,id]`, `[DASHBOARD]` |
 | Tenant rent payment | `payment/PaymentTabs.js` | `[RENTS]`, `[DASHBOARD]`, `[TENANTS]` |
+| Tenant rent payment by the Telegram bot (EXEC-1a: no caller yet) | `rentmanager.ts` `previewBotRentPayment` / `recordBotRentPayment` (server: the window's COMPUTE and COMMIT; only a quote the server sealed; one conditional write of the payment and its receipt in `tenant.botReceipts`, which no request key reaches and no response carries; a dialogue's receipt on one tenant only, by a unique index; its update names its paths: one payment, the month's paid total, the later months' carried balances — nothing else of the tenant is written, and when the pricing would move anything else it refuses) | nothing on the server; an open Rents page shows the payment at its next refresh |
 
 ## Re-test checklist (run on a money change)
 
