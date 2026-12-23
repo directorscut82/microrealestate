@@ -287,6 +287,24 @@ of truth. Do not weaken the assertion. Either the app changed (fix app)
 or the realm got polluted (fix cleanup) or the feature was deliberately
 removed (delete the spec — never `test.skip` and forget).
 
+## The fake Telegram (`e2e-playwright/tools/fake-telegram.mjs`)
+
+The bot's whole path (the long poll, the payment dialogue, the replies, a button press, a bill photo, a voice note) can be driven without the real Telegram. The fake speaks, for any token, the part of the Bot API the app uses (a real long poll with 409 for a second one, one rising message number per chat for the person's and the bot's messages, a press refused when older than 30 s) and stands in for the voice recogniser. It listens on 127.0.0.1 only, keeps nothing on disk and needs node alone.
+
+```bash
+node e2e-playwright/tools/fake-telegram.mjs --port 8941     # prints: fake-telegram listening on http://127.0.0.1:8941
+TELEGRAM_API_URL=http://127.0.0.1:8941 VOICEASR_URL=http://127.0.0.1:8941 …   # the api (and emailer) under test
+F=http://127.0.0.1:8941/_control
+curl -s $F/say   -d '{"chatId":777,"fromId":777,"text":"ενοίκιο Θήτα 300 Αύγουστος"}'   # → {"messageId":1,"updateId":1}
+curl -s "$F/chat?chatId=777"                                                          # who, text, the buttons still shown
+curl -s $F/press -d '{"chatId":777,"fromId":777,"messageId":2,"text":"Ναι"}'          # the button labelled «Ναι» of message 2
+curl -s $F/outbox                                                                     # everything the bot sent, in order
+```
+
+The chat id must be the organisation's `adminChatId` (the bot answers no other chat). Like Telegram, the fake lets a bot write only to a chat that wrote to it first (`say` / `voice` / `photo` / `document`, or `open {chatId}`), refuses a text over 4,096 characters, a `callback_data` of 0 or over 64 bytes and a press answer over 200 characters, and keeps bots apart (another token's edit, answer or download of a message, press or file → 400). Also: `voice` / `photo` / `document` (`bytesBase64` or `path`), `recognise {mode, transcript, value, accept, p, lr}` (the next `POST /recognize` answer), `fail {method, status, times}`, `hold {method, ms}`, `clock {advanceMs, pressMaxAgeMs}`, `status` (open polls), `heard`, `reset`. The full list is at the top of the file; its own tests: `node --test e2e-playwright/tools/fake-telegram.test.mjs`. The api's `services/api/src/__tests__/telegramFakeLoop.test.js` drives the REAL scanner loop through it end to end.
+
+Never point `TELEGRAM_API_URL` at anything but the fake or Telegram: the bot token goes there (the api refuses any other http host).
+
 ## Common gotchas
 
 ### Timezone mismatches break date guards silently (June 2026 incident)

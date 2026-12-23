@@ -25,6 +25,13 @@ import axios from 'axios';
 import * as billStorage from '../managers/billstorage.js';
 import { classifyDocumentText, DocClass } from '../utils/docclassify.js';
 import { euro } from '../utils/greektext.js';
+import {
+  redactTelegramToken,
+  telegramApiBase,
+  telegramAxiosOptions,
+  telegramBotUrl,
+  telegramFileUrl
+} from '../utils/telegramurl.js';
 import * as recapture from '../managers/recapturesession.js';
 import {
   parseBillPdf,
@@ -365,7 +372,7 @@ async function _getUpdates(
   deadline.unref?.();
   try {
     const resp = await axios.get(
-      `https://api.telegram.org/bot${botToken}/getUpdates`,
+      telegramBotUrl(botToken, 'getUpdates'),
       {
         params: {
           offset,
@@ -373,7 +380,8 @@ async function _getUpdates(
           timeout: pollSeconds // long poll: Telegram answers the moment an update arrives
         },
         timeout: limitMs,
-        signal: cut.signal
+        signal: cut.signal,
+        ...telegramAxiosOptions()
       }
     );
     // Only Telegram's own answer is an answer. A 200 with ok:false, no list, not JSON, a
@@ -399,24 +407,25 @@ async function _downloadFile(
   fileId: string
 ): Promise<{ buffer: Buffer; fileName: string } | null> {
   const meta = await axios.get(
-    `https://api.telegram.org/bot${botToken}/getFile`,
-    { params: { file_id: fileId }, timeout: 15_000 }
+    telegramBotUrl(botToken, 'getFile'),
+    { params: { file_id: fileId }, timeout: 15_000, ...telegramAxiosOptions() }
   );
   const filePath = meta.data?.result?.file_path;
   const fileSize = meta.data?.result?.file_size || 0;
   if (!filePath) return null;
   if (fileSize > MAX_TG_FILE_BYTES) {
     logger.warn(
-      `telegram-inbox: file ${fileId} too big (${fileSize} bytes) — skipped`
+      redactTelegramToken(`telegram-inbox: file ${fileId} too big (${fileSize} bytes) — skipped`, botToken)
     );
     return null;
   }
   const resp = await axios.get(
-    `https://api.telegram.org/file/bot${botToken}/${filePath}`,
+    telegramFileUrl(botToken, filePath),
     {
       responseType: 'arraybuffer',
       timeout: 60_000,
-      maxContentLength: MAX_TG_FILE_BYTES
+      maxContentLength: MAX_TG_FILE_BYTES,
+      ...telegramAxiosOptions()
     }
   );
   return {
@@ -740,7 +749,7 @@ async function _sendReply(
 ): Promise<number | null> {
   try {
     const res = await axios.post(
-      `https://api.telegram.org/bot${botToken}/sendMessage`,
+      telegramBotUrl(botToken, 'sendMessage'),
       {
         chat_id: chatId,
         text,
@@ -749,11 +758,11 @@ async function _sendReply(
           ? { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }
           : {})
       },
-      { timeout: 15_000 }
+      { timeout: 15_000, ...telegramAxiosOptions() }
     );
     return res?.data?.result?.message_id ?? null;
   } catch (err: any) {
-    logger.warn(`telegram-inbox: reply failed: ${err?.message || err}`);
+    logger.warn(redactTelegramToken(`telegram-inbox: reply failed: ${err?.message || err}`, botToken));
     return null;
   }
 }
@@ -774,19 +783,19 @@ async function _editReply(
   if (messageId) {
     try {
       await axios.post(
-        `https://api.telegram.org/bot${botToken}/editMessageText`,
+        telegramBotUrl(botToken, 'editMessageText'),
         {
           chat_id: chatId,
           message_id: messageId,
           text,
           disable_web_page_preview: true
         },
-        { timeout: 15_000 }
+        { timeout: 15_000, ...telegramAxiosOptions() }
       );
       return;
     } catch (err: any) {
       logger.warn(
-        `telegram-inbox: edit of message ${messageId} failed, sending a new one: ${err?.message || err}`
+        redactTelegramToken(`telegram-inbox: edit of message ${messageId} failed, sending a new one: ${err?.message || err}`, botToken)
       );
     }
   }
@@ -948,24 +957,24 @@ export function _defaultDeps(): InboxScanDeps {
         removeButtons: async (botToken, chatId, messageId) => {
           try {
             await axios.post(
-              `https://api.telegram.org/bot${botToken}/editMessageReplyMarkup`,
+              telegramBotUrl(botToken, 'editMessageReplyMarkup'),
               { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } },
-              { timeout: 15_000 }
+              { timeout: 15_000, ...telegramAxiosOptions() }
             );
           } catch (err: any) {
-            logger.warn(`telegram-inbox: buttons of message ${messageId} not removed: ${err?.message || err}`);
+            logger.warn(redactTelegramToken(`telegram-inbox: buttons of message ${messageId} not removed: ${err?.message || err}`, botToken));
           }
         },
         // stops the button's spinner; Telegram refuses a late answer, which changes nothing
         answerPress: async (botToken, callbackQueryId, text) => {
           try {
             await axios.post(
-              `https://api.telegram.org/bot${botToken}/answerCallbackQuery`,
+              telegramBotUrl(botToken, 'answerCallbackQuery'),
               { callback_query_id: callbackQueryId, ...(text ? { text } : {}) },
-              { timeout: 15_000 }
+              { timeout: 15_000, ...telegramAxiosOptions() }
             );
           } catch (err: any) {
-            logger.warn(`telegram-inbox: press ${callbackQueryId} not answered: ${err?.message || err}`);
+            logger.warn(redactTelegramToken(`telegram-inbox: press ${callbackQueryId} not answered: ${err?.message || err}`, botToken));
           }
         },
         // the pending command's record (status awaiting_confirmation): by its buttons' nonce,
@@ -1206,7 +1215,10 @@ export async function scanTelegramInbox(
           const key = _retryKey(realm.realmId, u.update_id);
           const fails = (_updateRetries.get(key) || 0) + 1;
           logger.error(
-            `telegram-inbox: update ${u.update_id} (realm ${realm.realmId}) failed (attempt ${fails}/${MAX_UPDATE_RETRIES}): ${err?.message || err}`
+            redactTelegramToken(
+              `telegram-inbox: update ${u.update_id} (realm ${realm.realmId}) failed (attempt ${fails}/${MAX_UPDATE_RETRIES}): ${err?.message || err}`,
+              realm.botToken
+            )
           );
           if (fails >= MAX_UPDATE_RETRIES) {
             // Exhausted retries. Parse failures are already caught upstream and
@@ -1241,7 +1253,10 @@ export async function scanTelegramInbox(
                 });
               }
               logger.error(
-                `telegram-inbox: update ${u.update_id} (realm ${realm.realmId}) exhausted retries — recorded placeholder InboxItem and SKIPPING`
+                redactTelegramToken(
+                  `telegram-inbox: update ${u.update_id} (realm ${realm.realmId}) exhausted retries — recorded placeholder InboxItem and SKIPPING`,
+                  realm.botToken
+                )
               );
               _updateRetries.delete(key);
               committed = u.update_id;
@@ -1251,7 +1266,10 @@ export async function scanTelegramInbox(
               // Keep the retry count and stop WITHOUT advancing the offset so
               // the bill is preserved for the next tick.
               logger.error(
-                `telegram-inbox: update ${u.update_id} placeholder persist failed — treating as transient, NOT skipping: ${persistErr?.message || persistErr}`
+                redactTelegramToken(
+                  `telegram-inbox: update ${u.update_id} placeholder persist failed — treating as transient, NOT skipping: ${persistErr?.message || persistErr}`,
+                  realm.botToken
+                )
               );
               _updateRetries.set(key, fails);
               break;
@@ -1288,7 +1306,7 @@ export async function scanTelegramInbox(
           result.retryAfterS = Math.max(result.retryAfterS || 0, retryAfter);
         }
         logger.error(
-          `telegram-inbox: realm ${realm.realmId} poll failed: ${err?.message || err}`
+          redactTelegramToken(`telegram-inbox: realm ${realm.realmId} poll failed: ${err?.message || err}`, realm.botToken)
         );
       } catch {
         logger.error(`telegram-inbox: realm ${realm.realmId} poll failed (an error that cannot be described)`);
@@ -2268,7 +2286,7 @@ export async function sweepStalledProcessing(
           `Η ανάγνωση διακόπηκε (επανεκκίνηση υπηρεσίας). Θα το βρείτε στις ειδοποιήσεις. ${_manualFallback(item.kind)}`
         ).catch((err: any) =>
           logger.warn(
-            `telegram-inbox: could not update the ack for ${item._id}: ${err?.message || err}`
+            redactTelegramToken(`telegram-inbox: could not update the ack for ${item._id}: ${err?.message || err}`, token)
           )
         );
       }
@@ -2316,6 +2334,8 @@ async function _loopPass(abort: AbortController): Promise<void> {
 
 export function startTelegramInboxCron(): void {
   if (pollTimer) return;
+  // TELEGRAM_API_URL is decided (and a refused value logged) at the start, not at the first request
+  telegramApiBase();
   // At startup: anything left 'processing' by the previous process is stalled by
   // definition, so release it before the first poll rather than after 15 minutes. Hence
   // staleMs 0 — with the age cutoff this released nothing for the first quarter of an hour

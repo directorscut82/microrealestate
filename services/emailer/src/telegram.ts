@@ -2,6 +2,12 @@ import { Collections, Crypto, logger } from '@microrealestate/common';
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
+import {
+  redactTelegramToken,
+  telegramAxiosOptions,
+  telegramBotUrl,
+  telegramFetchOptions
+} from './telegramurl.js';
 
 interface TelegramConfig {
   botToken: string;
@@ -44,17 +50,23 @@ export async function sendTelegram(
 
   try {
     const response = await axios.post(
-      `https://api.telegram.org/bot${config.botToken}/sendMessage`,
+      telegramBotUrl(config.botToken, 'sendMessage'),
       { chat_id: target, text, disable_web_page_preview: true },
-      { headers: { 'Content-Type': 'application/json' }, timeout: 20_000 }
+      {
+        headers: { 'Content-Type': 'application/json' },
+        timeout: 20_000,
+        ...telegramAxiosOptions()
+      }
     );
     const messageId = response.data?.result?.message_id;
-    logger.info(`Telegram sent to ${target}: ${messageId}`);
+    logger.info(redactTelegramToken(`Telegram sent to ${target}: ${messageId}`, config.botToken));
     return { messageId };
   } catch (error: any) {
     // Telegram returns a descriptive `description` on the error body.
-    const msg =
-      error.response?.data?.description || error.response?.data?.message || error.message;
+    const msg = redactTelegramToken(
+      error.response?.data?.description || error.response?.data?.message || error.message,
+      config.botToken
+    );
     logger.error(`Telegram to ${target} failed: ${msg}`);
     throw new Error(`Telegram failed: ${msg}`);
   }
@@ -101,25 +113,27 @@ export async function sendTelegramDocument(
   let status = 0;
   try {
     const resp = await fetch(
-      `https://api.telegram.org/bot${config.botToken}/sendDocument`,
-      { method: 'POST', body: form, signal: ac.signal }
+      telegramBotUrl(config.botToken, 'sendDocument'),
+      { method: 'POST', body: form, signal: ac.signal, ...telegramFetchOptions() }
     );
     status = resp.status;
     // Read the body INSIDE the timeout window — a server that returns headers
     // then stalls the body would otherwise hang here unbounded (Step-7 F3).
     data = await resp.json();
   } catch (err: any) {
-    const msg = ac.signal.aborted ? 'timeout after 30s' : err?.message || err;
+    const msg = ac.signal.aborted ? 'timeout after 30s' : redactTelegramToken(err?.message || err, config.botToken);
     logger.error(`Telegram document to ${target} failed: ${msg}`);
     throw new Error(`Telegram failed: ${msg}`);
   } finally {
     clearTimeout(timer);
   }
   if (!data?.ok) {
-    const msg = data?.description || `HTTP ${status}`;
+    const msg = redactTelegramToken(data?.description || `HTTP ${status}`, config.botToken);
     logger.error(`Telegram document to ${target} failed: ${msg}`);
     throw new Error(`Telegram failed: ${msg}`);
   }
-  logger.info(`Telegram document sent to ${target}: ${data.result?.message_id}`);
+  logger.info(
+    redactTelegramToken(`Telegram document sent to ${target}: ${data.result?.message_id}`, config.botToken)
+  );
   return { messageId: data.result?.message_id };
 }

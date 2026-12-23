@@ -26,6 +26,11 @@ import {
   findDuplicateBillByIdentity
 } from './billidentity.js';
 import { refusal } from '../utils/refusal.js';
+import {
+  telegramAxiosOptions,
+  telegramBotUrl,
+  telegramFileUrl
+} from '../utils/telegramurl.js';
 import { validateObjectId } from '../validators.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -549,14 +554,14 @@ async function _downloadTelegramFile(
     if (!tg?.botToken) return null;
     const botToken = Crypto.decrypt(tg.botToken);
     const info = await axios.get(
-      `https://api.telegram.org/bot${botToken}/getFile`,
-      { params: { file_id: fileId }, timeout: 15_000 }
+      telegramBotUrl(botToken, 'getFile'),
+      { params: { file_id: fileId }, timeout: 15_000, ...telegramAxiosOptions() }
     );
     const filePath = info.data?.result?.file_path;
     if (!filePath) return null;
     const file = await axios.get(
-      `https://api.telegram.org/file/bot${botToken}/${filePath}`,
-      { responseType: 'arraybuffer', timeout: 30_000 }
+      telegramFileUrl(botToken, filePath),
+      { responseType: 'arraybuffer', timeout: 30_000, ...telegramAxiosOptions() }
     );
     return Buffer.from(file.data);
   } catch (err: any) {
