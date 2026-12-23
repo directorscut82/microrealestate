@@ -6,7 +6,7 @@
  * green assertion on a JSON value is not a UI review.
  *
  * Uses the LANDLORD account, not the cypress realm: the surfaces under test involve a
- * real building, its real «ΔΕΗ» expense and a real ΕΥΔΑΠ bill. The account is the
+ * real building, its real «ΔΕΗ» expense and a generated ΕΥΔΑΠ bill. The account is the
  * user's own and they have authorised mutating it. Entities are referenced by id
  * only — this repo is public, and a building's street name is the landlord's address.
  */
@@ -14,6 +14,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
+import { makeBillFixtures } from './lib/billFixtures';
 
 const GATEWAY = 'http://192.168.0.96:1350';
 const BASE = `${GATEWAY}/landlord/el`;
@@ -34,9 +35,16 @@ const ORG = acct.REALM ?? acct.ORG_NAME ?? 'landlord';
 const BUILDING = '6a5920fa1df21dc733133cbe';
 const PROPERTY = '6a5920fa1df21dc733133ccd'; // the apartment «ΔΕΗ» bills
 
-// The real ΕΥΔΑΠ photo. Gitignored (it carries the account holder's name, address,
-// meter and MARK), so the OCR test skips rather than fails when it is absent.
-const EYDAP_IMG = path.resolve(__dirname, '../../.scratch-eydap/eydap.jpg');
+// The generated bills (tools/make-bill-fixtures.mjs), made at the start of this file.
+// eydap-1 is invented: ΠΛΗΡΩΤΕΟ 275,87 of which 200,00 is arrears.
+let FIXTURES = '';
+// eydap-1's meter, copied from the tool (`meter:` of eydap-1 in
+// tools/make-bill-fixtures.mjs:387): its ids.json does not hold the meter.
+const EYDAP_METER = 'A99E77001';
+
+test.beforeAll(() => {
+  FIXTURES = makeBillFixtures();
+});
 
 test.use({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 2 });
 
@@ -198,10 +206,6 @@ test('«ΔΕΗ» is an electricity expense and my test row is gone', async ({
 test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box', async ({
   page
 }) => {
-  test.skip(
-    !fs.existsSync(EYDAP_IMG),
-    'real ΕΥΔΑΠ image not present (gitignored)'
-  );
   test.setTimeout(300000); // OCR is ~60s on the NAS
 
   await page.goto(
@@ -225,12 +229,12 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
   await page.waitForTimeout(1200);
 
   const input = page.locator('input[type=file]').first();
-  await input.setInputFiles(EYDAP_IMG);
+  await input.setInputFiles(path.join(FIXTURES, 'eydap-1.png'));
   // Attaching the file only STAGES it — the dialog waits for «Συνέχεια» before it
   // starts the OCR. The first run of this spec asserted on the amount without
   // clicking, so it timed out for 4 minutes against a dialog that was patiently
   // waiting for a click. The screenshot showed the file sitting there, staged.
-  await expect(page.getByText('eydap.jpg')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('eydap-1.png')).toBeVisible({ timeout: 15000 });
   await page.getByRole('button', { name: /Συνέχεια/ }).click();
   // Wait for the OCR to land. The amount is an editable INPUT, so getByText never
   // matches it — the first version of this assertion waited 4 minutes for text that
@@ -248,7 +252,7 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
       },
       { timeout: 240000, intervals: [2000] }
     )
-    .toContain('75,87');
+    .toContain('275,87');
   await page.screenshot({
     path: path.join(OUT, 'today_eydap_card.png'),
     fullPage: true
@@ -271,22 +275,10 @@ test('the ΕΥΔΑΠ bill parses, and shows a scannable BARCODE not an empty box
   // The charge month must be AUGUST (the issue month), not July (the period end) —
   // the card prints it beside the provider: «ΕΥΔΑΠ · Αύγουστο 2026».
   expect(text).toMatch(/ΕΥΔΑΠ\s*·\s*Αύγουστ/);
-  // The meter is the match key, so it is the identifier the card must show. Read the
-  // expected value out of the GITIGNORED parse fixture at runtime — the first version
-  // hardcoded it, which published the landlord's real meter serial in a public repo.
-  // scan-pii missed it because every prior real identifier on these bills was pure
-  // digits and this one is alphanumeric, so it lived in neither `digitRuns` nor
-  // `tokens`; it is in `tokens` now.
-  const expectedMeter = JSON.parse(
-    fs.readFileSync(
-      path.resolve(__dirname, '../../.scratch-eydap/parse.json'),
-      'utf8'
-    )
-  )[0]?.ocrText?.match(/\b([A-Z]\d{2}[A-Z]\d{5})\b/)?.[1];
-  expect(typeof expectedMeter === 'string' && expectedMeter.length === 9).toBe(
-    true
-  );
-  expect(text).toContain(expectedMeter);
+  // The meter is the match key, so it is the identifier the card must show. It is the
+  // generated bill's invented meter: the first version hardcoded the landlord's real
+  // meter serial, which published it in a public repo.
+  expect(text).toContain(EYDAP_METER);
   // And the source label must say OCR for a photograph, not PDF.
   expect(text).toMatch(/OCR|εικόν/i);
   expect(text).not.toContain('Από το PDF');
@@ -306,11 +298,7 @@ test('a bill carrying ARREARS says so on the card, and names both figures', asyn
    * charged only this period's figure. Showing one number without the sentence is how the
    * arrears silently reached the tenants in the first place.
    */
-  const FIX = path.resolve(__dirname, '../.fixtures-bills/eydap-1.png');
-  test.skip(
-    !fs.existsSync(FIX),
-    'fixtures absent — run: node tools/make-bill-fixtures.mjs .fixtures-bills'
-  );
+  const FIX = path.join(FIXTURES, 'eydap-1.png');
   test.setTimeout(300000);
 
   await page.goto(

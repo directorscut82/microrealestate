@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Request } from '@playwright/test';
 
 /**
  * Lawnmower spec — broad sign-in-and-click-everywhere regression backstop.
@@ -83,10 +83,40 @@ test('lawnmower: every top-level surface renders without literals or English ble
   await page.goto('signin');
   await page.locator('input[name=email]').fill(TEST_EMAIL);
   await page.locator('input[name=password]').fill(TEST_PASSWORD);
+  // Let the dashboard's first requests be answered before leaving it: a goto while they
+  // are in flight aborts them, and the browser logs one as «TypeError: Failed to fetch»
+  // (it aborted /dashboard, /tenants, /properties and /leases once). Not `networkidle`:
+  // the dashboard is reached by a client-side push, and that state fired once already on
+  // the sign-in document. Both waits are armed before the click so neither can be missed;
+  // a 401 is answered again after the token refresh.
+  const inFlight = new Set<Request>();
+  const started = (r: Request) => {
+    if (r.url().includes('/api/v2/')) inFlight.add(r);
+  };
+  const ended = (r: Request) => inFlight.delete(r);
+  page.on('request', started);
+  page.on('requestfinished', ended);
+  page.on('requestfailed', ended);
+  const dashboardAnswered = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname.endsWith('/api/v2/dashboard') &&
+      r.status() !== 401,
+    { timeout: 30000 }
+  );
   await Promise.all([
     page.waitForURL(/\/dashboard/, { timeout: 30000 }),
     page.locator('[data-cy=submit]').first().click()
   ]);
+  await dashboardAnswered;
+  await expect
+    .poll(() => inFlight.size, {
+      message: 'api requests still in flight on the dashboard',
+      timeout: 15000
+    })
+    .toBe(0);
+  page.off('request', started);
+  page.off('requestfinished', ended);
+  page.off('requestfailed', ended);
 
   // 2. Compute the org-prefixed paths we will sweep.
   const orgPath = encodeURIComponent(TEST_ORG_NAME);
@@ -118,23 +148,29 @@ test('lawnmower: every top-level surface renders without literals or English ble
       timeout: 30000
     });
     // Allow a tick for hydration before reading DOM.
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+    await page
+      .waitForLoadState('networkidle', { timeout: 15000 })
+      .catch(() => undefined);
 
     // <html lang="el"> required (proves locale was applied via i18n routing).
-    await expect(page.locator('html'), `html lang on ${surfaceFullPath}`).toHaveAttribute(
-      'lang',
-      'el'
-    );
+    await expect(
+      page.locator('html'),
+      `html lang on ${surfaceFullPath}`
+    ).toHaveAttribute('lang', 'el');
 
     const body = await page.content();
 
     // No `{{TEMPLATE}}` literal MUST leak to rendered HTML body.
     // The translation map embedded in __NEXT_DATA__ legitimately contains
     // `{{...}}` — strip the embedded blob first.
-    const visibleBody = body.replace(/<script[^>]*id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/, '');
-    expect(visibleBody, `template literal in rendered DOM on ${surfaceFullPath}`).not.toMatch(
-      /\{\{[A-Z_]+\}\}/
+    const visibleBody = body.replace(
+      /<script[^>]*id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/,
+      ''
     );
+    expect(
+      visibleBody,
+      `template literal in rendered DOM on ${surfaceFullPath}`
+    ).not.toMatch(/\{\{[A-Z_]+\}\}/);
 
     // No English signin strings should bleed into authenticated pages.
     expect(visibleBody, `English bleed on ${surfaceFullPath}`).not.toContain(
@@ -155,7 +191,9 @@ test('lawnmower: every top-level surface renders without literals or English ble
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined);
+    await page
+      .waitForLoadState('networkidle', { timeout: 15000 })
+      .catch(() => undefined);
 
     const addBtn = page.locator('[data-cy=add]').first();
     if ((await addBtn.count()) === 0) {
@@ -165,9 +203,13 @@ test('lawnmower: every top-level surface renders without literals or English ble
     }
     await addBtn.click();
     const dialog = page.locator('[role="dialog"]').first();
-    await expect(dialog, `dialog on ${dialogPath}`).toBeVisible({ timeout: 10000 });
+    await expect(dialog, `dialog on ${dialogPath}`).toBeVisible({
+      timeout: 10000
+    });
     await page.keyboard.press('Escape');
-    await expect(dialog, `dialog closes on ${dialogPath}`).toBeHidden({ timeout: 5000 });
+    await expect(dialog, `dialog closes on ${dialogPath}`).toBeHidden({
+      timeout: 5000
+    });
   }
 
   // 4. No console errors collected during the sweep.

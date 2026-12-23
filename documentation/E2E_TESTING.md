@@ -252,6 +252,8 @@ across multiple sessions.
   uploading a small payload — they assert the review-dialog behavior, not the
   parser. (There is no `e2e-playwright/fixtures/pdfs/` directory; do not
   reference one.)
+- Bill OCR specs upload only the invented bills of `tools/make-bill-fixtures.mjs`, made
+  afresh at each spec's start by `tests/lib/billFixtures.ts` (never a real bill).
 - Bad-data shapes the UI must already cope with in production
   (multi-property, co-tenants, partially-corrupt legacy rows). The API
   validator correctly rejects POSTs of bad data — that's the validator

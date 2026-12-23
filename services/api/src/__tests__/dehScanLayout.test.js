@@ -150,9 +150,9 @@ describe('DEH scanned-bill layout (label and value on separate OCR lines)', () =
       'dei.gr',
       'Αριθμός παροχής 9 99935585-03 2',
       'Συνολικό ποσό πληρωμής *173,48€',
-      'Περίοδος Κατανάλωσης 25/02/2026',
+      'Περίοδος Κατανάλωσης 19/02/2026',
       'Επόμενη καταμέτρηση:',
-      '21/04/2026'
+      '13/04/2026'
     ].join('\n');
     const r = parseDehBill(text);
     expect(r.success).toBe(false);
@@ -221,18 +221,18 @@ describe('DEH scanned-bill layout (label and value on separate OCR lines)', () =
       'dei.gr',
       'Αριθμός παροχής 9 99935585-03 2',
       'Συνολικό ποσό πληρωμής *173,48€',
-      'ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026',
-      'Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026',
-      'Ημ/νία Έκδοσης 27/03/2026'
+      'ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026',
+      'Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026',
+      'Ημ/νία Έκδοσης 20/03/2026'
     ].join('\n');
     const r = parseDehBill(text);
     expect(r.success).toBe(true);
     expect(r.bill?.billingIdNormalized).toBe('999935585032');
     expect(r.bill?.totalAmount).toBe(173.48);
-    expect(iso(r.bill?.periodStart)).toBe('2026-02-25');
-    expect(iso(r.bill?.periodEnd)).toBe('2026-03-23');
-    expect(iso(r.bill?.issueDate)).toBe('2026-03-27');
-    expect(iso(r.bill?.dueDate)).toBe('2026-04-22');
+    expect(iso(r.bill?.periodStart)).toBe('2026-02-19');
+    expect(iso(r.bill?.periodEnd)).toBe('2026-03-17');
+    expect(iso(r.bill?.issueDate)).toBe('2026-03-20');
+    expect(iso(r.bill?.dueDate)).toBe('2026-04-14');
   });
 
   // Found by adversarially probing my own fix (Step 7): DEH prints its OWN
@@ -320,14 +320,14 @@ describe('DEH scanned-bill layout (label and value on separate OCR lines)', () =
     const oneLine =
       'ΔΕΗ A.E. dei.gr Αριθμός παροχής 9 99935585-03 2 ' +
       'Συνολικό ποσό πληρωμής *173,48€ ' +
-      'Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026 ' +
-      'ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026 Ημ/νία Έκδοσης 27/03/2026';
+      'Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026 ' +
+      'ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026 Ημ/νία Έκδοσης 20/03/2026';
     const r = parseDehBill(oneLine);
     expect(r.success).toBe(true);
-    expect(iso(r.bill?.periodStart)).toBe('2026-02-25');
-    expect(iso(r.bill?.periodEnd)).toBe('2026-03-23');
-    expect(iso(r.bill?.issueDate)).toBe('2026-03-27');
-    expect(iso(r.bill?.dueDate)).toBe('2026-04-22');
+    expect(iso(r.bill?.periodStart)).toBe('2026-02-19');
+    expect(iso(r.bill?.periodEnd)).toBe('2026-03-17');
+    expect(iso(r.bill?.issueDate)).toBe('2026-03-20');
+    expect(iso(r.bill?.dueDate)).toBe('2026-04-14');
   });
 
   it('does not build a period from dates printed BEFORE the label', () => {
@@ -337,11 +337,11 @@ describe('DEH scanned-bill layout (label and value on separate OCR lines)', () =
     // a MARCH bill, charging every tenant in the building for the wrong month.
     const oneLine =
       'ΔΕΗ A.E. Αριθμός παροχής 9 99935585-03 2 Συνολικό ποσό πληρωμής *173,48€ ' +
-      'ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026 Επόμενη καταμέτρηση: 21/04/2026 ' +
-      'Περίοδος Κατανάλωσης 25/02/2026 – 23/03/2026';
+      'ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026 Επόμενη καταμέτρηση: 13/04/2026 ' +
+      'Περίοδος Κατανάλωσης 19/02/2026 – 17/03/2026';
     const r = parseDehBill(oneLine);
-    expect(iso(r.bill?.periodStart)).toBe('2026-02-25');
-    expect(iso(r.bill?.periodEnd)).toBe('2026-03-23');
+    expect(iso(r.bill?.periodStart)).toBe('2026-02-19');
+    expect(iso(r.bill?.periodEnd)).toBe('2026-03-17');
   });
 
   it('never takes «Επόμενη καταμέτρηση»’s date as the payment due date', () => {

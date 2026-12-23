@@ -87,8 +87,8 @@ function makeDeps({
               billingId: '9 99935585-03 2',
               billingIdNormalized: '999935585032',
               totalAmount: 173.48,
-              periodStart: new Date('2026-02-25'),
-              periodEnd: new Date('2026-03-23'),
+              periodStart: new Date('2026-02-19'),
+              periodEnd: new Date('2026-03-17'),
               rfCode: 'RF33999000000000000000001'
             }
           },
@@ -213,8 +213,8 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
           billingId: '9 99900000-01 1',
           billingIdNormalized: '999000000011',
           totalAmount: 1250.5,
-          periodStart: new Date('2026-02-25'),
-          periodEnd: new Date('2026-03-23')
+          periodStart: new Date('2026-02-19'),
+          periodEnd: new Date('2026-03-17')
         }
       }
     });

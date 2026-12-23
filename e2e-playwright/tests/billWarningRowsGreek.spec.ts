@@ -10,6 +10,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { makeBillFixtures } from './lib/billFixtures';
 
 const GATEWAY = 'http://192.168.0.96:1350';
 const BASE = `${GATEWAY}/landlord/el`;
@@ -31,9 +32,14 @@ const EMAIL = acct.EMAIL ?? '';
 const PASSWORD = acct.PASSWORD ?? '';
 const ORG = acct.REALM ?? acct.ORG_NAME ?? 'landlord';
 const BUILDING = '6a5920fa1df21dc733133cbe';
-const FIX = path.resolve(__dirname, '../.fixtures-bills/eydap-mismatch.png');
+// The generated bill, made at the start of this file (beforeAll).
+let FIX = '';
 
 fs.mkdirSync(OUT, { recursive: true });
+
+test.beforeAll(() => {
+  FIX = path.join(makeBillFixtures(), 'eydap-mismatch.png');
+});
 
 test.beforeEach(async ({ page }) => {
   await page.goto(`${BASE}/signin`, { waitUntil: 'domcontentloaded' });
@@ -50,7 +56,6 @@ test.beforeEach(async ({ page }) => {
 test('the disagreement rows render in GREEK on the import card', async ({
   page
 }) => {
-  test.skip(!fs.existsSync(FIX), 'run tools/make-bill-fixtures.mjs');
   test.setTimeout(300000);
 
   await page.goto(

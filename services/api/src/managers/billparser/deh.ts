@@ -327,7 +327,7 @@ export function parseDehBill(text: string): BillParseResult {
       // WRONG-MONTH BUG, caught by adversarial review of this very fix: an
       // earlier version SKIPPED interleaved label lines while hunting for the
       // second date. On the layout
-      //     «Περίοδος Κατανάλωσης 25/02/2026» / «Επόμενη καταμέτρηση:» / «21/04/2026»
+      //     «Περίοδος Κατανάλωσης 19/02/2026» / «Επόμενη καταμέτρηση:» / «13/04/2026»
       // it skipped the label and took the NEXT METER READING's date as periodEnd
       // → computeDefaultTerm charged every tenant in the building for April
       // instead of March. A label after the label line means the period's own

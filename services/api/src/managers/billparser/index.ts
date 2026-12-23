@@ -260,7 +260,7 @@ export function salvageGenericFields(text: string): PartialBillFields {
       }
       for (const c of candidates) {
         // A DOT-formatted date reads as money to the amount pattern:
-        // "23.06.2026" yields 23.06 and "1.4.2026" yields 4.2 (found by
+        // "12.05.2026" yields 12.05 and "1.4.2026" yields 4.2 (found by
         // self-probe). ΔΕΗ and ΕΥΔΑΠ both print dot-dates, and a total label
         // sitting above one would put a DATE in the amount field of the card the
         // operator reads. Strip every date-shaped run before matching.

@@ -133,7 +133,7 @@ describe('scoreTokens — soft-TF-IDF, no hard categories', () => {
     { amount: 749.99, billingIds: ['999935585032'] }
   );
   const power = extractElements(
-    'ΔΕΗ Ρεύμα RF33999000000000000000001 Ποσό 173,48 € 22/04/2026',
+    'ΔΕΗ Ρεύμα RF33999000000000000000001 Ποσό 173,48 € 14/04/2026',
     { amount: 173.48, billingIds: ['RF33999000000000000000001'] }
   );
   const misc = extractElements('ΟΤΕ Τηλεφωνία Ποσό 45,00 € 10/03/2026', {

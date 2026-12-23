@@ -30,11 +30,13 @@ import { expect, request, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
+import { makeBillFixtures } from './lib/billFixtures';
 
 const GATEWAY = process.env.NAS_GATEWAY_URL || 'http://192.168.0.96:1350';
 const EMAIL = process.env.TEST_EMAIL || '';
 const PASSWORD = process.env.TEST_PASSWORD || '';
-const FIX = path.resolve(__dirname, '../.fixtures-bills');
+// The generated bills, made at the start of this file (beforeAll).
+let FIX = '';
 
 /**
  * RESOLVED, not hardcoded. The first version pasted a building id from a sibling spec
@@ -228,10 +230,7 @@ const createdExpenseIds: string[] = [];
 
 test.beforeAll(async () => {
   test.skip(!EMAIL, 'no landlord credentials');
-  test.skip(
-    !fs.existsSync(path.join(FIX, 'deh-1.png')),
-    'fixtures absent — run: node tools/make-bill-fixtures.mjs .fixtures-bills'
-  );
+  FIX = makeBillFixtures();
   await api();
 });
 

@@ -30,36 +30,36 @@ RF33999000000000000000001
 ΦΠΑ 9,63€
 Συνολικό ποσό πληρωμής *173,48€
 ΠΟΣΟ ΠΛΗΡΩΜΗΣ *173,48€
-ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
+ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026
 Κατανάλωση Ηλεκτρικής Ενέργειας 720 kWh
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026
 Ημέρες 27
-Ημ/νία Έκδοσης 27/03/2026
+Ημ/νία Έκδοσης 20/03/2026
 Α/Α Λογαριασμού 1485399694`;
 
 const DEH_BILL_TEXT_ABBREVIATED = `ΔΕΗ A.E.
 dei.gr
 Αρ. παροχής: 9 99935585-03 2
 Συνολικό ποσό πληρωμής *1.173,48€
-ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
-Ημ/νία Έκδοσης 27/03/2026
+ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026
+Ημ/νία Έκδοσης 20/03/2026
 RF33999000000000000000001`;
 
 const DEH_BILL_TEXT_LARGE_AMOUNT = `ΔΕΗ A.E.
 dei.gr
 Αριθμός παροχής 9 99935585-03 2
 Συνολικό ποσό πληρωμής *12.345,67€
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
-Ημ/νία Έκδοσης 27/03/2026`;
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026
+Ημ/νία Έκδοσης 20/03/2026`;
 
 const DEH_BILL_TEXT_SPACED_AMOUNTS = `ΔΕΗ A.E.
 dei.gr
 Αριθμός παροχής 9 99935585-03 2
 Συνολικό ποσό πληρωμής * 173 , 48€
-ΕΞΟΦΛΗΣΗ ΕΩΣ 22/04/2026
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026
-Ημ/νία Έκδοσης 27/03/2026
+ΕΞΟΦΛΗΣΗ ΕΩΣ 14/04/2026
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026
+Ημ/νία Έκδοσης 20/03/2026
 RF33999000000000000000001`;
 
 describe('DEH Bill Parser', () => {
@@ -106,18 +106,18 @@ describe('DEH Bill Parser', () => {
 
     it('should extract consumption period', () => {
       const result = parseDehBill(DEH_BILL_TEXT);
-      expect(result.bill?.periodStart).toEqual(new Date(Date.UTC(2026, 1, 25)));
-      expect(result.bill?.periodEnd).toEqual(new Date(Date.UTC(2026, 2, 23)));
+      expect(result.bill?.periodStart).toEqual(new Date(Date.UTC(2026, 1, 19)));
+      expect(result.bill?.periodEnd).toEqual(new Date(Date.UTC(2026, 2, 17)));
     });
 
     it('should extract issue date', () => {
       const result = parseDehBill(DEH_BILL_TEXT);
-      expect(result.bill?.issueDate).toEqual(new Date(Date.UTC(2026, 2, 27)));
+      expect(result.bill?.issueDate).toEqual(new Date(Date.UTC(2026, 2, 20)));
     });
 
     it('should extract due date', () => {
       const result = parseDehBill(DEH_BILL_TEXT);
-      expect(result.bill?.dueDate).toEqual(new Date(Date.UTC(2026, 3, 22)));
+      expect(result.bill?.dueDate).toEqual(new Date(Date.UTC(2026, 3, 14)));
     });
 
     it('should parse dates in UTC (regression: term must not land on wrong month)', () => {
@@ -128,7 +128,7 @@ describe('DEH Bill Parser', () => {
       // to UTC midnight regardless of the machine's timezone.
       const result = parseDehBill(DEH_BILL_TEXT);
       expect(result.bill?.periodStart.getUTCHours()).toBe(0);
-      expect(result.bill?.periodStart.getUTCDate()).toBe(25);
+      expect(result.bill?.periodStart.getUTCDate()).toBe(19);
       expect(result.bill?.periodStart.getUTCMonth()).toBe(1); // February
       expect(result.bill?.periodEnd.getUTCMonth()).toBe(2); // March
     });
@@ -160,8 +160,8 @@ describe('DEH Bill Parser', () => {
     // (31/02 → March 3 would mis-term the charge one month late).
     it('O8: rejects a calendar-invalid consumption-period date (no rollover)', () => {
       const text = DEH_BILL_TEXT.replace(
-        'Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026',
-        'Περίοδος Κατανάλωσης 25/02/2026 - 31/02/2026'
+        'Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026',
+        'Περίοδος Κατανάλωσης 19/02/2026 - 31/02/2026'
       );
       const result = parseDehBill(text);
       // periodEnd 31/02 is invalid → not silently rolled to March 3.
@@ -193,7 +193,7 @@ describe('DEH Bill Parser', () => {
     it('should fail if no amount found', () => {
       const text = `ΔΕΗ A.E.
 Αριθμός παροχής 9 99935585-03 2
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026`;
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026`;
       const result = parseDehBill(text);
       expect(result.success).toBe(false);
       expect(result.error).toContain('ποσό');
@@ -208,7 +208,7 @@ describe('DEH Bill Parser', () => {
 Αριθμός παροχής 9 99935585-03 2
 123 45678
 Συνολικό ποσό πληρωμής *173,48€
-Περίοδος Κατανάλωσης 25/02/2026 - 23/03/2026`;
+Περίοδος Κατανάλωσης 19/02/2026 - 17/03/2026`;
       const result = parseDehBill(text);
       expect(result.success).toBe(true);
       expect(result.bill.billingId).toBe('9 99935585-03 2');
