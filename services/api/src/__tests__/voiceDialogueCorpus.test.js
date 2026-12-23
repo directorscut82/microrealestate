@@ -57,7 +57,9 @@ const SETS = {
   G6: ['ΜΑΙΟΣ ΞΕΝΟΣ', 'ΘΗΤΑ ΩΜΕΓΑΣ'],
   G7: ['ΞΕΝΟΣ ΛΗ', 'ΞΕΝΟΦ ΔΟΚΙΜΗ'],
   G8: ['ΞΕΝΟΣ ΚΑΙ', 'ΞΕΝΟΣ ΡΩΗ'],
-  G9: ['ΛΗ ΔΗ', 'ΛΙ ΔΙ']
+  G9: ['ΛΗ ΔΗ', 'ΛΙ ΔΙ'],
+  // BUTTONS: no tenant whose name resembles a word of «ναι αλλά …»
+  BTN: ['ΘΗΤΑ ΩΜΕΓΑΣ', 'ΔΟΚΙΜΗ ΣΙΓΜΑ']
 };
 
 /** The recogniser's answer: a transcript, or [transcript, value, accept] (accepted unless false). */
@@ -83,7 +85,9 @@ async function run(row) {
     peopleForRealm: async () => people,
     sendReply: async () => {
       lanes.push('dialogue');
-      return 1;
+      // Telegram numbers the bot's message after every message it had received; the fixtures'
+      // own numbers are fixed, so the fake's number sits between them (BUTTONS F1)
+      return id + 0.5;
     },
     saveSample: async (s, terminal) => {
       samples.push({ outcome: s.outcome, terminal, ids: [...s.messageIds], s });
@@ -113,7 +117,9 @@ async function run(row) {
         message_id: id,
         date: Math.floor(NOW.getTime() / 1000),
         chat: { id: 777 },
-        ...(m === null ? { voice: { file_id: `v${id}` } } : { text: m })
+        // the sender: 1 unless the row names another ({ text, from }); from: null is none (D1)
+        ...(m?.from === null ? {} : { from: { id: m?.from ?? 1 } }),
+        ...(m === null ? { voice: { file_id: `v${id}` } } : { text: typeof m === 'object' ? m.text : m })
       }
     });
     const r = await scanTelegramInbox(deps);
@@ -623,7 +629,24 @@ const ROWS = [
   {'id': 'W9-004', 'people': 'G5', 'msgs': ['ενοίκιο Θήτα 317 Σαράντα Μάιος'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 5, 2026, []]},
   {'id': 'W9-005', 'people': 'G4', 'msgs': ['ενοίκιο Μάιος 317'], 'want': ['month', 'ΜΑΙΟΣ', 317, null, null, []]},
   {'id': 'W9-006', 'people': 'G5', 'msgs': ['ενοίκιο 317 Αύγουστος', 'Σαράντα'], 'want': ['confirm', 'ΣΑΡΑΝΤΑ', 317, 8, 2026, []]},
-  {'id': 'W9-007', 'people': 'G5', 'msgs': [null, null], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΣΑΡΑΝΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΣΑΡΑΝΤΑ', 40]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 40, 8, 2026, []]}
+  {'id': 'W9-007', 'people': 'G5', 'msgs': [null, null], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΣΑΡΑΝΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΣΑΡΑΝΤΑ', 40]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 40, 8, 2026, []]},
+  // BUTTONS D1: a yes counts only as the same sender's first message after the confirmation
+  {'id': 'BTN-D1-001', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D1-002', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'ναι', 'from': 2}], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D1-003', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'ναι', 'from': null}], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D1-004', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'μμμ', 'ναι'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D1-005', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'οκ', 'from': 2}, 'οκ'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D1-006', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'όχι', 'from': 2}], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  // BUTTONS D2: a yes that carries a piece different from the confirmation is a correction
+  {'id': 'BTN-D2-001', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]},
+  {'id': 'BTN-D2-008', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350'], 'want': ['confirm', 'ΛΙΑΚΟΣ ΑΛΦΑ', 350, 8, 2026, []], 'logged': '«αλλά» read as the tenant ΑΛΦΑ by the correction (the confirmation shows it)'},
+  {'id': 'BTN-D2-002', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι, για Ιούλιο'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 7, 2026, []]},
+  {'id': 'BTN-D2-003', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'οκ 400'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 400, 8, 2026, []]},
+  {'id': 'BTN-D2-004', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι Σίγμα'], 'want': ['confirm', 'ΔΟΚΙΜΗ ΣΙΓΜΑ', 317, 8, 2026, []]},
+  // BUTTONS R3: only a PLAIN yes validates; a yes with anything else that changes nothing is shown again
+  {'id': 'BTN-D2-005', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι 317'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'BTN-D2-006', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι, Αύγουστος 2025'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2025, []]},
+  {'id': 'BTN-D2-007', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350', 'ναι'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]}
 ];
 
 describe('the corpus of both review passes (fixed clock 22/12/2026)', () => {

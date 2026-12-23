@@ -10,10 +10,84 @@
  * The mongo query + stats counting are exercised end-to-end by the Playwright
  * spec against the live NAS (seeded via direct insert).
  */
+import { jest } from '@jest/globals';
+
 let view;
+let inbox;
+
+// BUTTONS C5: the routes over a small store that answers like mongo (a filter is matched whole).
+const rows = [];
+const at = (doc, p) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), doc);
+const OPS = {
+  $in: (v, x) => x.includes(v),
+  $ne: (v, x) => v !== x,
+  $lte: (v, x) => v <= x
+};
+const holds = (v, c) =>
+  c && typeof c === 'object' && !(c instanceof Date)
+    ? Object.entries(c).every(([op, x]) => {
+        if (!OPS[op]) throw new Error(`fake store: ${op} is not modelled`);
+        return OPS[op](v, x);
+      })
+    : String(v) === String(c);
+const matches = (doc, q) => Object.entries(q).every(([k, c]) => holds(at(doc, k), c));
+class Query {
+  constructor(found) {
+    this.found = found;
+  }
+  sort() {
+    return this;
+  }
+  limit(n) {
+    this.found = this.found.slice(0, n);
+    return this;
+  }
+  select() {
+    return this;
+  }
+  async lean() {
+    return structuredClone(this.found);
+  }
+}
 
 beforeAll(async () => {
-  ({ _voiceSampleView: view } = await import('../managers/inboxmanager.js'));
+  for (const m of ['billmanager', 'buildingmanager', 'pdfimportmanager', 'billidentity', 'billstorage']) {
+    await jest.unstable_mockModule(`../managers/${m}.js`, () => ({
+      confirmBills: () => {
+        throw new Error('a voiceCommand row reached the bill pipeline');
+      },
+      buildE9Preview: () => {},
+      classifyAgainstExisting: () => {},
+      findDuplicateBillByIdentity: async () => null
+    }));
+  }
+  await jest.unstable_mockModule('@microrealestate/common', () => {
+    class ServiceError extends Error {
+      constructor(message, statusCode) {
+        super(message);
+        this.statusCode = statusCode;
+      }
+    }
+    return {
+      ServiceError,
+      Crypto: {},
+      Collections: {
+        InboxItem: {
+          find: (q) => new Query(rows.filter((r) => matches(r, q))),
+          findOne: (q) => ({ lean: async () => structuredClone(rows.find((r) => matches(r, q)) ?? null) }),
+          exists: async (q) => (rows.some((r) => matches(r, q)) ? { _id: 'x' } : null),
+          countDocuments: async (q) => rows.filter((r) => matches(r, q)).length,
+          updateOne: async (q, u) => {
+            const r = rows.find((x) => matches(x, q));
+            if (r) Object.assign(r, u.$set);
+            return { matchedCount: r ? 1 : 0 };
+          }
+        }
+      }
+    };
+  });
+  inbox = await import('../managers/inboxmanager.js');
+  ({ _voiceSampleView: view } = inbox);
 });
 
 const FULL_ROW = {
@@ -95,4 +169,81 @@ it('tolerates a degenerate row: missing voiceCommand, missing corrections, empty
   expect(a.corrections).toBe(0);
   expect(b.firstSource).toBeNull();
   expect(b.corrections).toBe(0);
+});
+
+describe('BUTTONS C5: a pending command (awaiting_confirmation) is not a sample', () => {
+  const REALM = 'org-v';
+  const ID = '0000000000000000000000a1';
+  // the record the scanner writes when the confirmation is sent (voiceButtons.test.js)
+  const pending = () => ({
+    _id: ID,
+    realmId: REALM,
+    source: 'telegram',
+    kind: 'voiceCommand',
+    status: 'awaiting_confirmation',
+    createdDate: new Date('2026-12-22T10:00:00Z'),
+    voiceCommand: {
+      intent: 'rentPayment',
+      personName: 'ΘΗΤΑ ΩΜΕΓΑΣ',
+      amount: 300,
+      month: 8,
+      year: 2026,
+      transcript: [{ text: 'ενοίκιο Θήτα 300 Αύγουστος', source: 'text' }],
+      corrections: 0,
+      dialogueId: 'd-1',
+      nonce: 'AbCdEfGhIjKl',
+      asked: 'confirm'
+    }
+  });
+  const sample = (outcome, status, n) => ({
+    _id: `00000000000000000000000${n}`,
+    realmId: REALM,
+    kind: 'voiceCommand',
+    status,
+    createdDate: new Date('2026-12-01T10:00:00Z'),
+    voiceCommand: { personName: 'ΖΗΤΑ ΔΟΚΙΜΟΣ', amount: 100, month: 11, corrections: 0, outcome, transcript: [] }
+  });
+  const call = async (fn, params = {}) => {
+    const res = { body: null, json(b) { this.body = b; } };
+    await fn({ realm: { _id: REALM }, params, body: {} }, res);
+    return res.body;
+  };
+  beforeEach(() => {
+    rows.length = 0;
+    rows.push(sample('validated', 'validated', 1), sample('abandoned', 'abandoned', 2));
+  });
+
+  it('the samples card: the counts and the list do not change while a record waits', async () => {
+    const before = await call(inbox.listVoiceSamples);
+    rows.push(pending());
+    const during = await call(inbox.listVoiceSamples);
+    expect(during).toEqual(before);
+    expect(during.stats).toEqual({ total: 2, validated: 1, rejected: 0, abandoned: 1, validatedLe1: 1 });
+    expect(during.items.map((i) => i.outcome)).toEqual(['validated', 'abandoned']);
+  });
+
+  it('once the record is validated it counts, as a sample', async () => {
+    rows.push({ ...pending(), status: 'validated', voiceCommand: { ...pending().voiceCommand, outcome: 'validated' } });
+    expect((await call(inbox.listVoiceSamples)).stats.validated).toBe(2);
+  });
+
+  it('confirm and dismiss refuse the pending row with their existing refusal, and change nothing', async () => {
+    rows.push(pending());
+    await expect(call(inbox.confirm, { id: ID })).rejects.toMatchObject({
+      message: 'Η ειδοποίηση δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
+      statusCode: 404
+    });
+    await expect(call(inbox.dismiss, { id: ID })).rejects.toMatchObject({
+      message: 'Η ειδοποίηση δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.',
+      statusCode: 404
+    });
+    expect(rows.find((r) => r._id === ID).status).toBe('awaiting_confirmation');
+  });
+
+  it('V16: confirm and dismiss refuse EVERY voiceCommand row, whatever its status', async () => {
+    rows.push({ ...pending(), status: 'pending' });
+    await expect(call(inbox.confirm, { id: ID })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(call(inbox.dismiss, { id: ID })).rejects.toMatchObject({ statusCode: 404 });
+    expect(rows.find((r) => r._id === ID).status).toBe('pending');
+  });
 });

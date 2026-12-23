@@ -27,8 +27,8 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
      * A processing item is NOT confirmable — there is nothing parsed to confirm yet — and
      * inboxmanager.confirm refuses it for the same reason it refuses a 'notice'.
      */
-    // voiceCommand adds three: 'awaiting_confirmation' (the dialogue asked
-    // «ναι/όχι»), 'validated' (confirmed — a sample, NOT an executed payment),
+    // voiceCommand adds three: 'awaiting_confirmation' (the pending command, from its
+    // first «ναι/όχι» on: NOT a sample yet), 'validated' (confirmed — a sample, NOT an executed payment),
     // 'abandoned' (dialogue timed out / restart lost the in-memory session).
     enum: [
       'processing',
@@ -101,7 +101,17 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
         }
       ],
       corrections: Number,
-      outcome: String // 'validated' | 'rejected' | 'abandoned'
+      outcome: String, // 'validated' | 'rejected' | 'abandoned'
+      // The PENDING command (status 'awaiting_confirmation', BUTTONS): one record per dialogue
+      // from its first confirmation on; its outcome is later written into it.
+      dialogueId: String, // the dialogue's id: the record's unique key
+      asked: String, // what the bot last asked: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month'
+      nonce: String, // the random id in the live buttons' callback_data (absent: no live buttons)
+      confirmationMessageId: Number, // the message those buttons are on
+      senderId: Number, // who gave the command: only his typed or spoken yes counts
+      expiresAt: Date, // the dialogue's time limit; the sweep abandons the record after it
+      confirmationDelivered: Boolean, // Telegram accepted the last confirmation
+      chatId: String // the chat it is held in: a yes or a press counts only there
     },
     default: null
   },
@@ -277,6 +287,15 @@ InboxItemSchema.index(
 InboxItemSchema.index(
   { realmId: 1, 'voiceCommand.telegramMessageIds': 1 },
   { partialFilterExpression: { kind: 'voiceCommand' } }
+);
+// One record per dialogue (BUTTONS C1): a retried first write of a pending command finds it
+// stored. Only rows that carry the key (rows written before it have none).
+InboxItemSchema.index(
+  { realmId: 1, 'voiceCommand.dialogueId': 1 },
+  {
+    unique: true,
+    partialFilterExpression: { 'voiceCommand.dialogueId': { $type: 'string' } }
+  }
 );
 // Notice dedup: a daily scanner window that already produced its notice hits
 // E11000 instead of duplicating — dismissed/confirmed notices keep their key,

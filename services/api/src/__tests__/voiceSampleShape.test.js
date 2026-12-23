@@ -188,3 +188,37 @@ describe('the year and the consumed message ids reach the database (VOICE0 B2, A
     expect(out.telegramMessageIds).toEqual([101, 102]);
   });
 });
+
+describe('the pending command is a record (BUTTONS C1)', () => {
+  const read = (rel) => fs.readFileSync(path.join(HERE, rel), 'utf8');
+  const FIELDS = [
+    ['dialogueId', 'String', 'string'],
+    ['asked', 'String', "'confirm' \\|"],
+    ['nonce', 'String', 'string'],
+    ['confirmationMessageId', 'Number', 'number'],
+    ['senderId', 'Number', 'number'],
+    ['expiresAt', 'Date', 'Date'],
+    ['confirmationDelivered', 'Boolean', 'boolean'],
+    ['chatId', 'String', 'string']
+  ];
+  it('the writer writes the status awaiting_confirmation and the record\'s fields', () => {
+    const scanner = read('../jobs/telegramInboxScanner.ts');
+    const fnAt = scanner.indexOf('async function _saveVoiceSample');
+    const body = scanner.slice(fnAt, scanner.indexOf('\n}', fnAt));
+    expect(body).toContain("'awaiting_confirmation'");
+    for (const [field] of FIELDS) expect(body).toMatch(new RegExp(`\\b${field}:`));
+  });
+  it('the schema and the shared type declare every field; the dialogue is the record\'s unique key', () => {
+    const schema = read('../../../common/src/collections/inboxItem.ts');
+    const vcAt = schema.indexOf('voiceCommand: {');
+    const vcBlock = schema.slice(vcAt, schema.indexOf('notice: {', vcAt));
+    const types = read('../../../../types/src/common/collections.ts');
+    const tAt = types.indexOf('export type InboxItemVoiceCommand');
+    const tBlock = types.slice(tAt, types.indexOf('};', tAt));
+    for (const [field, mongoType, tsType] of FIELDS) {
+      expect(vcBlock).toMatch(new RegExp(`\\b${field}:\\s*${mongoType}\\b`));
+      expect(tBlock).toMatch(new RegExp(`\\b${field}\\?:\\s*${tsType}`));
+    }
+    expect(schema).toMatch(/\{\s*realmId:\s*1,\s*'voiceCommand\.dialogueId':\s*1\s*\},\s*\{\s*unique:\s*true/);
+  });
+});

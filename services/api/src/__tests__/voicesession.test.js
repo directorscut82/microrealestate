@@ -434,7 +434,10 @@ describe('SHADOW MODE — no money path exists', () => {
       'peopleForRealm',
       'sendReply',
       'saveSample',
-      'sampleExists'
+      'sampleExists',
+      'removeButtons',
+      'answerPress',
+      'pendingSession'
     ]);
   });
 
@@ -448,5 +451,113 @@ describe('SHADOW MODE — no money path exists', () => {
     expect(r).not.toHaveProperty('execute');
     expect(r).not.toHaveProperty('payment');
     expect(r.outcome).toBe('validated');
+  });
+});
+
+describe('BUTTONS R3: the plain yes', () => {
+  it('the yes and no words are those of matchYesNo', () => {
+    for (const w of GM.YES_TOKENS) expect([w, GM.matchYesNo(w)]).toEqual([w, 'yes']);
+    for (const w of GM.NO_TOKENS) expect([w, GM.matchYesNo(w)]).toEqual([w, 'no']);
+  });
+  it('a plain yes holds nothing but yes-words and courtesy words', () => {
+    for (const u of ['ναι', 'Ναι.', 'ναι, ευχαριστώ', 'NAI', 'ok!', 'σωστά παρακαλώ']) expect([u, GM.isPlainYes(u)]).toEqual([u, true]);
+    for (const u of ['ναι αλλά 0', 'ναι αν θέλεις', 'δεν είναι σωστό', 'ναι όχι', 'ναι 300', 'ευχαριστώ', ''])
+      expect([u, GM.isPlainYes(u)]).toEqual([u, false]);
+  });
+});
+
+describe('FIX-4: THE INVARIANT — a yes is always a plain yes (generated, seeded)', () => {
+  const SEED = 20261223;
+  const N = 3000;
+  // mulberry32: a small seeded generator, so a failure names its input and repeats
+  const rng = (() => {
+    let a = SEED;
+    return () => {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  })();
+  const pick = (xs) => xs[Math.floor(rng() * xs.length)];
+  const YES = ['ναι', 'Ναι', 'ΝΑΙ', 'νε', 'ok', 'OK', 'οκ', 'μάλιστα', 'σωστά', 'σωστό', 'εντάξει', 'yes', 'nai', 'ne', 'endaksei'];
+  const COURTESY = ['ευχαριστώ', 'παρακαλώ', 'thanks', 'Ευχαριστώ'];
+  const NO = ['όχι', 'οχι', 'λάθος', 'no', 'oxi', 'ochi'];
+  const OTHER = ['αλλά', 'αν', 'δεν', 'είναι', 'please', 'do', 'not', 'if', 'certain', 'ίσως', 'μήπως', 'το', 'για', 'record', 'this'];
+  const NUMBERS = ['300', '350', '0', '3ο5', '1.200,00', '15', 'τριακόσια'];
+  const PIECES = ['Αύγουστος', 'Αυγούστου', 'Ιούλιο', 'Θήτα', 'ΘΗΤΑ', 'Σίγμα', 'ΣΙΓΜΑ', 'ενοίκιο', 'κοινόχρηστα'];
+  // look-alike letters inside yes-words: Latin a / o / e / k for Greek α / ο / ε / κ
+  const LOOKALIKE = ['ν\u0061ι', 'ναi', 'ο\u006b', '\u006fκ', 'ν\u0065', 'σωστ\u006f', 'εντ\u0061ξει'];
+  const ZW = ['\u200b', '\u200c', '\u200d', '\ufeff'];
+  const SEPS = [' ', ', ', '. ', '! ', ' - ', '…', ' ', '\u00a0'];
+  const QUESTION = ['?', ';', '\u037e', '？'];
+  const word = () => {
+    const r = rng();
+    let w =
+      r < 0.3 ? pick(YES) : r < 0.42 ? pick(COURTESY) : r < 0.52 ? pick(NO) : r < 0.66 ? pick(OTHER) : r < 0.76 ? pick(NUMBERS) : r < 0.88 ? pick(PIECES) : pick(LOOKALIKE);
+    if (rng() < 0.08) {
+      const at = Math.floor(rng() * (w.length + 1));
+      w = w.slice(0, at) + pick(ZW) + w.slice(at);
+    }
+    return w;
+  };
+  const input = () => {
+    const n = 1 + Math.floor(rng() * 6);
+    let t = Array.from({ length: n }, word).reduce((acc, w, i) => (i ? acc + pick(SEPS) + w : w), '');
+    if (rng() < 0.15) t += pick(QUESTION);
+    if (rng() < 0.1) t = pick(QUESTION) + t;
+    if (rng() < 0.3) t = t.normalize('NFD');
+    return t;
+  };
+  // an independent statement of «plain»: each word, folded (accents, case, final sigma) and
+  // with the transliteration of a greeklish word, is a yes-word or a courtesy word; a yes-word
+  // is there; and the raw text holds no question mark
+  const ALLOWED_COURTESY = ['ευχαριστω', 'παρακαλω', 'thanks'];
+  const forms = (w) => [w.toLowerCase(), GM.fold(w), GM.fold(GM.greeklishToGreek(w))];
+  const plainByHand = (t) => {
+    const ws = GM.fold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return (
+      !/[?;\u037e\uff1f]/.test(t) &&
+      ws.length > 0 &&
+      ws.some((w) => forms(w).some((f) => GM.YES_TOKENS.includes(f))) &&
+      ws.every((w) => forms(w).some((f) => GM.YES_TOKENS.includes(f) || ALLOWED_COURTESY.includes(f)))
+    );
+  };
+  const PEOPLE2 = [
+    { id: 'p6', name: 'ΘΗΤΑ ΩΜΕΓΑΣ' },
+    { id: 'p4', name: 'ΔΟΚΙΜΗ ΣΙΓΜΑ' }
+  ];
+  const NOW = Date.parse('2026-12-22T10:00:00.000Z');
+  const atConfirmation = () => ({
+    ...VS.startSession('org-inv', 'inv', NOW),
+    asked: 'confirm',
+    phase: 'confirming',
+    slots: {
+      intent: 'rentPayment',
+      person: { id: 'p6', name: 'ΘΗΤΑ ΩΜΕΓΑΣ', confidence: 1 },
+      amount: { value: 300, source: 'text' },
+      month: 8,
+      year: 2026
+    }
+  });
+  const inputs = Array.from({ length: N }, input);
+
+  it(`${N} typed and ${N} spoken inputs (seed ${SEED}): 'yes' implies isPlainYes, isPlainYes implies plain by hand`, () => {
+    const broken = [];
+    let yeses = 0;
+    for (const t of inputs) {
+      for (const utt of [
+        { text: t, source: 'text' },
+        { text: t, source: 'voice', voiceYesNo: { value: 'yes', accept: true } }
+      ]) {
+        const a = VS.confirmAnswer(atConfirmation(), utt, PEOPLE2, NOW);
+        if (a === 'yes') yeses++;
+        if (a === 'yes' && !GM.isPlainYes(t)) broken.push(['yes but not plain', utt.source, t]);
+      }
+      if (GM.isPlainYes(t) !== plainByHand(t)) broken.push(['isPlainYes disagrees with the word lists', t]);
+    }
+    expect(broken.slice(0, 10)).toEqual([]);
+    expect(yeses).toBeGreaterThan(50); // the generator does reach plain yeses
   });
 });

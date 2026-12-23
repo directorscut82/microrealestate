@@ -52,6 +52,26 @@ function exportNames(src) {
   return names;
 }
 
+// The unique keys of the schema, as mongo has them: {realmId, telegramMessageId} (numbers
+// only) and {realmId, voiceCommand.dialogueId} (strings only).
+function duplicateKey(doc, except) {
+  return db.items.some(
+    (d) =>
+      d !== except &&
+      d.realmId === doc.realmId &&
+      ((typeof doc.telegramMessageId === 'number' && d.telegramMessageId === doc.telegramMessageId) ||
+        (typeof doc.voiceCommand?.dialogueId === 'string' && d.voiceCommand?.dialogueId === doc.voiceCommand.dialogueId))
+  );
+}
+
+// a write that commits and still answers with an error (Z3)
+function lostAnswer() {
+  if (db.commitThenThrow > 0) {
+    db.commitThenThrow--;
+    throw new Error('the answer was lost after the write');
+  }
+}
+
 function itemMatches(doc, q) {
   return Object.entries(q).every(([k, v]) => {
     if (k === '$or') return v.some((alt) => itemMatches(doc, alt));
@@ -110,24 +130,38 @@ beforeAll(async () => {
         InboxItem: {
           exists: async (q) => (db.items.some((d) => itemMatches(d, q)) ? { _id: 'x' } : null),
           create: async (doc) => {
-            // the unique index {realmId, telegramMessageId} (numbers only), as mongo has it
-            if (
-              typeof doc.telegramMessageId === 'number' &&
-              db.items.some((d) => d.realmId === doc.realmId && d.telegramMessageId === doc.telegramMessageId)
-            ) {
-              throw Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
-            }
+            if (duplicateKey(doc)) throw Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
             db.items.push(doc);
-            // a write that commits and still answers with an error (Z3)
-            if (db.commitThenThrow > 0) {
-              db.commitThenThrow--;
-              throw new Error('the answer was lost after the write');
-            }
+            lostAnswer();
             return { ...doc, _id: `item-${db.items.length}` };
           },
-          find: () => ({ limit: () => ({ lean: async () => [] }) }),
-          findOne: () => ({ lean: async () => null }),
-          updateOne: async () => ({ matchedCount: 0 })
+          // the pending command's record (BUTTONS): read, and written in place
+          find: (q) => {
+            const found = () => db.items.filter((d) => itemMatches(d, q));
+            return { limit: () => ({ lean: async () => found() }), lean: async () => found() };
+          },
+          findOne: (q) => {
+            const first = async () => db.items.find((d) => itemMatches(d, q)) ?? null;
+            return { lean: first, sort: () => ({ lean: first }) };
+          },
+          updateOne: async (q, update, opts = {}) => {
+            if (opts.upsert) throw new Error('an upsert is not modelled here');
+            const at = db.items.findIndex((d) => itemMatches(d, q));
+            if (at < 0) return { matchedCount: 0 };
+            const next = structuredClone(db.items[at]);
+            for (const [k, v] of Object.entries(update.$set || {})) {
+              const keys = k.split('.');
+              let o = next;
+              for (const key of keys.slice(0, -1)) o = o[key] ??= {};
+              o[keys.at(-1)] = v;
+            }
+            if (duplicateKey(next, db.items[at])) throw Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
+            // the new row in before the old one out: a throw in between writes nothing
+            db.items.push(next);
+            db.items.splice(at, 1);
+            lostAnswer();
+            return { matchedCount: 1 };
+          }
         },
         Tenant: {
           find: (q) => ({
@@ -198,7 +232,7 @@ const PEOPLE = [
 const NB = '\u00a0';
 const RENT = 'καταβολή ενοικίου';
 const D1 = (name, amount, month, act = RENT) =>
-  `Επιβεβαιώστε: ${act} — ${name}, ${amount}${NB}€, ${month}. Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ` +
+  `Επιβεβαιώστε: ${act} — ${name}, ${amount}${NB}€, ${month}. Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά. ` +
   'Δοκιμαστική λειτουργία: δεν θα καταχωρηθεί τίποτα αυτόματα.';
 const D2 = 'Ποιον αφορά; Πείτε ή γράψτε το όνομα.';
 const D3 =
@@ -288,7 +322,9 @@ function chat({ people = PEOPLE } = {}) {
     sendReply: async (_t, _c, text) => {
       st.replies.push(['dialogue', text]);
       // Telegram refused the message: the real _sendReply answers null
-      return st.failSend ? null : 9000 + st.replies.length;
+      // Telegram numbers the bot's message after every message it had received; the fixtures'
+      // own numbers are fixed, so the fake's number sits between them (BUTTONS R1)
+      return st.failSend ? null : st.nextId - 0.5;
     },
     saveSample: async (s, terminal) => {
       if (st.failSave > 0) {
@@ -342,7 +378,7 @@ function chat({ people = PEOPLE } = {}) {
     const id = st.nextId++;
     st.updates.push({
       update_id: id,
-      message: { message_id: id, date: Math.floor(at / 1000), chat: { id: 777 }, ...fields }
+      message: { message_id: id, date: Math.floor(at / 1000), chat: { id: 777 }, from: { id: 1 }, ...fields }
     });
     return id;
   };
@@ -429,8 +465,9 @@ describe('A2 (V11): the offset after every update; a re-delivered message is swa
     expect(t1.replies).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Αύγουστος 2026'))]);
     c.st.failSetOffset = false;
     const t2 = await c.tick(); // Telegram re-delivers both
-    expect(t2.replies).toEqual([dlg(D5)]); // no second prompt
-    expect(c.st.samples.map((s) => [s.outcome, s.messageIds])).toEqual([['validated', [101, 102]]]);
+    // the «ναι» was written before the confirmation (BUTTONS R1): shown again, nothing taken
+    expect(t2.replies).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Αύγουστος 2026'))]);
+    expect(c.st.samples).toEqual([]);
   });
 
   it('the census probe: both handled, the offset lost, the whole batch re-delivered → nothing again', async () => {
@@ -441,12 +478,26 @@ describe('A2 (V11): the offset after every update; a re-delivered message is swa
     const t1 = await c.tick();
     expect(t1.replies.map((r) => r[1])).toEqual([
       D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Αύγουστος 2026'),
-      D5
+      D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Αύγουστος 2026') // the «ναι» came before it (BUTTONS R1)
     ]);
     c.st.loseOffset = false;
     const t2 = await c.tick();
     expect(t2.replies).toEqual([]); // no ghost confirmation, no second «Καταγράφηκε»
-    expect(c.st.samples).toHaveLength(1);
+    expect(c.st.samples).toHaveLength(0);
+  });
+
+  it('a validated «ναι» of a later batch, its batch delivered again with the offset lost → one row, no second «Καταγράφηκε»', async () => {
+    const c = chat();
+    await c.say('ενοίκιο Θήτα 300 Αύγουστος'); // fetch 1
+    c.st.loseOffset = true;
+    const yes = c.text('ναι'); // fetch 2, written after the confirmation
+    expect((await c.tick()).replies).toEqual([dlg(D5)]);
+    c.st.loseOffset = false;
+    c.st.offset = yes - 1;
+    const again = await c.tick(); // fetch 2 delivered again
+    expect(again.replies).toEqual([]);
+    expect(c.st.samples.map((s) => s.outcome)).toEqual(['validated']);
+    expect(c.st.offset).toBe(yes);
   });
 
   it('a re-delivered MIDDLE answer of an open dialogue is swallowed, not answered again', async () => {
@@ -890,26 +941,30 @@ describe('B9 (V9): a validated dialogue through the scanner\'s REAL voice wiring
     db.tenants = [{ _id: 'p6', name: 'ΘΗΤΑ ΩΜΕΓΑΣ', realmId: REALM.realmId }];
     const now = Date.now();
     const updates = [
-      { update_id: 1, message: { message_id: 11, date: Math.floor(now / 1000), chat: { id: 777 }, text: 'ενοίκιο Θήτα 300 Αύγουστος' } },
-      { update_id: 2, message: { message_id: 12, date: Math.floor(now / 1000), chat: { id: 777 }, text: 'ναι' } }
+      { update_id: 1, message: { message_id: 11, date: Math.floor(now / 1000), chat: { id: 777 }, from: { id: 1 }, text: 'ενοίκιο Θήτα 300 Αύγουστος' } }
     ];
     let offset = 0;
-    const r = await scanTelegramInbox({
-      findTelegramRealms: async () => [REALM],
-      getOffset: async () => offset,
-      setOffset: async (_r, id) => {
-        offset = id;
-      },
-      getUpdates: async (_t, from) => updates.filter((u) => u.update_id >= from)
-      // handleVoiceCommand NOT overridden: the scanner's own wiring runs.
-    });
+    const scan = () =>
+      scanTelegramInbox({
+        findTelegramRealms: async () => [REALM],
+        getOffset: async () => offset,
+        setOffset: async (_r, id) => {
+          offset = id;
+        },
+        getUpdates: async (_t, from) => updates.filter((u) => u.update_id >= from)
+        // handleVoiceCommand NOT overridden: the scanner's own wiring runs.
+      });
+    await scan();
+    // the «ναι» is written after the confirmation (7001 here), so a later fetch brings it (BUTTONS R1)
+    updates.push({ update_id: 2, message: { message_id: 7002, date: Math.floor(now / 1000), chat: { id: 777 }, from: { id: 1 }, text: 'ναι' } });
+    const r = await scan();
     expect(r.errors).toBe(0);
     expect(offset).toBe(2);
     expect(db.items.map((d) => [d.kind, d.status, d.voiceCommand.amount, d.voiceCommand.month])).toEqual([
       ['voiceCommand', 'validated', 300, 8]
     ]);
-    expect(db.items[0].voiceCommand.telegramMessageIds).toEqual([11, 12]);
-    expect(posts.map((p) => p.body.text.slice(0, 13))).toEqual(['Επιβεβαιώστε:', D5.slice(0, 13)]);
+    expect(db.items[0].voiceCommand.telegramMessageIds).toEqual([11, 7002]);
+    expect(posts.filter((p) => /sendMessage$/.test(p.url)).map((p) => p.body.text.slice(0, 13))).toEqual(['Επιβεβαιώστε:', D5.slice(0, 13)]);
     expect(moneyCalls).toEqual([]);
   });
 });
@@ -921,7 +976,8 @@ describe('T1: an answer sent in time is never lost to the sweep (3 minutes of gr
     const c = chat();
     await c.say('ενοίκιο Θήτα 300 Αύγουστος');
     for (let i = 0; i < 100; i++) c.st.updates.push({ update_id: 1000 + i, message: { message_id: 1000 + i, date: Math.floor(T0 / 1000), chat: { id: 999 }, text: 'x' } });
-    c.st.updates.push({ update_id: 1100, message: { message_id: 1100, date: Math.floor((T0 + 9 * MIN + 59000) / 1000), chat: { id: 777 }, text: 'ναι' } });
+    // the other chat's messages are numbered in THAT chat: in this one the «ναι» is the next (BUTTONS F1)
+    c.st.updates.push({ update_id: 1100, message: { message_id: 102, date: Math.floor((T0 + 9 * MIN + 59000) / 1000), chat: { id: 777 }, from: { id: 1 }, text: 'ναι' } });
     c.st.clock = T0 + 10 * MIN + 30000;
     await runInboxPollOnce(c.deps); // the page of 100, then the sweep
     expect(c.st.abandoned).toEqual([]);
@@ -1555,7 +1611,8 @@ describe('Z4: a «ναι» validates only a confirmation Telegram accepted', () 
     expect(await c.say('ενοίκιο Σίγμα 343 Αύγουστος 2026')).toEqual([dlg(D1('ΔΟΚΙΜΗ ΣΙΓΜΑ', '343,00', 'Αύγουστος 2026'))]);
     c.st.failSend = true;
     const ZETA = D1('ΖΗΤΑ ΜΑΡΤΙΝΟΣ', '427,00', 'Μάιος 2025');
-    expect(await c.say('ενοίκιο Ζήτα 427 Μαΐου 2025')).toEqual([dlg(ZETA)]); // refused by Telegram
+    const ZETA_PLAIN = ZETA.replace('Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά.', 'Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά).');
+    expect(await c.say('ενοίκιο Ζήτα 427 Μαΐου 2025')).toEqual([dlg(ZETA), dlg(ZETA_PLAIN)]); // refused by Telegram
     c.st.failSend = false;
     expect(await c.say('ναι')).toEqual([dlg(ZETA)]); // sent again, nothing validated
     expect(c.st.samples.map((s) => s.outcome)).toEqual(['abandoned']);

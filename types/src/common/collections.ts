@@ -845,6 +845,15 @@ export namespace CollectionTypes {
     }[];
     corrections?: number;
     outcome?: 'validated' | 'rejected' | 'abandoned';
+    // the pending command (status 'awaiting_confirmation')
+    dialogueId?: string;
+    asked?: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month';
+    nonce?: string;
+    confirmationMessageId?: number;
+    senderId?: number;
+    expiresAt?: Date;
+    confirmationDelivered?: boolean;
+    chatId?: string;
   };
 
   // kind:'notice' payload — a server-composed alert. `message` is the

@@ -42,7 +42,7 @@ const RENT = 'καταβολή ενοικίου';
 const COMMON = 'πληρωμή κοινοχρήστων';
 const OWNER = 'καταβολή ιδιοκτήτη';
 const D1 = (act, name, amount, month) =>
-  `Επιβεβαιώστε: ${act} — ${name}, ${amount}${NB}€, ${month}. Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ` +
+  `Επιβεβαιώστε: ${act} — ${name}, ${amount}${NB}€, ${month}. Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά. ` +
   'Δοκιμαστική λειτουργία: δεν θα καταχωρηθεί τίποτα αυτόματα.';
 const D2 = 'Ποιον αφορά; Πείτε ή γράψτε το όνομα.';
 const D3 =
@@ -79,7 +79,9 @@ function chat() {
     peopleForRealm: async () => PEOPLE,
     sendReply: async (_t, _c, text) => {
       replies.push(['dialogue', text]);
-      return 9000 + replies.length;
+      // Telegram numbers the bot's message after every message it had received; the fixtures'
+      // own numbers are fixed, so the fake's number sits between them (BUTTONS R1)
+      return nextId - 0.5;
     },
     saveSample: async (s, terminal) => {
       samples.push({
@@ -128,6 +130,7 @@ function chat() {
           message_id: id,
           date: Math.floor(NOW.getTime() / 1000),
           chat: { id: 777 },
+          from: { id: 1 },
           text
         }
       });
@@ -193,17 +196,19 @@ const TABLE = [
     ],
     []
   ],
+  // CHANGED (BUTTONS D2): a yes that carries a different piece is a correction: the piece
+  // replaces and a new confirmation is sent (was validated with the old 300 / August).
   [
     'S19',
     ['ενοίκιο Θήτα 300 Αύγουστος', 'ναι αλλά 350'],
-    [THETA_300_AUG, dlg(D5)],
-    [sample('validated', 'rentPayment', 'ΘΗΤΑ ΩΜΕΓΑΣ', 300, 8, 2026)]
+    [THETA_300_AUG, dlg(D1(RENT, 'ΘΗΤΑ ΩΜΕΓΑΣ', '350,00', 'Αύγουστος 2026'))],
+    []
   ],
   [
     'S20',
     ['ενοίκιο Θήτα 300 Αύγουστος', 'ναι, για Ιούλιο'],
-    [THETA_300_AUG, dlg(D5)],
-    [sample('validated', 'rentPayment', 'ΘΗΤΑ ΩΜΕΓΑΣ', 300, 8, 2026)]
+    [THETA_300_AUG, dlg(D1(RENT, 'ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Ιούλιος 2026'))],
+    []
   ],
   [
     'S21',

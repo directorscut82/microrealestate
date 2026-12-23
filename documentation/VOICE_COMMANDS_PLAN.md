@@ -33,7 +33,33 @@
 >   tenant lookup puts the dialogue back as it was before the turn.
 > - An answer is in time when its own Telegram time is within 10 minutes of the last turn;
 >   the sweep stores a dialogue as abandoned 3 minutes after that limit.
-> - The confirmation is a typed or spoken «ναι» / «όχι». An api restart loses an open dialogue.
+> - (BUTTONS) The confirmation carries the buttons «Ναι» and «Όχι» (`vc:<nonce>:y|n`, a random
+>   nonce). A press counts only on that message, in the chat it was sent to, while the command
+>   is pending. A press from another chat is ignored, with no answer; any other press that
+>   does not count is answered «Η εντολή αυτή δεν είναι πια ενεργή.» and the bot asks Telegram
+>   to remove its buttons (best effort: if Telegram refuses, the buttons stay on screen and a
+>   press on them is refused the same way). After «όχι» the buttons «Όνομα», «Ποσό», «Μήνας»
+>   ask that piece. When Telegram refuses the buttons the confirmation is sent once more
+>   without them.
+> - A typed or spoken yes validates only when all of these hold: it is THE VERY NEXT MESSAGE
+>   of the chat after the delivered confirmation (Telegram numbers a chat's messages in one
+>   rising sequence, the bot's among them: a photo, a document, a sticker, a voice note that
+>   could not be heard, anyone else's message or another message of the bot in between leaves
+>   a gap); it comes from the sender who gave the command, in the dialogue's chat; it is not a
+>   Telegram reply to another message nor a quote; and it is a PLAIN yes, the same for both
+>   modalities: nothing but yes-words and courtesy words («ναι», «οκ», «ναι, ευχαριστώ»), no
+>   question mark («σωστό;» is a question); spoken, the recogniser's yes AND a transcript that
+>   is itself plain. A yes with a different piece («ναι αλλά 350», a spoken «ΝΑΙ ΓΙΑ ΙΟΥΛΙΟ»)
+>   is a correction; a yes with a no-word, or anything else («ναι 300», «ΝΑΙ ΑΥΓΟΥΣΤΟ»), shows
+>   the confirmation again, as does a no that does not count. Nothing of this is stored: a
+>   photo or a document writes nothing of the dialogue.
+> - From its first confirmation a dialogue is one InboxItem record, status
+>   `awaiting_confirmation` (not a sample: the samples card does not count it, the inbox
+>   routes refuse it), holding its chat; its outcome is written into it. The record is the
+>   truth: after a failed turn or an api restart a press, or a message of the chat, takes the
+>   dialogue up from it. A record of another chat than today's admin chat is abandoned. The
+>   sweep stores an expired record as abandoned and removes its buttons. A dialogue still
+>   collecting its first pieces lives in memory only; a restart loses it.
 
 ## What is shipped
 
@@ -52,9 +78,9 @@ Example dialogue (synthetic names only — never real tenant data in this repo):
     Bot       Για ποιον μήνα;
     Χρήστης  Αύγουστος
     Bot       Επιβεβαιώστε: καταβολή ενοικίου — ΔΟΚΙΜΗ ΚΑΠΠΑ, 350,00 €, Αύγουστος 2026.
-              Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). Δοκιμαστική λειτουργία: δεν θα
-              καταχωρηθεί τίποτα αυτόματα.
-    Χρήστης  ναι
+              Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά. Δοκιμαστική λειτουργία:
+              δεν θα καταχωρηθεί τίποτα αυτόματα.   [ Ναι ] [ Όχι ]
+    Χρήστης  (πατά) Ναι
     Bot       Καταγράφηκε ως δείγμα επικύρωσης.
 
 ## The calibration dataset (`voiceCommand.decodes[]`)

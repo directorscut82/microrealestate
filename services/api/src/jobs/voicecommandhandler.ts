@@ -19,13 +19,22 @@
 import {
   advance,
   activeSession,
+  BUTTONS,
+  confirmAgain,
+  confirmAnswer,
   couldBeCommand,
+  doneRerun,
   endSession,
   extractSlots,
   isCommand,
+  mustRerun,
+  noteRerun,
+  press,
+  PRESS_REFUSED,
   restoreSession,
   startSession,
   startsNewCommand,
+  SWEEP_GRACE_MS,
   PersonEntry,
   Reply,
   Utterance,
@@ -33,6 +42,13 @@ import {
   VoiceSession
 } from '../managers/voicesession.js';
 import type { RecognizeMode, RecognizeResult } from '../managers/voiceasrclient.js';
+import { randomBytes } from 'crypto';
+
+/** A button of a dialogue message: its label and its `callback_data`. */
+export interface Button {
+  text: string;
+  data: string;
+}
 
 export interface VoiceHandlerDeps {
   now: () => Date;
@@ -43,12 +59,16 @@ export interface VoiceHandlerDeps {
   sendReply: (
     botToken: string,
     chatId: string | number,
-    text: string
+    text: string,
+    buttons?: Button[]
   ) => Promise<number | null>;
   /** Persist the dialogue as a validation sample (InboxItem kind voiceCommand),
    *  keyed on the TERMINAL message id for idempotency; without one for a dialogue a
-   *  new command replaced (stored as abandoned). */
-  saveSample: (session: VoiceSession, terminalMessageId?: number) => Promise<void>;
+   *  new command replaced (stored as abandoned). A dialogue with no outcome yet is the
+   *  PENDING command (status awaiting_confirmation): its record, written from its first
+   *  confirmation on, which the outcome is later written into. Answers false when the
+   *  record was no longer pending (another act decided it first). */
+  saveSample: (session: VoiceSession, terminalMessageId?: number) => Promise<boolean | void>;
   /**
    * Did a stored voiceCommand sample of this realm consume this message (its terminal
    * message or any other message of its dialogue)?
@@ -58,6 +78,16 @@ export interface VoiceHandlerDeps {
    * landlord issued once (gate-8 finding 2). The bill lane has the same guard.
    */
   sampleExists: (realmId: string, messageId: number) => Promise<boolean>;
+  /** Remove the buttons of a message, its text kept; a refusal is logged, never thrown. */
+  removeButtons?: (botToken: string, chatId: string | number, messageId: number) => Promise<void>;
+  /** Answer a press (stops the client's spinner); a refusal (too late) is logged, never thrown. */
+  answerPress?: (botToken: string, callbackQueryId: string, text?: string) => Promise<void>;
+  /**
+   * The realm's pending command, from its record: the one whose buttons carry `nonce`, or
+   * without one the oldest still pending. Absent where nothing is durable (a test of the
+   * dialogue alone): the pending command is then written nowhere and read nowhere.
+   */
+  pendingSession?: (realmId: string, nonce?: string) => Promise<VoiceSession | null>;
 }
 
 interface Msg {
@@ -65,12 +95,33 @@ interface Msg {
   /** Unix seconds Telegram stamped the message with. */
   date?: number;
   chat: { id: number };
+  /** Who sent it; Telegram omits it for some senders (a message without one is never a yes). */
+  from?: { id: number };
+  /** The message this one answers, when the sender used Telegram's «reply». */
+  reply_to_message?: { message_id: number };
+  /** A reply to a message of another chat, or a quote (Telegram's ExternalReplyInfo). */
+  external_reply?: unknown;
   voice?: { file_id: string };
   audio?: { file_id: string };
   document?: { file_id: string };
   photo?: { file_id: string }[];
   text?: string;
 }
+
+/** A press on an inline button (Telegram's `callback_query`); `message` is absent for an old one. */
+export interface Press {
+  id: string;
+  from?: { id: number };
+  message?: { message_id: number; chat: { id: number } };
+  data?: string;
+}
+
+/**
+ * What the scanner hands the dialogue: a message of the admin chat, a press on one of the
+ * dialogue's buttons, or the minute's sweep of the pending commands whose time is over. One
+ * entry point, so the press and the sweep use the dialogue's own dependencies.
+ */
+export type VoiceInput = Msg | { press: Press } | { expire: true };
 
 /** The recognizer mode the dialogue expects for the NEXT audio reply. */
 function expectedMode(session: VoiceSession | null): RecognizeMode {
@@ -87,36 +138,65 @@ function expectedMode(session: VoiceSession | null): RecognizeMode {
  */
 export async function handleVoiceCommand(
   realm: { realmId: string; botToken: string },
-  msg: Msg,
+  input: VoiceInput,
   deps: VoiceHandlerDeps
 ): Promise<boolean> {
+  if ('press' in input) return handlePress(realm, input.press, deps);
+  if ('expire' in input) {
+    await expirePending(realm, deps);
+    return true;
+  }
+  const msg = input;
+  // The dialogue's clock is the MESSAGE's own time: an answer written within the time
+  // limit and processed after it (a slow tick, a retry) is still an answer. Telegram's
+  // date is in seconds; a message without one falls back to the processing time.
+  const now = msg.date != null ? msg.date * 1000 : deps.now().getTime();
+  const sender = msg.from?.id;
+  const fileId = msg.voice?.file_id || msg.audio?.file_id;
+  const text = (msg.text || '').trim();
+
   // A message carrying a DOCUMENT or PHOTO is NEVER dialogue material — it is
   // a bill, whatever else is going on. Without this gate, a bill photo sent
   // while a dialogue happened to be open matched none of voice/text below,
   // became an EMPTY text utterance, and was claimed anyway — the bill was
   // swallowed and never ingested (gate-3 review finding, the exact
   // silent-bill-loss shape the recapture code already guards against).
-  if (msg.document?.file_id || msg.photo?.length) return false;
-
-  // The dialogue's clock is the MESSAGE's own time: an answer written within the time
-  // limit and processed after it (a slow tick, a retry) is still an answer. Telegram's
-  // date is in seconds; a message without one falls back to the processing time.
-  const now = msg.date != null ? msg.date * 1000 : deps.now().getTime();
-  const existing = activeSession(realm.realmId, now);
-  const fileId = msg.voice?.file_id || msg.audio?.file_id;
-  const text = (msg.text || '').trim();
-
-  // Neither audio nor text (sticker, contact, location…) is not a reply we can parse —
+  // Neither audio nor text (sticker, contact, location…) is not a reply we can parse either —
   // leave it to default handling rather than feeding an empty utterance into the machine.
-  if (!fileId && !text) return false;
+  // Nothing of the dialogue is written for it: it takes a number in the chat, so a yes after
+  // it is not the next message after the confirmation (F1).
+  if (msg.document?.file_id || msg.photo?.length || (!fileId && !text)) return false;
 
+  let existing = activeSession(realm.realmId, now);
   // IDEMPOTENCY: Telegram delivers a message again when its offset was not stored. A
   // message a dialogue already consumed — the command, a middle answer, the final «ναι» —
   // is swallowed silently (claimed, no reply, no second row): first the open dialogue's
-  // own messages, then those of the stored samples. Checked REGARDLESS of session
-  // liveness: a replayed TERMINAL message can arrive with a ghost dialogue live.
+  // own messages, then those of the stored samples and pending records. Checked REGARDLESS
+  // of session liveness: a replayed TERMINAL message can arrive with a ghost dialogue live.
   if (existing?.messageIds.includes(msg.message_id)) return true;
-  if (await deps.sampleExists(realm.realmId, msg.message_id)) return true;
+  // (R6) ...except the message that replaced a dialogue and whose own turn then failed: its
+  // number keys the abandoned row, and its retry must run again.
+  const rerun = mustRerun(realm.realmId, msg.message_id);
+  if (!rerun && (await deps.sampleExists(realm.realmId, msg.message_id))) {
+    // (R2) the dialogue's own record holds a turn the memory does not: the memory is a stale
+    // copy, dropped; the next message rebuilds from the record
+    if (existing && deps.pendingSession && (await deps.pendingSession(realm.realmId))?.id === existing.id) {
+      endSession(realm.realmId);
+    }
+    return true;
+  }
+  // (C3) After a restart the pending command is in its record, not in memory: rebuilt at
+  // the point it stopped, the message is its answer.
+  if (!existing) existing = await rebuild(realm, now, deps);
+  if (existing?.messageIds.includes(msg.message_id)) {
+    doneRerun(realm.realmId, msg.message_id);
+    return true;
+  }
+  // (R5) A dialogue of another chat (the admin chat was changed) is abandoned, never answered.
+  if (existing && existing.chatId != null && existing.chatId !== String(msg.chat.id)) {
+    await abandon(realm, existing, deps, true);
+    existing = null;
+  }
 
   // A text only STARTS a dialogue when it is a command; a voice/audio message always
   // does (the landlord sent a voice note). The cheap test first, so chit-chat costs no
@@ -133,7 +213,7 @@ export async function handleVoiceCommand(
   // save at «ναι» left the dialogue «done», the retry found none and the confirmed
   // command was lost; a retried voice turn stored its decode twice.
   const before = existing ? structuredClone(existing) : null;
-  let session = existing || startSession(realm.realmId, deps.newId(), now);
+  let session = existing || begin(realm.realmId, deps, now, sender, msg.chat.id);
   let replaced = false;
   try {
     // Build the normalized utterance. Modality is erased AFTER this point.
@@ -204,20 +284,46 @@ export async function handleVoiceCommand(
     // A NEW command while a piece is missing starts a new dialogue from this message;
     // the one waiting is stored as abandoned, never mixed with it.
     if (existing && startsNewCommand(existing, utt, people, now)) {
+      // (R6, F3) the old dialogue is stored under this message's number: noted BEFORE that
+      // write (its answer may be lost after it committed), so a retry runs again
+      noteRerun(realm.realmId, msg.message_id);
       existing.outcome = 'abandoned';
       // keyed on the message that replaced it, like a terminal sample: a repeated write
       // (its first answer lost) stores one row (Z3)
       await deps.saveSample(existing, msg.message_id);
+      await retireButtons(realm, msg.chat.id, existing, deps);
       endSession(realm.realmId);
       replaced = true;
-      session = startSession(realm.realmId, deps.newId(), now);
+      session = begin(realm.realmId, deps, now, sender, msg.chat.id);
     }
     if (decode) {
       session.decodes.push(decode);
       session.fileIds.push(fileId!);
     }
     session.messageIds.push(msg.message_id);
-    const reply: Reply = advance(session, utt, people, now);
+    // (F1) A typed or spoken yes or no counts only as THE VERY NEXT MESSAGE of the chat after
+    // the delivered confirmation: Telegram numbers the messages of a chat in one rising
+    // sequence, the bot's own among them, so a photo, a sticker, a failed voice note, anyone
+    // else's message or another message of the bot in between leaves a gap. And only from the
+    // sender who gave the command, in the dialogue's chat, not as a reply or a quote of
+    // anything but that confirmation. No state: nothing has to be remembered or stored.
+    // Any other yes or no shows the confirmation again.
+    const stage = session.asked;
+    const gap = session.confirmationMessageId != null ? msg.message_id - session.confirmationMessageId : NaN;
+    const bound =
+      session.confirmationDelivered === true &&
+      0 < gap &&
+      gap <= 1 &&
+      sender != null &&
+      sender === session.senderId &&
+      session.chatId === String(msg.chat.id) &&
+      (msg.reply_to_message == null || msg.reply_to_message.message_id === session.confirmationMessageId) &&
+      msg.external_reply == null;
+    const answer = stage === 'confirm' ? confirmAnswer(session, utt, people, now) : null;
+    const reply: Reply =
+      (answer === 'yes' || answer === 'no') && !bound
+        ? confirmAgain(session, utt, now)
+        : advance(session, utt, people, now);
 
     if (reply.outcome) {
       // PERSIST BEFORE REPLYING, and let a failure THROW. The terminal message
@@ -227,18 +333,24 @@ export async function handleVoiceCommand(
       // message, and the catch below puts the dialogue back at its confirmation, so
       // the only outcomes are "saved + told" or "not saved + not told, will retry".
       // The terminal message id keys the dedup.
-      await deps.saveSample(session, msg.message_id);
-      await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
+      const stored = await deps.saveSample(session, msg.message_id);
       endSession(realm.realmId);
+      doneRerun(realm.realmId, msg.message_id);
+      // false: a press or the sweep decided this command first; nothing to tell
+      if (stored === false) return true;
+      await retireButtons(realm, msg.chat.id, session, deps);
+      await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
       return true;
     }
-    // Non-terminal turn: the dialogue continues, so just prompt. Whether Telegram accepted a
-    // confirmation decides whether a «ναι» may validate it (Z4).
-    const sent = await deps.sendReply(realm.botToken, msg.chat.id, reply.say);
-    session.confirmationDelivered = reply.asked === 'confirm' ? sent != null : undefined;
+    // Non-terminal turn: the dialogue continues, so just prompt.
+    await deliver(realm, msg.chat.id, session, reply, stage, deps);
+    doneRerun(realm.realmId, msg.message_id);
     return true;
   } catch (err) {
-    if (before && !replaced) restoreSession(realm.realmId, before);
+    // (R2) From its first confirmation on, the record is the truth and the memory its copy:
+    // a failed turn drops the copy, and the retry or the next message rebuilds from the
+    // record. Before that there is no record: the dialogue is put back as it was.
+    if (before && !replaced && !before.recorded) restoreSession(realm.realmId, before);
     else endSession(realm.realmId);
     throw err;
   }
@@ -250,4 +362,183 @@ export async function handleVoiceCommand(
     await deps.sendReply(realm.botToken, msg.chat.id, say);
     return true;
   }
+}
+
+function begin(
+  realmId: string,
+  deps: VoiceHandlerDeps,
+  now: number,
+  sender: number | undefined,
+  chatId: string | number
+): VoiceSession {
+  const s = startSession(realmId, deps.newId(), now);
+  if (sender != null) s.senderId = sender;
+  s.chatId = String(chatId);
+  return s;
+}
+
+/**
+ * The pending command of the realm after a restart (C3), put back in memory. One met past its
+ * time (on the message's own clock) is closed as abandoned on the way: a message written after
+ * the limit finds no dialogue, as it would in memory.
+ */
+async function rebuild(
+  realm: { realmId: string; botToken: string },
+  at: number,
+  deps: VoiceHandlerDeps
+): Promise<VoiceSession | null> {
+  if (!deps.pendingSession) return null;
+  for (let i = 0; i < 5; i++) {
+    const s = await deps.pendingSession(realm.realmId);
+    if (!s) return null;
+    if (at <= s.expiresAt) {
+      restoreSession(realm.realmId, s);
+      return s;
+    }
+    await abandon(realm, s, deps);
+  }
+  return null;
+}
+
+async function abandon(
+  realm: { realmId: string; botToken: string },
+  s: VoiceSession,
+  deps: VoiceHandlerDeps,
+  quiet = false
+): Promise<void> {
+  s.outcome = 'abandoned';
+  await deps.saveSample(s);
+  if (activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
+  if (quiet) s.nonce = undefined;
+  else await retireButtons(realm, null, s, deps);
+}
+
+/** (C4) The pending commands past the limit and the grace become abandoned; their buttons go. */
+async function expirePending(realm: { realmId: string; botToken: string }, deps: VoiceHandlerDeps): Promise<void> {
+  if (!deps.pendingSession) return;
+  const now = deps.now().getTime();
+  for (let i = 0; i < 20; i++) {
+    const s = await deps.pendingSession(realm.realmId);
+    if (!s || now < s.expiresAt + SWEEP_GRACE_MS) return;
+    await abandon(realm, s, deps);
+  }
+}
+
+/**
+ * The live buttons of the dialogue's last message go (the dialogue has left it). Removal is
+ * best effort: the nonce stops being pending here, so a later press on them is refused (B2).
+ */
+async function retireButtons(
+  realm: { realmId: string; botToken: string; adminChatId?: string },
+  chatId: string | number | null,
+  s: VoiceSession,
+  deps: VoiceHandlerDeps
+): Promise<void> {
+  const messageId = s.confirmationMessageId;
+  const chat = chatId ?? s.chatId ?? realm.adminChatId;
+  if (s.nonce && messageId != null && chat != null) await deps.removeButtons?.(realm.botToken, chat, messageId);
+  s.nonce = undefined;
+}
+
+/**
+ * Send a turn's reply. A confirmation or «Τι να διορθώσω;» carries its buttons, bound by a
+ * fresh random nonce (never a name, an amount or a month); refused with them, it is sent once
+ * more without (A3). The buttons of the last message go when new ones come or the dialogue
+ * leaves that message's stage. From its first confirmation on, the dialogue is a record (C1).
+ */
+async function deliver(
+  realm: { realmId: string; botToken: string },
+  chatId: string | number,
+  session: VoiceSession,
+  reply: Reply,
+  stage: VoiceSession['asked'],
+  deps: VoiceHandlerDeps
+): Promise<void> {
+  const nonce = reply.keyboard ? randomBytes(9).toString('base64url') : undefined;
+  const buttons = reply.keyboard
+    ? BUTTONS[reply.keyboard].map(([text, key]) => ({ text, data: `vc:${nonce}:${key}` }))
+    : undefined;
+  if (buttons || reply.asked !== stage) await retireButtons(realm, chatId, session, deps);
+  let sent = await deps.sendReply(realm.botToken, chatId, reply.say, buttons);
+  let carried = !!buttons;
+  if (sent == null && buttons) {
+    sent = await deps.sendReply(realm.botToken, chatId, reply.plain ?? reply.say);
+    carried = false;
+  }
+  if (reply.keyboard && sent != null) {
+    session.confirmationMessageId = sent;
+    session.nonce = carried ? nonce : undefined;
+  }
+  // Whether Telegram accepted a confirmation decides whether a «ναι» may validate it (Z4, D1).
+  if (reply.keyboard === 'confirm') {
+    session.confirmationDelivered = sent != null;
+  } else if (reply.asked !== 'confirm') {
+    session.confirmationDelivered = undefined;
+  }
+  if (deps.pendingSession && (session.recorded || reply.asked === 'confirm')) {
+    await deps.saveSample(session);
+    session.recorded = true;
+  }
+}
+
+/**
+ * A press on a button of the dialogue (B). ACCEPTED only when its message is the pending
+ * command's live message, its data is that command's `vc:<nonce>:<key>` with a key of that
+ * message's stage, and the command is still within its time (a press carries no time of its
+ * own: the sweep's grace covers one made in time and fetched later). Anything else changes
+ * nothing, is answered «Η εντολή αυτή δεν είναι πια ενεργή.», and its buttons are removed.
+ */
+async function handlePress(
+  realm: { realmId: string; botToken: string },
+  p: Press,
+  deps: VoiceHandlerDeps
+): Promise<boolean> {
+  const at = deps.now().getTime();
+  const m = /^vc:([A-Za-z0-9_-]{8,48}):([ynpam])$/.exec(p.data || '');
+  const msg = p.message;
+  const rec = msg && m && deps.pendingSession ? await deps.pendingSession(realm.realmId, m[1]) : null;
+  const live = activeSession(realm.realmId, at);
+  const key = m?.[2] as 'y' | 'n' | 'p' | 'a' | 'm' | undefined;
+  const accepted =
+    !!rec &&
+    !!msg &&
+    !!key &&
+    rec.nonce === m![1] &&
+    rec.confirmationMessageId === msg.message_id &&
+    // (R5) in the chat its confirmation was sent to
+    (rec.chatId == null || rec.chatId === String(msg.chat.id)) &&
+    at <= rec.expiresAt + SWEEP_GRACE_MS &&
+    (!live || live.id === rec.id) &&
+    (rec.asked === 'confirm' ? 'yn'.includes(key) : rec.asked === 'whatToFix' && 'pam'.includes(key));
+  if (!accepted) return refusePress(realm, p, deps);
+
+  // the record holds exactly what the pressed message shows: the memory follows it
+  restoreSession(realm.realmId, rec!);
+  const session = rec!;
+  try {
+    const stage = session.asked;
+    const reply = press(session, key!, at);
+    if (reply.outcome) {
+      const stored = await deps.saveSample(session);
+      endSession(realm.realmId);
+      if (stored === false) return refusePress(realm, p, deps);
+      await deps.answerPress?.(realm.botToken, p.id);
+      await retireButtons(realm, msg!.chat.id, session, deps);
+      await deps.sendReply(realm.botToken, msg!.chat.id, reply.say);
+      return true;
+    }
+    await deps.answerPress?.(realm.botToken, p.id);
+    await deliver(realm, msg!.chat.id, session, reply, stage, deps);
+    return true;
+  } catch (err) {
+    // the record is unchanged: the retry of the press, or the next message, rebuilds from it
+    endSession(realm.realmId);
+    throw err;
+  }
+}
+
+async function refusePress(realm: { realmId: string; botToken: string }, p: Press, deps: VoiceHandlerDeps): Promise<boolean> {
+  await deps.answerPress?.(realm.botToken, p.id, PRESS_REFUSED);
+  if (p.message) await deps.removeButtons?.(realm.botToken, p.message.chat.id, p.message.message_id);
+  return true;
 }

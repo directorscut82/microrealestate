@@ -126,7 +126,8 @@ export async function listVoiceSamples(req: Req, res: Res): Promise<void> {
   if (!realmId) {
     throw new ServiceError('Unauthorized', 401);
   }
-  const base = { realmId, kind: 'voiceCommand' } as const;
+  // a pending command (awaiting_confirmation) is not a sample until its outcome is written
+  const base = { realmId, kind: 'voiceCommand', status: { $ne: 'awaiting_confirmation' } } as const;
   const [rows, total, validated, rejected, abandoned, validatedLe1] =
     await Promise.all([
       Collections.InboxItem.find(base)
@@ -176,10 +177,13 @@ export async function confirm(req: Req, res: Res): Promise<void> {
   const { id } = req.params;
   validateObjectId(id, 'inbox item id');
 
+  // A voiceCommand row (a sample or a pending command) is never confirmed here (V16): it is
+  // decided in the Telegram chat, and it carries no bill.
   const item: any = await Collections.InboxItem.findOne({
     _id: id,
     realmId,
-    status: 'pending'
+    status: 'pending',
+    kind: { $ne: 'voiceCommand' }
   }).lean();
   if (!item) {
     // Distinguish «still being read» from «gone». The lookup above requires
@@ -188,7 +192,8 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     const processing = await Collections.InboxItem.exists({
       _id: id,
       realmId,
-      status: 'processing'
+      status: 'processing',
+      kind: { $ne: 'voiceCommand' }
     });
     if (processing) {
       // Kind-neutral: this fires for a μισθωτήριο and an Ε9 too, and calling
@@ -397,7 +402,7 @@ export async function dismiss(req: Req, res: Res): Promise<void> {
     // A 'processing' row is dismissible too: it is the one state the landlord may want to
     // cancel out of (a mis-sent file, a parse taking too long). The scanner's finishing
     // update is conditional on status still being 'processing', so this wins the race.
-    { _id: id, realmId, status: { $in: ['processing', 'pending'] } },
+    { _id: id, realmId, status: { $in: ['processing', 'pending'] }, kind: { $ne: 'voiceCommand' } },
     { $set: { status: 'dismissed', updatedDate: new Date() } }
   );
   if (!updated.matchedCount) {

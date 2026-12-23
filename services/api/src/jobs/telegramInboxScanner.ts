@@ -36,7 +36,10 @@ import { parseE9 as _parseE9 } from '../managers/e9parser.js';
 import { classifyAgainstExisting as _classifyLease } from '../managers/pdfimportmanager.js';
 import { recognize as _recognizeVoice } from '../managers/voiceasrclient.js';
 import type { VoiceSession } from '../managers/voicesession.js';
-import { sweepAbandoned as _sweepAbandonedVoice } from '../managers/voicesession.js';
+import {
+  sessionFromRecord as _sessionFromRecord,
+  sweepAbandoned as _sweepAbandonedVoice
+} from '../managers/voicesession.js';
 import { randomUUID } from 'crypto';
 
 const POLL_MS = 60_000;
@@ -199,10 +202,10 @@ export interface InboxScanDeps {
    */
   handleVoiceCommand?: (
     realm: TelegramRealmConfig,
-    msg: NonNullable<TgUpdate['message']>
+    msg: NonNullable<TgUpdate['message']> | { press: NonNullable<TgUpdate['callback_query']> } | { expire: true }
   ) => Promise<boolean>;
   /** Persist a swept (abandoned) dialogue; the real writer when omitted. Injected for tests. */
-  saveVoiceSample?: (session: VoiceSession) => Promise<void>;
+  saveVoiceSample?: (session: VoiceSession) => Promise<unknown>;
   /**
    * Document-orchestrator seams. Optional in the TYPE only — `scanTelegramInbox`
    * merges `{..._defaultDeps(), ...overrides}`, so an omitted seam is the REAL
@@ -230,9 +233,21 @@ export interface InboxScanDeps {
 
 export interface TgUpdate {
   update_id: number;
+  // A press on an inline button of the dialogue (BUTTONS). `message` is the message that
+  // carried the button; Telegram omits it for an old one.
+  callback_query?: {
+    id: string;
+    from: { id: number };
+    message?: { message_id: number; chat: { id: number } };
+    data?: string;
+  };
   message?: {
     message_id: number;
     chat: { id: number };
+    // The sender; the dialogue takes a typed or spoken yes only from the one who gave the command.
+    from?: { id: number };
+    // The message this one is a Telegram «reply» to: a yes replying to another is not bound.
+    reply_to_message?: { message_id: number };
     // Unix seconds the message was sent. Used by the recapture correlation to
     // reject a bill photo that predates the open re-capture session (a genuine
     // re-shot is sent AFTER the user presses «send another photo»).
@@ -316,7 +331,7 @@ async function _getUpdates(
     {
       params: {
         offset,
-        allowed_updates: JSON.stringify(['message']),
+        allowed_updates: JSON.stringify(['message', 'callback_query']),
         timeout: 0 // short poll — the 60s interval is our cadence
       },
       timeout: 15_000
@@ -665,12 +680,21 @@ async function _b2ConfigForRealm(
 async function _sendReply(
   botToken: string,
   chatId: string | number,
-  text: string
+  text: string,
+  // one row of inline buttons (the dialogue's confirmation and correction)
+  buttons?: { text: string; data: string }[]
 ): Promise<number | null> {
   try {
     const res = await axios.post(
       `https://api.telegram.org/bot${botToken}/sendMessage`,
-      { chat_id: chatId, text, disable_web_page_preview: true },
+      {
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: true,
+        ...(buttons?.length
+          ? { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }
+          : {})
+      },
       { timeout: 15_000 }
     );
     return res?.data?.result?.message_id ?? null;
@@ -865,7 +889,44 @@ export function _defaultDeps(): InboxScanDeps {
               { telegramMessageId: messageId },
               { 'voiceCommand.telegramMessageIds': messageId }
             ]
-          }))
+          })),
+        // the buttons of a dialogue message go and its text stays (editMessageReplyMarkup)
+        removeButtons: async (botToken, chatId, messageId) => {
+          try {
+            await axios.post(
+              `https://api.telegram.org/bot${botToken}/editMessageReplyMarkup`,
+              { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } },
+              { timeout: 15_000 }
+            );
+          } catch (err: any) {
+            logger.warn(`telegram-inbox: buttons of message ${messageId} not removed: ${err?.message || err}`);
+          }
+        },
+        // stops the button's spinner; Telegram refuses a late answer, which changes nothing
+        answerPress: async (botToken, callbackQueryId, text) => {
+          try {
+            await axios.post(
+              `https://api.telegram.org/bot${botToken}/answerCallbackQuery`,
+              { callback_query_id: callbackQueryId, ...(text ? { text } : {}) },
+              { timeout: 15_000 }
+            );
+          } catch (err: any) {
+            logger.warn(`telegram-inbox: press ${callbackQueryId} not answered: ${err?.message || err}`);
+          }
+        },
+        // the pending command's record (status awaiting_confirmation): by its buttons' nonce,
+        // or the oldest of the realm
+        pendingSession: async (realmId, nonce) =>
+          _sessionFromRecord(
+            await Collections.InboxItem.findOne({
+              realmId,
+              kind: 'voiceCommand',
+              status: 'awaiting_confirmation',
+              ...(nonce ? { 'voiceCommand.nonce': nonce } : {})
+            })
+              .sort({ 'voiceCommand.expiresAt': 1 })
+              .lean()
+          )
       })
   };
 }
@@ -877,19 +938,30 @@ export function _defaultDeps(): InboxScanDeps {
  */
 async function _sweepAbandonedVoiceSessions(
   now: number,
-  save: (session: VoiceSession) => Promise<void> = _saveVoiceSample
+  save: (session: VoiceSession) => Promise<unknown> = _saveVoiceSample,
+  // (BUTTONS C4) the pending commands' records, swept through the dialogue's own wiring
+  voice?: { realms: TelegramRealmConfig[]; handle: NonNullable<InboxScanDeps['handleVoiceCommand']> }
 ): Promise<void> {
   // Per-item catch: sweepAbandoned has ALREADY removed every returned session
   // from memory, so if the first persist threw and propagated, every later
   // realm's sample would be lost with it (they can never be swept again). One
   // failure logs and the loop continues — matching this function's own comment.
   for (const session of _sweepAbandonedVoice(now)) {
+    // a dialogue with a record is abandoned by the record's sweep below, which removes its buttons
+    if (session.recorded) continue;
     try {
       await save(session);
     } catch (err: any) {
       logger.error(
         `telegram-inbox: failed to persist abandoned voice sample for realm ${session.realmId}: ${err?.message || err}`
       );
+    }
+  }
+  for (const realm of voice?.realms || []) {
+    try {
+      await voice!.handle(realm, { expire: true });
+    } catch (err: any) {
+      logger.error(`telegram-inbox: pending voice commands of realm ${realm.realmId} not swept: ${err?.message || err}`);
     }
   }
 }
@@ -911,45 +983,73 @@ async function _peopleForRealm(
  * status mirrors the outcome. This is the ONLY thing a finished dialogue does;
  * there is deliberately no call into any money manager (shadow mode). The row
  * is the dataset that will decide whether voice is ever allowed to act.
+ *
+ * A dialogue with no outcome yet is the PENDING command (BUTTONS C1): from its first
+ * confirmation on it is ONE record, status 'awaiting_confirmation', holding what a sample
+ * holds plus what binds a press or a yes to it; every later turn, and the outcome, is written
+ * INTO that record (C2), only while it is still pending. Answers false when it no longer was
+ * (a press or the sweep decided it first).
  */
 async function _saveVoiceSample(
   session: VoiceSession,
   terminalMessageId?: number
-): Promise<void> {
+): Promise<boolean> {
   const s = session.slots;
   const statusOf: Record<string, string> = {
     validated: 'validated',
     rejected: 'dismissed',
     abandoned: 'abandoned'
   };
+  const status = session.outcome ? statusOf[session.outcome] || 'abandoned' : 'awaiting_confirmation';
+  // Keys the re-delivery dedup (finding 2). Absent for a swept-abandoned
+  // dialogue (no single terminal message) — that row is written once by the
+  // sweep and never re-delivered, so it needs no key.
+  const key = terminalMessageId != null ? { telegramMessageId: terminalMessageId } : {};
+  const voiceCommand = {
+    intent: s.intent,
+    personId: s.person?.id,
+    personName: s.person?.name,
+    personConfidence: s.person?.confidence,
+    amount: s.amount?.value,
+    amountSource: s.amount?.source,
+    month: s.month,
+    year: s.year,
+    transcript: session.transcript,
+    telegramFileIds: session.fileIds,
+    telegramMessageIds: session.messageIds,
+    decodes: session.decodes,
+    corrections: session.corrections,
+    outcome: session.outcome,
+    // the pending command: the dialogue it is, where it stands, what binds a press or a yes
+    dialogueId: session.id,
+    asked: session.asked,
+    nonce: session.nonce,
+    confirmationMessageId: session.confirmationMessageId,
+    senderId: session.senderId,
+    expiresAt: new Date(session.expiresAt),
+    confirmationDelivered: session.confirmationDelivered,
+    chatId: session.chatId
+  };
   try {
+    if (session.recorded) {
+      const res = await Collections.InboxItem.updateOne(
+        {
+          realmId: session.realmId,
+          kind: 'voiceCommand',
+          'voiceCommand.dialogueId': session.id,
+          status: 'awaiting_confirmation'
+        },
+        { $set: { status, ...key, voiceCommand, updatedDate: new Date() } }
+      );
+      return res.matchedCount > 0;
+    }
     await Collections.InboxItem.create({
       realmId: session.realmId,
       source: 'telegram',
       kind: 'voiceCommand',
-      status: statusOf[session.outcome || 'abandoned'] || 'abandoned',
-      // Keys the re-delivery dedup (finding 2). Absent for a swept-abandoned
-      // dialogue (no single terminal message) — that row is written once by the
-      // sweep and never re-delivered, so it needs no key.
-      ...(terminalMessageId != null
-        ? { telegramMessageId: terminalMessageId }
-        : {}),
-      voiceCommand: {
-        intent: s.intent,
-        personId: s.person?.id,
-        personName: s.person?.name,
-        personConfidence: s.person?.confidence,
-        amount: s.amount?.value,
-        amountSource: s.amount?.source,
-        month: s.month,
-        year: s.year,
-        transcript: session.transcript,
-        telegramFileIds: session.fileIds,
-        telegramMessageIds: session.messageIds,
-        decodes: session.decodes,
-        corrections: session.corrections,
-        outcome: session.outcome
-      },
+      status,
+      ...key,
+      voiceCommand,
       // Use createdDate — a DECLARED path that carries the TTL index. The bill
       // lane's "received" timestamp field is undeclared on this schema, so
       // mongoose strict would silently drop it (the chargeableAmount incident, in
@@ -958,10 +1058,13 @@ async function _saveVoiceSample(
       createdDate: new Date(),
       updatedDate: new Date()
     });
+    return true;
   } catch (err: any) {
     // A keyed sample written again (the first write committed, its answer was lost): the
-    // unique {realmId, telegramMessageId} says it is stored; one row (Z3).
-    if (terminalMessageId != null && err?.code === 11000) return;
+    // unique {realmId, telegramMessageId} says it is stored; one row (Z3). The same for the
+    // record of a dialogue (unique {realmId, voiceCommand.dialogueId}): it exists, the
+    // dialogue's next writes go into it.
+    if (err?.code === 11000 && !session.recorded) return true;
     throw err;
   }
 }
@@ -1108,6 +1211,14 @@ async function _handleUpdate(
   u: TgUpdate,
   deps: InboxScanDeps
 ): Promise<'ingested' | 'skipped'> {
+  // A press on a button of the dialogue (BUTTONS B1): handled before the «no message» line,
+  // and passed by the offset like a message. A press from another chat is not answered.
+  const cq = u.callback_query;
+  if (cq) {
+    if (cq.message && String(cq.message.chat.id) !== realm.adminChatId) return 'skipped';
+    await deps.handleVoiceCommand?.(realm, { press: cq });
+    return 'skipped';
+  }
   const msg = u.message;
   if (!msg) return 'skipped';
 
@@ -1865,9 +1976,12 @@ export async function runInboxPollOnce(
     // in time is handled before its dialogue is swept, and a sweep never runs in the
     // middle of a turn. Not after a scan with errors: an unprocessed answer may wait.
     if (!r.errors) {
+      const deps = { ..._defaultDeps(), ...overrides };
+      const realms = await deps.findTelegramRealms().catch(() => []);
       await _sweepAbandonedVoiceSessions(
         (overrides.now ? overrides.now() : new Date()).getTime(),
-        overrides.saveVoiceSample
+        overrides.saveVoiceSample,
+        deps.handleVoiceCommand ? { realms, handle: deps.handleVoiceCommand } : undefined
       ).catch((err) =>
         logger.error(`telegram-inbox: voice sweep failed: ${err?.message || err}`)
       );

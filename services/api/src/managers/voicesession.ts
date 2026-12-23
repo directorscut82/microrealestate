@@ -46,12 +46,14 @@ import {
   MoneyIntent,
   Word,
   fold,
+  holdsYesNoWord,
   intentOfWord,
   isBillWord,
   isCommandWord,
   isFillerWord,
   isMonthOrNumberWord,
   isNegationWord,
+  isPlainYes,
   isQuestion,
   matchIntent,
   matchYesNo,
@@ -139,11 +141,21 @@ export interface VoiceSession {
   candidates?: PersonEntry[];
   /** Whether Telegram accepted the last confirmation (the send returned a message id). */
   confirmationDelivered?: boolean;
+  /** Who gave the command (`from.id`): only his typed or spoken yes can count (D1). */
+  senderId?: number;
+  /** The nonce of the buttons that are live on the dialogue's last message (absent: none). */
+  nonce?: string;
+  /** The dialogue's last confirmation or «Τι να διορθώσω;» message: where its buttons are. */
+  confirmationMessageId?: number;
+  /** The dialogue has its record (the pending command, status awaiting_confirmation). */
+  recorded?: boolean;
+  /** The chat the dialogue is held in: a yes or a press counts only there (R5). */
+  chatId?: string;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
 const TTL_MS = 10 * 60 * 1000;
-const SWEEP_GRACE_MS = 3 * 60 * 1000;
+export const SWEEP_GRACE_MS = 3 * 60 * 1000;
 
 const byRealm = new Map<string, VoiceSession>();
 
@@ -219,9 +231,24 @@ export function sweepAbandoned(now: number): VoiceSession[] {
   return out;
 }
 
+// (R6) The message that replaced a dialogue, when its turn failed after the old dialogue was
+// stored under that message's number: its retry must run again, not be swallowed as a replay.
+// In memory only: across a restart it is lost (logged).
+const rerun = new Set<string>();
+export function noteRerun(realmId: string, messageId: number): void {
+  rerun.add(`${realmId}:${messageId}`);
+}
+export function mustRerun(realmId: string, messageId: number): boolean {
+  return rerun.has(`${realmId}:${messageId}`);
+}
+export function doneRerun(realmId: string, messageId: number): void {
+  rerun.delete(`${realmId}:${messageId}`);
+}
+
 // test-only
 export function _clearAll(): void {
   byRealm.clear();
+  rerun.clear();
 }
 
 // ── slot extraction ──────────────────────────────────────────────────────────
@@ -666,7 +693,27 @@ export interface Reply {
   outcome?: 'validated' | 'rejected';
   /** For voice replies: which recognizer mode the NEXT audio should use. */
   expectMode?: 'amount' | 'yesno' | 'month' | 'command';
+  /** The buttons the message carries: the confirmation's, or the correction's (E). */
+  keyboard?: 'confirm' | 'fix';
+  /** The text to send when Telegram refuses the keyboard (A3): the confirmation's old sentence. */
+  plain?: string;
 }
+
+/** The buttons' labels and the key each press carries (`vc:<nonce>:<key>`). */
+export const BUTTONS = {
+  confirm: [
+    ['Ναι', 'y'],
+    ['Όχι', 'n']
+  ],
+  fix: [
+    ['Όνομα', 'p'],
+    ['Ποσό', 'a'],
+    ['Μήνας', 'm']
+  ]
+} as const;
+
+/** The answer to a press that is not accepted (B2). */
+export const PRESS_REFUSED = 'Η εντολή αυτή δεν είναι πια ενεργή.';
 
 const INTENT_LABEL: Record<MoneyIntent, string> = {
   rentPayment: 'καταβολή ενοικίου',
@@ -690,14 +737,28 @@ const MONTH_LABEL = [
   'Δεκέμβριος'
 ];
 
-function confirmText(s: Slots): string {
+function confirmText(s: Slots, buttons = true): string {
   // The app's money format («1.200,00 €»), and the month WITH its year.
   return (
     `Επιβεβαιώστε: ${INTENT_LABEL[s.intent!]} — ${s.person!.name}, ${euro(s.amount!.value)}, ` +
-    `${MONTH_LABEL[s.month!]} ${s.year}. Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ` +
+    `${MONTH_LABEL[s.month!]} ${s.year}. ` +
+    (buttons
+      ? 'Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά. '
+      : 'Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά). ') +
     'Δοκιμαστική λειτουργία: δεν θα καταχωρηθεί τίποτα αυτόματα.'
   );
 }
+
+function confirmReply(s: Slots): Reply {
+  return { say: confirmText(s), plain: confirmText(s, false), asked: 'confirm', expectMode: 'yesno', keyboard: 'confirm' };
+}
+
+const WHAT_TO_FIX: Reply = {
+  say: 'Τι να διορθώσω; Στείλτε το σωστό στοιχείο — όνομα, ποσό ή μήνα (γραπτά ή φωνητικά).',
+  asked: 'whatToFix',
+  expectMode: 'command',
+  keyboard: 'fix'
+};
 
 function askFor(slot: 'person' | 'amount' | 'month', candidates?: PersonEntry[]): Reply {
   switch (slot) {
@@ -739,6 +800,139 @@ function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month', found:
   }
 }
 
+const VALIDATED =
+  'Καταγράφηκε ως δείγμα επικύρωσης. (Δοκιμαστική λειτουργία — καμία καταβολή δεν καταχωρήθηκε στην εφαρμογή.)';
+
+/**
+ * What a reply to the confirmation says: 'yes', 'no', 'unclear' (nothing may be taken) or null
+ * (neither: a correction, or nothing).
+ * When the container was asked yes/no (voiceYesNo present), its verdict is FINAL: accept →
+ * use the value; refused → unresolved. The earlier shape fell back to matchYesNo on the very
+ * transcript the LR guard had just refused — a dialogue could VALIDATE from audio the
+ * recognizer would not trust (refuter, demonstrated). Text replies match the transcript.
+ * (F2) A yes counts only when it is PLAIN, the same for both modalities: typed, the text; spoken,
+ * the accepted verdict yes AND its transcript, held to the same isPlainYes (nothing but
+ * yes-words and courtesy words, no question mark). Otherwise: a no-word beside the yes
+ * («ναι όχι», «ΝΑΙ ΟΧΙ ΣΙΓΜΑ») → 'unclear'; a piece other than the confirmation shows («ναι
+ * αλλά 350», «ναι, για Ιούλιο») → a correction (D2); anything else («ναι αν …», «σωστό;»,
+ * «ναι 300», «ΝΑΙ ΑΥΓΟΥΣΤΟ») → 'unclear': the confirmation is shown again.
+ */
+export function confirmAnswer(
+  session: VoiceSession,
+  utt: Utterance,
+  people: PersonEntry[],
+  now: number
+): 'yes' | 'no' | 'unclear' | null {
+  if (utt.voiceYesNo !== undefined) {
+    const heard = utt.voiceYesNo.accept ? utt.voiceYesNo.value : null;
+    if (heard !== 'yes') return heard;
+  } else {
+    // (FIX-4) matchYesNo reads the whole text (transliterated), the words are read one by one:
+    // either one taking it for a yes is enough to go on, and neither one's yes is returned as it
+    // is: 'yes' comes only from the plain test below
+    const yn = matchYesNo(utt.text);
+    if (yn === 'no') return 'no';
+    if (yn !== 'yes' && !holdsYesNoWord(utt.text, 'yes')) return null;
+  }
+  if (holdsYesNoWord(utt.text, 'no')) return 'unclear';
+  if (isPlainYes(utt.text)) return 'yes';
+  return differsFromConfirmation(session, utt, people, now) ? null : 'unclear';
+}
+
+/** (D2) Does the answer name a piece other than the confirmation shows (intent, tenant, amount, month, year)? */
+function differsFromConfirmation(session: VoiceSession, utt: Utterance, people: PersonEntry[], now: number): boolean {
+  const found = extractSlots(utt, people, now, { monthFirst: true });
+  const s = session.slots;
+  return (
+    (!!found.intent && found.intent !== s.intent) ||
+    (!!found.person && found.person.id !== s.person?.id) ||
+    (!!found.candidates && !found.candidates.some((c) => c.id === s.person?.id)) ||
+    (!!found.amount && found.amount.value !== s.amount?.value) ||
+    (!!found.month && (found.month !== s.month || found.year !== s.year))
+  );
+}
+
+/**
+ * (D1, F1) A yes or no that is not bound to the confirmation (another sender, no sender, not the
+ * very next message of the chat after it) validates nothing: the confirmation is shown again.
+ */
+export function confirmAgain(session: VoiceSession, utt: Utterance, now: number): Reply {
+  session.transcript.push({ text: utt.text, source: utt.source });
+  session.expiresAt = now + TTL_MS;
+  return confirmReply(session.slots);
+}
+
+/**
+ * A press on a button of the dialogue, already accepted (bound to its message, B2): «Ναι»
+ * validates, «Όχι» asks what to fix, «Όνομα» / «Ποσό» / «Μήνας» ask that piece's own question,
+ * so the next voice note is read in that piece's mode (E, V13). A press carries no time of its
+ * own: `now` is when it is handled.
+ */
+export function press(session: VoiceSession, key: 'y' | 'n' | 'p' | 'a' | 'm', now: number): Reply {
+  session.expiresAt = now + TTL_MS;
+  if (key === 'y') {
+    session.phase = 'done';
+    session.outcome = 'validated';
+    return { say: VALIDATED, outcome: 'validated' };
+  }
+  if (key === 'n') {
+    session.corrections++;
+    session.asked = 'whatToFix';
+    return { ...WHAT_TO_FIX };
+  }
+  const slot = key === 'p' ? 'person' : key === 'a' ? 'amount' : 'month';
+  session.asked = slot;
+  session.phase = 'collecting';
+  return askFor(slot);
+}
+
+/** The dialogue a stored record holds (C3: rebuilt after a restart), or null for a sample. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function sessionFromRecord(row: any): VoiceSession | null {
+  const vc = row?.voiceCommand;
+  if (!vc?.dialogueId) return null;
+  const has = (v: unknown) => v !== undefined && v !== null;
+  const slots: Slots = {};
+  if (vc.intent) slots.intent = vc.intent;
+  if (vc.personId) slots.person = { id: vc.personId, name: vc.personName, confidence: vc.personConfidence };
+  if (has(vc.amount)) slots.amount = { value: vc.amount, source: vc.amountSource };
+  if (has(vc.month)) slots.month = vc.month;
+  if (has(vc.year)) slots.year = vc.year;
+  return {
+    id: vc.dialogueId,
+    realmId: String(row.realmId),
+    phase: vc.asked === 'confirm' ? 'confirming' : 'collecting',
+    slots,
+    ...(vc.asked ? { asked: vc.asked } : {}),
+    corrections: vc.corrections || 0,
+    createdAt: new Date(row.createdDate).getTime(),
+    expiresAt: new Date(vc.expiresAt).getTime(),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    transcript: (vc.transcript || []).map((t: any) => ({ text: t.text, source: t.source })),
+    fileIds: [...(vc.telegramFileIds || [])],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    decodes: (vc.decodes || []).map((d: any) => ({
+      mode: d.mode,
+      value: d.value ?? null,
+      p: d.p ?? null,
+      lr: d.lr ?? null,
+      nFrames: d.nFrames ?? null,
+      truncMargin: d.truncMargin ?? null,
+      truncAlt: d.truncAlt ?? null,
+      accept: !!d.accept,
+      reason: d.reason || '',
+      ms: d.ms ?? null
+    })),
+    messageIds: [...(vc.telegramMessageIds || [])],
+    ...(has(vc.senderId) ? { senderId: vc.senderId } : {}),
+    ...(vc.nonce ? { nonce: vc.nonce } : {}),
+    ...(has(vc.confirmationMessageId) ? { confirmationMessageId: vc.confirmationMessageId } : {}),
+    ...(has(vc.confirmationDelivered) ? { confirmationDelivered: vc.confirmationDelivered } : {}),
+    ...(has(vc.chatId) ? { chatId: String(vc.chatId) } : {}),
+    recorded: true
+  };
+}
+
 /**
  * One inbound utterance → the bot's reply + mutated session. The three-pass
  * parse lives here.
@@ -758,42 +952,29 @@ export function advance(
 
   // ── pass 1: the slot we explicitly asked for ──────────────────────────────
   if (session.asked === 'confirm') {
-    // When the container was asked yes/no (voiceYesNo present), its verdict is
-    // FINAL: accept → use the value; refused → unresolved, fall through to the
-    // correction pass and ultimately a re-ask. The earlier shape fell back to
-    // matchYesNo on the very transcript the LR guard had just refused — a
-    // dialogue could VALIDATE from audio the recognizer would not trust
-    // (refuter, demonstrated). Text replies still match the transcript.
-    const yn =
-      utt.voiceYesNo !== undefined
-        ? utt.voiceYesNo.accept
-          ? utt.voiceYesNo.value
-          : null
-        : matchYesNo(utt.text);
+    const yn = confirmAnswer(session, utt, people, now);
+    // A spoken yes with a number its yes/no mode does not read: two readings, nothing taken.
+    if (yn === 'unclear') return confirmReply(session.slots);
     // (Z4) A «ναι» to a confirmation Telegram did not accept validates nothing: the landlord
     // never saw those values. The confirmation is sent again.
     if (yn === 'yes' && session.confirmationDelivered === false) {
-      return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      return confirmReply(session.slots);
     }
     if (yn === 'yes') {
       session.phase = 'done';
       session.outcome = 'validated';
       return {
-        say: 'Καταγράφηκε ως δείγμα επικύρωσης. (Δοκιμαστική λειτουργία — καμία καταβολή δεν καταχωρήθηκε στην εφαρμογή.)',
+        say: VALIDATED,
         outcome: 'validated'
       };
     }
     if (yn === 'no') {
       session.corrections++;
       session.asked = 'whatToFix';
-      return {
-        say: 'Τι να διορθώσω; Στείλτε το σωστό στοιχείο — όνομα, ποσό ή μήνα (γραπτά ή φωνητικά).',
-        asked: 'whatToFix',
-        expectMode: 'command'
-      };
+      return { ...WHAT_TO_FIX };
     }
-    // Not a clean ναι/όχι: maybe they sent a correction directly. Fall through
-    // to the any-slot pass rather than punishing the shortcut.
+    // Not a clean ναι/όχι: maybe they sent a correction directly («ναι αλλά 350» is one, D2).
+    // Fall through to the any-slot pass rather than punishing the shortcut.
   }
 
   // (W4) A typed message with a payment word that is NOT a command («Πληρωμή λογαριασμού
@@ -804,7 +985,7 @@ export function advance(
     const paymentWord = !!probe.intent || words(utt.text).some((w) => !!intentOfWord(w));
     if (paymentWord && !isCommand(probe)) {
       if (session.asked === 'confirm') {
-        return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+        return confirmReply(session.slots);
       }
       if (session.asked === 'whatToFix') {
         return {
@@ -846,7 +1027,7 @@ export function advance(
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      return confirmReply(session.slots);
     }
     session.asked = session.asked === 'confirm' ? 'confirm' : 'whatToFix';
     return {
@@ -875,7 +1056,7 @@ export function advance(
         }
         session.asked = 'confirm';
         session.phase = 'confirming';
-        return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+        return confirmReply(session.slots);
       }
     }
     const found = extractSlots(utt, people, now, { monthFirst: session.asked === 'month' });
@@ -904,7 +1085,7 @@ export function advance(
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      return confirmReply(session.slots);
     }
     // The asked slot did not resolve — maybe they answered something else.
     // Same fill-if-empty rule as the pass-2 bonus, same demonstrated hazard.
@@ -929,7 +1110,7 @@ export function advance(
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+      return confirmReply(session.slots);
     }
     // Nothing resolved: honest re-ask of the same slot, with the voice-refusal
     // reason surfaced when there is one (e.g. possibly_truncated → "again").
@@ -972,5 +1153,5 @@ export function advance(
   }
   session.asked = 'confirm';
   session.phase = 'confirming';
-  return { say: confirmText(session.slots), asked: 'confirm', expectMode: 'yesno' };
+  return confirmReply(session.slots);
 }

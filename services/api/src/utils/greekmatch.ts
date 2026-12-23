@@ -629,6 +629,35 @@ export function matchYesNo(utterance: string): 'yes' | 'no' | null {
   return null;
 }
 
+// The words of matchYesNo's two patterns, as folded tokens, and the courtesy that may stand
+// beside a yes («ναι, ευχαριστώ»). A test pins the first two to matchYesNo.
+export const YES_TOKENS = ['ναι', 'νε', 'ok', 'οκ', 'μαλιστα', 'σωστα', 'σωστο', 'ενταξει', 'yes'];
+export const NO_TOKENS = ['οχι', 'οξι', 'λαθοσ', 'no'];
+const COURTESY_TOKENS = ['ευχαριστω', 'παρακαλω', 'thanks'];
+// folded BEFORE the split (FIX-4): a decomposed accent (NFD) is a mark, not a letter, and split
+// «εντάξει» in two
+const tokensOf = (utterance: string): string[] => fold(utterance).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const tokenIn = (t: string, list: string[]): boolean =>
+  list.includes(t.toLowerCase()) || list.includes(fold(t)) || list.includes(fold(greeklishToGreek(t)));
+
+/** Does a word of the utterance say yes (or no)? Word by word, punctuation aside. */
+export function holdsYesNoWord(utterance: string, which: 'yes' | 'no'): boolean {
+  return tokensOf(utterance).some((t) => tokenIn(t, which === 'yes' ? YES_TOKENS : NO_TOKENS));
+}
+
+/**
+ * (BUTTONS R3, F2) A PLAIN yes: the utterance holds a yes-word and nothing but yes-words and
+ * courtesy words, and no question mark. «ναι αν …», «δεν είναι σωστό», «ναι όχι», «ναι 350»,
+ * «σωστό;», «ναι?» are not.
+ */
+export function isPlainYes(utterance: string): boolean {
+  const toks = tokensOf(utterance);
+  return (
+    !/[?;\u037e\uff1f]/.test(utterance) &&
+    toks.some((t) => tokenIn(t, YES_TOKENS)) &&
+    toks.every((t) => tokenIn(t, YES_TOKENS) || tokenIn(t, COURTESY_TOKENS))
+  );
+}
 /**
  * Amount from TYPED text: digits only, cents allowed.
  *

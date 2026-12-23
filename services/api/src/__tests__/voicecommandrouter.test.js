@@ -27,6 +27,7 @@ const PEOPLE = [{ id: 't1', name: 'ΒΗΤΑΣ' }];
 function makeDeps(overrides = {}) {
   const sent = [];
   const saved = [];
+  let last = 0;
   return {
     sent,
     saved,
@@ -49,15 +50,19 @@ function makeDeps(overrides = {}) {
       peopleForRealm: async () => PEOPLE,
       sendReply: async (_t, _c, text) => {
         sent.push(text);
-        return 1;
+        // Telegram numbers the bot's message after every message it had received; the fixtures'
+        // own numbers are fixed, so the fake's number sits between them (BUTTONS F1)
+        return last + 0.5;
       },
       saveSample: async (s, terminalMessageId) => {
         saved.push({ ...s, terminalMessageId });
       },
       // In-memory stand-in for the InboxItem lookup: a sample "exists" when a
       // previous saveSample in THIS test stored that terminal message id.
-      sampleExists: async (_realmId, messageId) =>
-        saved.some((x) => x.terminalMessageId === messageId),
+      sampleExists: async (_realmId, messageId) => {
+        last = messageId; // the router looks every message up first: the chat's latest number
+        return saved.some((x) => x.terminalMessageId === messageId);
+      },
       ...overrides
     }
   };
@@ -67,11 +72,11 @@ describe('what the router must NOT claim', () => {
   it('a bill DOCUMENT falls through even with a dialogue open (the bill-loss fix)', async () => {
     const { deps } = makeDeps();
     // open a dialogue first
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
     // now a bill arrives as a document — this is a BILL, not a dialogue reply
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 2, chat: { id: 5 }, document: { file_id: 'bill-1' } },
+      { message_id: 2, chat: { id: 5 }, from: { id: 1 }, document: { file_id: 'bill-1' } },
       deps
     );
     expect(claimed).toBe(false); // falls through → the scanner ingests it
@@ -79,10 +84,10 @@ describe('what the router must NOT claim', () => {
 
   it('a bill PHOTO falls through too', async () => {
     const { deps } = makeDeps();
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 2, chat: { id: 5 }, photo: [{ file_id: 'p1' }] },
+      { message_id: 2, chat: { id: 5 }, from: { id: 1 }, photo: [{ file_id: 'p1' }] },
       deps
     );
     expect(claimed).toBe(false);
@@ -92,7 +97,7 @@ describe('what the router must NOT claim', () => {
     const { deps } = makeDeps();
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 1, chat: { id: 5 }, text: 'καλημέρα' },
+      { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'καλημέρα' },
       deps
     );
     expect(claimed).toBe(false);
@@ -100,8 +105,8 @@ describe('what the router must NOT claim', () => {
 
   it('a sticker-like message (no audio, no text) with a dialogue open falls through', async () => {
     const { deps } = makeDeps();
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
-    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας' }, deps);
+    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 } }, deps);
     expect(claimed).toBe(false);
   });
 });
@@ -111,7 +116,7 @@ describe('what the router claims', () => {
     const { deps, sent } = makeDeps();
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 1, chat: { id: 5 }, voice: { file_id: 'v1' } },
+      { message_id: 1, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v1' } },
       deps
     );
     expect(claimed).toBe(true);
@@ -122,7 +127,7 @@ describe('what the router claims', () => {
     const { deps, sent } = makeDeps();
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350' },
+      { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350' },
       deps
     );
     expect(claimed).toBe(true);
@@ -131,10 +136,10 @@ describe('what the router claims', () => {
 
   it('a full dialogue: command → month → ναι → sample saved, correct slots', async () => {
     const { deps, sent, saved } = makeDeps();
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: 'Αύγουστος' }, deps);
     expect(sent[1]).toMatch(/Επιβεβαιώστε/);
-    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, text: 'ναι' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
     expect(saved[0].slots).toMatchObject({
       intent: 'rentPayment',
@@ -144,7 +149,7 @@ describe('what the router claims', () => {
     });
     expect(saved[0].outcome).toBe('validated');
     // and the session is closed — the next text is a fresh routing decision
-    const claimed = await handleVoiceCommand(REALM, { message_id: 4, chat: { id: 5 }, text: 'καλημέρα' }, deps);
+    const claimed = await handleVoiceCommand(REALM, { message_id: 4, chat: { id: 5 }, from: { id: 1 }, text: 'καλημέρα' }, deps);
     expect(claimed).toBe(false);
   });
 
@@ -182,10 +187,10 @@ describe('what the router claims', () => {
             }
     });
     // voice command (no amount) → asked amount → VOICE amount → text month → text ναι
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, voice: { file_id: 'v1' } }, deps);
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, voice: { file_id: 'v2' } }, deps);
-    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, text: 'Αύγουστος' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 4, chat: { id: 5 }, text: 'ναι' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v1' } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v2' } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, from: { id: 1 }, text: 'Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 4, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
     // Exactly the two voice turns, in order, values STRINGIFIED, scores raw.
     expect(saved[0].decodes).toEqual([
@@ -235,9 +240,9 @@ describe('what the router claims', () => {
     // voice command carries person+month; the amount arrives TYPED (a
     // command-mode transcript never fills the amount slot — voice amounts come
     // only through the container's amount-mode verdict).
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, voice: { file_id: 'v1' } }, deps);
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: '350' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, text: 'ναι' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v1' } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: '350' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
     expect(saved[0].decodes).toHaveLength(1);
     expect(saved[0].decodes[0].nFrames).toBeNull();
@@ -247,7 +252,7 @@ describe('what the router claims', () => {
     const { deps, sent } = makeDeps({ recognize: async () => null });
     const claimed = await handleVoiceCommand(
       REALM,
-      { message_id: 1, chat: { id: 5 }, voice: { file_id: 'v1' } },
+      { message_id: 1, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v1' } },
       deps
     );
     expect(claimed).toBe(true);
@@ -265,10 +270,10 @@ describe('what the router claims', () => {
       sendReply: async (_t, _c, text) => { sent.push(text); return 1; },
       saveSample: async () => { throw new Error('mongo down'); }
     });
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
     const before = sent.length;
     await expect(
-      handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps)
+      handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps)
     ).rejects.toThrow('mongo down');
     // and the «Καταγράφηκε» success line was NEVER sent
     expect(sent.slice(before).some((t) => /Καταγράφηκε/.test(t))).toBe(false);
@@ -277,7 +282,7 @@ describe('what the router claims', () => {
     deps.saveSample = async (s) => {
       saved.push(s);
     };
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved.map((s) => s.outcome)).toEqual(['validated']);
     expect(sent.at(-1)).toMatch(/Καταγράφηκε/);
   });
@@ -291,7 +296,7 @@ describe('re-delivery idempotency (gate-8 finding 2)', () => {
     // it, tick 2 starts a fresh dialogue, recognizes «ΝΑΙ» in command mode,
     // fails to match it as an intent, and writes a phantom REJECTED sample.
     const yesVoice = (id) => ({
-      message_id: id, chat: { id: 5 }, voice: { file_id: `nai-${id}` }
+      message_id: id, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: `nai-${id}` }
     });
     const { deps, saved } = makeDeps({
       recognize: async (_a, mode) =>
@@ -299,7 +304,7 @@ describe('re-delivery idempotency (gate-8 finding 2)', () => {
           ? { ok: true, mode, transcript: 'ΝΑΙ', value: 'yes', p: 0.99, lr: 0, accept: true, reason: 'rank', ms: 50 }
           : { ok: true, mode, transcript: 'ΝΑΙ', value: null, p: 0.9, lr: -20, accept: true, reason: 'rank', ms: 50 }
     });
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
     // terminal confirmation as a voice note → validated sample keyed on msg 2
     await handleVoiceCommand(REALM, yesVoice(2), deps);
     expect(saved).toHaveLength(1);
@@ -321,13 +326,13 @@ describe('re-delivery idempotency (gate-8 finding 2)', () => {
           ? { ok: true, mode, transcript: 'ΝΑΙ', value: 'yes', p: 0.99, lr: 0, accept: true, reason: 'rank', ms: 50 }
           : { ok: true, mode, transcript: 'ΝΑΙ', value: null, p: 0.9, lr: -20, accept: true, reason: 'rank', ms: 50 }
     });
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, voice: { file_id: 'v2' } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v2' } }, deps);
     expect(saved).toHaveLength(1);
     // A ghost dialogue is now open (msg1 replayed); the replayed terminal msg2
     // must be swallowed even though a session is live.
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
-    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, voice: { file_id: 'v2' } }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
+    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v2' } }, deps);
     expect(claimed).toBe(true);
     expect(saved).toHaveLength(1); // no phantom second validated sample
   });
@@ -337,11 +342,11 @@ describe('re-delivery idempotency (gate-8 finding 2)', () => {
     // bot takes no payments. A message a finished dialogue consumed is now recognised by
     // its id among the stored samples and ignored.
     const { deps, saved, sent } = makeDeps();
-    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, text: 'πληρωμή ενοικίου Βήτας 350 Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
     const before = sent.length;
-    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, text: 'ναι' }, deps);
+    const claimed = await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(claimed).toBe(true);
     expect(sent.length).toBe(before);
     expect(saved).toHaveLength(1);
