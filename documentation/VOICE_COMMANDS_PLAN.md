@@ -61,6 +61,14 @@
 >   sweep stores an expired record as abandoned and removes its buttons. A dialogue still
 >   collecting its first pieces lives in memory only; a restart loses it.
 
+> **State 2026-12-23 (FAST):** the bot reads Telegram with a LONG poll in a loop, not a short
+> poll once a minute: each turn of the dialogue and each press is handled within seconds of
+> its arrival, and a press is answered (`answerCallbackQuery`) in the pass that receives it,
+> before the next `getUpdates` — a minute's wait made Telegram refuse the answer (400) and
+> the pressed button showed no notice. The dialogues in memory are swept after every pass;
+> the pending records (a read per organisation) and the stalled bills once a minute. The
+> timings of the dialogue (10 minutes, 3 minutes of grace) are unchanged.
+
 ## What is shipped
 
 | Piece | Where | What it does |

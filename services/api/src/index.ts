@@ -34,7 +34,7 @@ async function onStartUp(application: Application) {
   // for the full debounce / window logic.
   startLeaseExpiryCron();
 
-  // Telegram bill inbox — 60s poll of each configured realm's bot for
+  // Telegram bill inbox — a loop of long polls of each configured realm's bot for
   // photo/document bills; parsed items land in the notification bell.
   // See jobs/telegramInboxScanner.ts.
   startTelegramInboxCron();

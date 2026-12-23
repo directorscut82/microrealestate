@@ -5,8 +5,12 @@
 import {
   _awaitParseQueue,
   scanTelegramInbox,
-  _clearRetries
+  _clearRetries,
+  _defaultDeps
 } from '../jobs/telegramInboxScanner.js';
+import axios from 'axios';
+import http from 'http';
+import { jest } from '@jest/globals';
 
 const FIXED_NOW = new Date('2026-07-25T12:00:00.000Z');
 
@@ -525,5 +529,48 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     await _awaitParseQueue();
     expect(r.ingested).toBe(1);
     expect(state.created).toHaveLength(1);
+  });
+});
+
+// FAST FIX-1 P2. The REAL axios against a local server that sends the headers and then a
+// body that never ends: axios' own `timeout` stops counting once the headers came, so only
+// the poll's own deadline (T + 10 s) can end it. The deadline's timer is faked; the server,
+// the socket and the trickle run in real time. Every request of this test is sent to the
+// local server (the interceptor), none to Telegram.
+describe('getUpdates: the deadline of its own (a body that trickles)', () => {
+  it('a body that never ends is cut at T + 10 s (25 s → 35 s), with an error', async () => {
+    let requests = 0;
+    const server = http.createServer((req, res) => {
+      requests++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"ok":true,"result":[');
+      const drip = setInterval(() => res.write(' '), 100);
+      res.on('close', () => clearInterval(drip));
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const local = `http://127.0.0.1:${server.address().port}/getUpdates`;
+    const hook = axios.interceptors.request.use((c) => ({ ...c, url: local, proxy: false }));
+    const realSleep = (ms) => new Promise((r) => { const iv = setInterval(() => { clearInterval(iv); r(); }, ms); });
+    jest.useFakeTimers({ doNotFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'hrtime', 'performance', 'Date'] });
+    try {
+      let outcome = null;
+      _defaultDeps()
+        .getUpdates('TESTTOKEN', 1, 25)
+        .then(() => (outcome = 'answered'), (err) => (outcome = err));
+      await realSleep(300); // the headers have come, the body drips
+      expect(requests).toBe(1);
+      jest.advanceTimersByTime(34 * 1000);
+      await realSleep(200);
+      expect(outcome).toBeNull(); // still open at 34 s
+      jest.advanceTimersByTime(2 * 1000);
+      await realSleep(200);
+      expect(outcome).toBeInstanceOf(Error); // ended by 36 s
+      expect(outcome.message).toMatch(/no complete answer within 35s/);
+    } finally {
+      jest.useRealTimers();
+      axios.interceptors.request.eject(hook);
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
   });
 });

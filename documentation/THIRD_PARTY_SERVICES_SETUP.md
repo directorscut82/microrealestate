@@ -41,6 +41,8 @@ Section: **«Ειδοποιήσεις Telegram»**. 2 fields: `Bot token`, `Admi
 
 **Verify:** `curl -s "https://api.telegram.org/bot<token>/getMe"` → `ok:true` proves the token; a real `sendMessage` to the chat id (200 `ok:true`) proves the whole loop.
 
+**How the api listens (since 2026-12-23):** for every organisation with both a bot token and an admin chat id, the api keeps a LONG poll open on `getUpdates` (Telegram holds it 25 s, shared between the organisations, and answers the moment a message or a button press arrives), so the bot answers within seconds. The next poll starts 0,5 s after the last one ends; after an error (401, 409, 5xx, the network down, an answer that is not Telegram's, an empty answer that comes back at once instead of being held, no complete answer within 35 s) the pause grows 5, 15, 30, 60 s (a 429's `retry_after` + 1 s when longer, at most 10 minutes) and a clean poll brings it back to 0,5 s. Telegram allows ONE `getUpdates` consumer per token: while the api polls, a `getUpdates` from anywhere else with the same token (a second deployment, a laptop running the api, the `curl` of step 2) is answered `409 Conflict`, and the api backs off until it is alone again. Fetch the chat id of step 2 before you save both values in the app.
+
 ## 5. Mail reading (auto-detect incoming bills) — MULTIPLE mailboxes
 
 Section: **«Ανάγνωση email (αυτόματος εντοπισμός λογαριασμών)»**. A repeatable list — **«+ Προσθήκη γραμματοκιβωτίου»** adds another account. This is for READING an inbox (e.g. auto-detecting ΔΕΗ/utility bills → run through the bill parser → notify in-app). Separate from §1 (sending). Uses the **Gmail API (read-only)**, so it needs OAuth credentials, NOT an App Password.

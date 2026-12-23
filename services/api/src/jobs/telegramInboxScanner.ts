@@ -1,8 +1,9 @@
 /**
  * Telegram inbox poller — Slice 4 of the bill-OCR plan (§6.1).
  *
- * Every 60s (D10: NOT the lease scanner's hourly/once-per-day cadence — that
- * would defeat an inbox), for each realm with Telegram configured:
+ * In a loop of long polls (FAST: Telegram answers the moment an update arrives; D10: NOT
+ * the lease scanner's hourly/once-per-day cadence — that would defeat an inbox), for each
+ * realm with Telegram configured:
  *   1. getUpdates?offset=<lastUpdateId+1> with the realm's bot token.
  *   2. For each photo/document message from the realm's adminChatId:
  *      download the file (getFile → file API), run it through the SAME
@@ -16,7 +17,7 @@
  *
  * Structure mirrors jobs/leaseExpiryScanner.ts: dependency-injection hooks so
  * unit tests drive the routing/offset logic without network or mongo,
- * setInterval + .unref() + re-entrancy guard, start/stop exports wired in
+ * a loop of passes with an unref'd pause + re-entrancy guard, start/stop exports wired in
  * index.ts.
  */
 import { BillTerm, Collections, Crypto, logger } from '@microrealestate/common';
@@ -42,7 +43,18 @@ import {
 } from '../managers/voicesession.js';
 import { randomUUID } from 'crypto';
 
+// The work that is not the poll (the stalled-item sweep, the voice records' sweep) runs on
+// this minute; the poll itself is a loop of long polls (FAST).
 const POLL_MS = 60_000;
+// Seconds Telegram holds one getUpdates open, shared by the organisations of a pass
+// (polled one after the other): T bounds how long one of them makes the others wait.
+const LONG_POLL_S = 25;
+// The pause after a clean pass, and the growing pauses after passes with an error: a pass
+// can end at once (401, 409 while an old container still polls, the network down), and
+// without these the loop would hammer Telegram with the real token.
+const PASS_PAUSE_MS = 500;
+const ERROR_PAUSES_MS = [5_000, 15_000, 30_000, 60_000];
+const RETRY_AFTER_CAP_MS = 10 * 60_000;
 // A Telegram photo of a bill is a few MB. This bound is now DELIBERATELY
 // INDEPENDENT of the upload route's per-file cap (routes.ts raised that to 15MB to
 // admit a multi-page CamScanner bundle) — the two are different risks: an upload
@@ -64,7 +76,7 @@ const CLASSIFICATION_PAGES = 2;
 
 // How many consecutive ticks an update may fail before we declare it poison and
 // skip past it. A transient failure (mongo blip, Telegram file API hiccup) gets
-// this many 60s retries to recover WITHOUT losing the bill; a genuinely poison
+// this many retries (passes, at the loop's error pauses) to recover WITHOUT losing the bill; a genuinely poison
 // update (e.g. a permanently-bad file_id → getFile 400) is skipped after the
 // budget so it can't wedge the queue forever.
 const MAX_UPDATE_RETRIES = 5;
@@ -91,8 +103,13 @@ export interface InboxScanDeps {
   getOffset: (realmId: string) => Promise<number>;
   /** Persist the new last-consumed update_id. */
   setOffset: (realmId: string, lastUpdateId: number) => Promise<void>;
-  /** Telegram Bot API getUpdates. */
-  getUpdates: (botToken: string, offset: number) => Promise<TgUpdate[]>;
+  /** Telegram Bot API getUpdates: a long poll of `pollSeconds`, aborted by `signal`. */
+  getUpdates: (
+    botToken: string,
+    offset: number,
+    pollSeconds?: number,
+    signal?: AbortSignal
+  ) => Promise<TgUpdate[]>;
   /** Download a Telegram file by file_id; null when refused (too big, gone). */
   downloadFile: (
     botToken: string,
@@ -276,6 +293,11 @@ export interface InboxScanResult {
   ingested: number;
   skipped: number;
   errors: number;
+  // Organisations that received updates and whose stored offset did not move: the same
+  // updates would come back at once. The loop pauses as after an error (FAST H).
+  stalled?: number;
+  // The largest `retry_after` of a 429 in the pass (seconds).
+  retryAfterS?: number;
 }
 
 // --- Default (production) deps ---------------------------------------------
@@ -324,20 +346,52 @@ async function _setOffset(
 
 async function _getUpdates(
   botToken: string,
-  offset: number
+  offset: number,
+  pollSeconds: number = LONG_POLL_S,
+  signal?: AbortSignal
 ): Promise<TgUpdate[]> {
-  const resp = await axios.get(
-    `https://api.telegram.org/bot${botToken}/getUpdates`,
-    {
-      params: {
-        offset,
-        allowed_updates: JSON.stringify(['message', 'callback_query']),
-        timeout: 0 // short poll — the 60s interval is our cadence
-      },
-      timeout: 15_000
+  // The poll's OWN deadline: axios' `timeout` stops counting once the headers have come,
+  // so a body that trickles would hold the one request open, and the loop silent, for ever.
+  const limitMs = (pollSeconds + 10) * 1000;
+  const cut = new AbortController();
+  const onStop = () => cut.abort();
+  if (signal?.aborted) cut.abort();
+  else signal?.addEventListener('abort', onStop, { once: true });
+  let late = false;
+  const deadline = setTimeout(() => {
+    late = true;
+    cut.abort();
+  }, limitMs);
+  deadline.unref?.();
+  try {
+    const resp = await axios.get(
+      `https://api.telegram.org/bot${botToken}/getUpdates`,
+      {
+        params: {
+          offset,
+          allowed_updates: JSON.stringify(['message', 'callback_query']),
+          timeout: pollSeconds // long poll: Telegram answers the moment an update arrives
+        },
+        timeout: limitMs,
+        signal: cut.signal
+      }
+    );
+    // Only Telegram's own answer is an answer. A 200 with ok:false, no list, not JSON, a
+    // proxy's HTML page after a redirect, a 204: an error of this poll, never a clean pass.
+    const body = resp.data;
+    if (!body || typeof body !== 'object' || body.ok !== true || !Array.isArray(body.result)) {
+      throw new Error(
+        `getUpdates: not a Telegram answer (HTTP ${resp.status}${body && typeof body === 'object' ? `, ok=${body.ok}` : ''})`
+      );
     }
-  );
-  return resp.data?.result || [];
+    return body.result;
+  } catch (err) {
+    if (late) throw new Error(`getUpdates: no complete answer within ${pollSeconds + 10}s`);
+    throw err;
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener('abort', onStop);
+  }
 }
 
 async function _downloadFile(
@@ -933,7 +987,7 @@ export function _defaultDeps(): InboxScanDeps {
 
 /**
  * Persist every timed-out voice dialogue as an 'abandoned' sample. Called on
- * the 60s tick. sweepAbandoned removes the sessions from memory as it returns
+ * every pass (the records: once a minute). sweepAbandoned removes the sessions from memory as it returns
  * them, so a persist failure loses only that one sample, never loops.
  */
 async function _sweepAbandonedVoiceSessions(
@@ -1077,7 +1131,10 @@ async function _saveVoiceSample(
 // decided the charge month independently.
 
 export async function scanTelegramInbox(
-  overrides: Partial<InboxScanDeps> = {}
+  overrides: Partial<InboxScanDeps> = {},
+  // The loop's: aborted by stopTelegramInboxCron, it ends the open long poll, and no
+  // organisation after it is polled.
+  signal?: AbortSignal
 ): Promise<InboxScanResult> {
   const deps: InboxScanDeps = { ..._defaultDeps(), ...overrides };
   const result: InboxScanResult = {
@@ -1085,7 +1142,8 @@ export async function scanTelegramInbox(
     updates: 0,
     ingested: 0,
     skipped: 0,
-    errors: 0
+    errors: 0,
+    stalled: 0
   };
 
   let realms: TelegramRealmConfig[];
@@ -1097,12 +1155,25 @@ export async function scanTelegramInbox(
     return result;
   }
 
+  const pollSeconds = Math.max(1, Math.floor(LONG_POLL_S / realms.length));
   for (const realm of realms) {
+    if (signal?.aborted) break;
     result.realms++;
     try {
       const last = await deps.getOffset(realm.realmId);
-      const updates = await deps.getUpdates(realm.botToken, last + 1);
-      if (!updates.length) continue;
+      const asked = performance.now();
+      const updates = await deps.getUpdates(realm.botToken, last + 1, pollSeconds, signal);
+      if (!updates.length) {
+        // An empty list sooner than T − 3 s: the server did not hold the long poll, and
+        // taking that as an idle pass would ask again every 0,5 s. Judged in the loop only
+        // (a direct scan is not a long poll); the time is the monotonic clock's.
+        const heldMs = performance.now() - asked;
+        // With many organisations T is small: T / 2 is the floor (T = 1 → 0,5 s).
+        if (signal && heldMs < Math.max(pollSeconds - 3, pollSeconds / 2) * 1000) {
+          throw new Error(`getUpdates: an empty answer after ${(heldMs / 1000).toFixed(1)}s, not held ${pollSeconds}s`);
+        }
+        continue;
+      }
       result.updates += updates.length;
       // Telegram returns updates ascending, but sort defensively — the
       // contiguous-prefix commit below relies on order.
@@ -1194,16 +1265,46 @@ export async function scanTelegramInbox(
       if (committed > stored) {
         await deps.setOffset(realm.realmId, committed);
       }
+      // NO PROGRESS: read back what is STORED, not what was meant to be. A write that
+      // resolved without saving would otherwise make every 0,5 s pass handle the same
+      // updates again. (An update held on purpose for a retry is already an error.)
+      const after = await deps.getOffset(realm.realmId);
+      if (after <= last) {
+        result.stalled = (result.stalled || 0) + 1;
+        logger.warn(
+          `telegram-inbox: realm ${realm.realmId} received ${updates.length} update(s) but its stored offset stayed at ${after} — pausing as after an error`
+        );
+      }
     } catch (err: any) {
       // A realm-level failure (network, bad token) must not stop other realms,
       // and must NOT advance the offset — those updates retry next tick.
       result.errors++;
-      logger.error(
-        `telegram-inbox: realm ${realm.realmId} poll failed: ${err?.message || err}`
-      );
+      // Whatever the failure carries (a getter, a conversion that throws), describing it
+      // must not stop the next organisation from being polled in this pass.
+      try {
+        // Telegram's 429 says how long to wait (seconds): the loop's pause honours it.
+        const retryAfter = _retryAfterOf(err);
+        if (retryAfter > 0) {
+          result.retryAfterS = Math.max(result.retryAfterS || 0, retryAfter);
+        }
+        logger.error(
+          `telegram-inbox: realm ${realm.realmId} poll failed: ${err?.message || err}`
+        );
+      } catch {
+        logger.error(`telegram-inbox: realm ${realm.realmId} poll failed (an error that cannot be described)`);
+      }
     }
   }
   return result;
+}
+
+/** A 429's `retry_after` (seconds): a finite number or a text of digits; anything else 0. */
+function _retryAfterOf(err: any): number {
+  if (err?.response?.status !== 429) return 0;
+  const v = err.response.data?.parameters?.retry_after;
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : 0;
+  if (typeof v === 'string' && /^\d+$/.test(v)) return Number(v);
+  return 0;
 }
 
 async function _handleUpdate(
@@ -1952,23 +2053,31 @@ async function _parseAndFinish(
   );
 }
 
-// --- Cron wiring (leaseExpiryScanner pattern, 60s cadence) -------------------
+// --- The loop of long polls, and the minute's work beside it ----------------
 
-let pollTimer: NodeJS.Timeout | null = null;
+let pollTimer: NodeJS.Timeout | null = null; // the minute timer
 let pollRunning = false;
+let loopTimer: NodeJS.Timeout | null = null; // the pause before the next pass
+let loopAbort: AbortController | null = null; // the running loop's; aborted by stop
+let loopErrors = 0; // consecutive passes with an error
+let voiceRecordsDue = true; // set by the minute timer, consumed by the next clean pass
 
 export async function runInboxPollOnce(
-  overrides: Partial<InboxScanDeps> = {}
+  overrides: Partial<InboxScanDeps> = {},
+  // The loop's signal, and whether this pass also sweeps the voice records (the loop: once
+  // a minute, asked when the sweep starts; a direct caller: every time, as before).
+  loop: { signal?: AbortSignal; takeVoiceRecords?: () => boolean } = {}
 ): Promise<InboxScanResult | null> {
   // Re-entrancy guard only — deliberately NO once-per-day short-circuit (D10):
-  // this is an inbox, every 60s tick must poll.
+  // this is an inbox, every pass must poll. Two passes at once would open two getUpdates
+  // for one token (Telegram answers 409 and may drop one).
   if (pollRunning) return null;
   pollRunning = true;
   try {
-    const r = await scanTelegramInbox(overrides);
-    if (r.updates > 0 || r.errors > 0) {
+    const r = await scanTelegramInbox(overrides, loop.signal);
+    if (r.updates > 0 || r.errors > 0 || r.stalled) {
       logger.info(
-        `telegram-inbox: realms=${r.realms} updates=${r.updates} ingested=${r.ingested} skipped=${r.skipped} errors=${r.errors}`
+        `telegram-inbox: realms=${r.realms} updates=${r.updates} ingested=${r.ingested} skipped=${r.skipped} errors=${r.errors} stalled=${r.stalled || 0}`
       );
     }
     // Persist timed-out voice dialogues as 'abandoned' samples — the give-up signal the
@@ -1977,11 +2086,14 @@ export async function runInboxPollOnce(
     // middle of a turn. Not after a scan with errors: an unprocessed answer may wait.
     if (!r.errors) {
       const deps = { ..._defaultDeps(), ...overrides };
-      const realms = await deps.findTelegramRealms().catch(() => []);
+      // The dialogues in memory after every pass (no read); the records (a realm lookup and
+      // one read per organisation) only when due, not after every long poll.
+      const records = loop.takeVoiceRecords ? loop.takeVoiceRecords() : true;
+      const realms = records ? await deps.findTelegramRealms().catch(() => []) : [];
       await _sweepAbandonedVoiceSessions(
         (overrides.now ? overrides.now() : new Date()).getTime(),
         overrides.saveVoiceSample,
-        deps.handleVoiceCommand ? { realms, handle: deps.handleVoiceCommand } : undefined
+        records && deps.handleVoiceCommand ? { realms, handle: deps.handleVoiceCommand } : undefined
       ).catch((err) =>
         logger.error(`telegram-inbox: voice sweep failed: ${err?.message || err}`)
       );
@@ -2171,6 +2283,37 @@ export async function sweepStalledProcessing(
   return released;
 }
 
+/** The pause before the next pass (PASS_PAUSE_MS, ERROR_PAUSES_MS). */
+function _pauseAfter(r: InboxScanResult | null): number {
+  // null: the pass threw (or found one running); stalled: no progress (H) — errors all
+  if (!r || r.errors || r.stalled) {
+    loopErrors++;
+    const step = ERROR_PAUSES_MS[Math.min(loopErrors, ERROR_PAUSES_MS.length) - 1];
+    // a 429's retry_after + 1 s when it is longer, at most 10 minutes
+    return r?.retryAfterS ? Math.min(Math.max(step, (r.retryAfterS + 1) * 1000), RETRY_AFTER_CAP_MS) : step;
+  }
+  loopErrors = 0;
+  return r.realms ? PASS_PAUSE_MS : POLL_MS; // no organisation: nothing to poll
+}
+
+/** One pass, then the next one after its pause: never two at once, never without a pause. */
+async function _loopPass(abort: AbortController): Promise<void> {
+  loopTimer = null;
+  // The flag is taken (and cleared) when the records' sweep STARTS: a minute that comes
+  // during the sweep stays for the next clean pass.
+  const takeVoiceRecords = () => {
+    const due = voiceRecordsDue;
+    voiceRecordsDue = false;
+    return due;
+  };
+  // runInboxPollOnce catches everything; it rejects only if its own error log throws.
+  const r = await runInboxPollOnce({}, { signal: abort.signal, takeVoiceRecords }).catch(() => null);
+  // Stopped meanwhile (and maybe started again: that loop runs its own passes).
+  if (abort.signal.aborted || loopAbort !== abort) return;
+  loopTimer = setTimeout(() => void _loopPass(abort), _pauseAfter(r));
+  loopTimer.unref();
+}
+
 export function startTelegramInboxCron(): void {
   if (pollTimer) return;
   // At startup: anything left 'processing' by the previous process is stalled by
@@ -2184,15 +2327,18 @@ export function startTelegramInboxCron(): void {
     sweepStalledProcessing().catch((err) =>
       logger.error(`telegram-inbox: sweep failed: ${err?.message || err}`)
     );
-    // The voice sweep runs inside runInboxPollOnce, after the scan (VOICE0 A5).
-    runInboxPollOnce().catch((err) => {
-      logger.error(
-        `telegram-inbox: unexpected rejection: ${err?.message || err}`
-      );
-    });
+    // The voice sweep runs inside runInboxPollOnce, after the scan (VOICE0 A5): the
+    // dialogues in memory after every pass, the records at the next clean pass after this.
+    voiceRecordsDue = true;
   }, POLL_MS);
   pollTimer.unref();
-  logger.info('telegram-inbox: 60s poller installed');
+  loopErrors = 0;
+  voiceRecordsDue = true;
+  loopAbort = new AbortController();
+  void _loopPass(loopAbort);
+  logger.info(
+    `telegram-inbox: long-poll loop started (getUpdates held ${LONG_POLL_S}s, shared between organisations; stalled-item sweep every 60s)`
+  );
 }
 
 /**
@@ -2220,7 +2366,15 @@ export function stopTelegramInboxCron(): void {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-  pollRunning = false;
+  if (loopTimer) {
+    clearTimeout(loopTimer);
+    loopTimer = null;
+  }
+  // Ends the open long poll now; the pass then polls no other organisation. The guard is
+  // not reset here: the pass keeps it until it has ended, so a start right after this
+  // cannot open a second getUpdates beside it.
+  loopAbort?.abort();
+  loopAbort = null;
 }
 
 // test-only: reset the poison-retry counters between cases.
