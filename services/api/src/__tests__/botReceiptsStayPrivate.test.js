@@ -26,7 +26,9 @@ const RECEIPTS = [
     beforeCents: -40000,
     afterCents: -5000,
     attribution: [{ category: 'rent', lineKey: 'preTax:0', amountCents: 35000 }]
-  }
+  },
+  // a dialogue the bot CLOSED without a payment (rentmanager.ts closeBotDialogue): as private
+  { dialogueId: 'dlg-ΚΛΕΙΣΤΟ', closed: true, at: new Date('2026-12-02T10:00:00Z') }
 ];
 
 let occupantManager;
@@ -131,7 +133,7 @@ const makeRes = () => {
   res.status.mockReturnValue(res);
   return res;
 };
-const carries = (v) => /botReceipts|dlg-ΙΔΙΩΤΙΚΟ/.test(JSON.stringify(v));
+const carries = (v) => /botReceipts|dlg-ΙΔΙΩΤΙΚΟ|dlg-ΚΛΕΙΣΤΟ|"closed"/.test(JSON.stringify(v));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -147,6 +149,7 @@ describe('a tenant request never sets the receipts', () => {
   test.each([
     ['an empty array', []],
     ['other receipts', [{ dialogueId: 'dlg-ΞΕΝΟ', term: 2026120100, amountCents: 1 }]],
+    ['a closed entry', [{ dialogueId: 'dlg-ΞΕΝΟ', closed: true, at: new Date('2026-12-02T10:00:00Z') }]],
     ['null', null]
   ])('PATCH /tenants/:id with %s: not in the update', async (_, value) => {
     const body = {

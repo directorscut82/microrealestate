@@ -2,6 +2,73 @@ import { CollectionTypes } from '@microrealestate/types';
 import mongoose from 'mongoose';
 import Realm from './realm.js';
 
+// The bot's lines of a payment's attribution, in cents (api rentmanager.ts `BotQuote`).
+const BotAttributionSchema = new mongoose.Schema(
+  { category: String, lineKey: String, amountCents: Number },
+  { _id: false }
+);
+// `type` is spelled { type: String }: a bare `type: String` makes mongoose read the whole
+// object as the declaration of a string.
+const BotQuoteSchema = new mongoose.Schema(
+  {
+    tenantId: String,
+    label: String,
+    term: Number,
+    amountCents: Number,
+    type: { type: String },
+    date: String,
+    version: Number,
+    beforeCents: Number,
+    afterCents: Number,
+    attribution: [BotAttributionSchema],
+    archived: Boolean,
+    terminationDate: String,
+    monthly: Boolean,
+    recentReceipts: [
+      new mongoose.Schema({ amountCents: Number, at: String }, { _id: false })
+    ],
+    seal: String
+  },
+  { _id: false }
+);
+const BotExecutionSchema = new mongoose.Schema(
+  {
+    actId: String, // the act that claimed it: the press id or the message number
+    attempt: String, // the token of the worker that may RECORD and SETTLE it
+    claimedAt: Date,
+    tries: Number, // RECORDs that threw
+    triedAt: Date, // when the last try began (a takeover) or threw
+    state: String, // 'recorded' | 'already' | 'refused' | 'unknown'
+    code: String, // a refusal's code, as RECORD gave it
+    text: String, // a refusal's text, as RECORD gave it
+    // the outcome FROZEN from the receipt
+    figures: {
+      type: new mongoose.Schema(
+        {
+          term: Number,
+          amountCents: Number,
+          type: { type: String },
+          date: String,
+          at: Date,
+          beforeCents: Number,
+          afterCents: Number,
+          attribution: [BotAttributionSchema]
+        },
+        { _id: false }
+      ),
+      default: undefined
+    },
+    settledAt: Date,
+    lookedAt: Date, // an `unknown` outcome: when RESUME last tried to resolve it by the close
+    told: String, // 'no' | 'yes' | 'undeliverable'
+    toldAt: Date,
+    tellTries: Number,
+    tellTriedAt: Date,
+    noticed: [String] // the notices given: 'unknown', 'undeliverable'
+  },
+  { _id: false }
+);
+
 // A bill photo/document that arrived out-of-band (Telegram bot) and was parsed
 // server-side. It waits in the landlord's notification bell until confirmed
 // (becomes a Bill via the same confirm pipeline as the import dialog) or
@@ -27,9 +94,11 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
      * A processing item is NOT confirmable — there is nothing parsed to confirm yet — and
      * inboxmanager.confirm refuses it for the same reason it refuses a 'notice'.
      */
-    // voiceCommand adds three: 'awaiting_confirmation' (the pending command, from its
+    // voiceCommand adds four: 'awaiting_confirmation' (the pending command, from its
     // first «ναι/όχι» on: NOT a sample yet), 'validated' (confirmed — a sample, NOT an executed payment),
-    // 'abandoned' (dialogue timed out / restart lost the in-memory session).
+    // 'abandoned' (dialogue timed out / restart lost the in-memory session), 'executing' (a
+    // command confirmed in EXECUTE mode, claimed by the act that confirmed it and not settled
+    // yet: api botexecution.ts; nothing else touches, lists or counts it).
     enum: [
       'processing',
       'pending',
@@ -37,7 +106,8 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       'dismissed',
       'awaiting_confirmation',
       'validated',
-      'abandoned'
+      'abandoned',
+      'executing'
     ],
     default: 'pending'
   },
@@ -111,7 +181,15 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       senderId: Number, // who gave the command: only his typed or spoken yes counts
       expiresAt: Date, // the dialogue's time limit; the sweep abandons the record after it
       confirmationDelivered: Boolean, // Telegram accepted the last confirmation
-      chatId: String // the chat it is held in: a yes or a press counts only there
+      chatId: String, // the chat it is held in: a yes or a press counts only there
+      // EXECUTE mode (api botexecution.ts). 'execute': the confirmation was built to record the
+      // payment; absent: a rehearsal.
+      mode: String,
+      // the QUOTE the landlord confirms (api rentmanager.ts `previewBotRentPayment`), stored
+      // whole and never changed: RECORD is given exactly this
+      quote: { type: BotQuoteSchema, default: undefined },
+      // the life of the confirmed command from its claim to its told outcome
+      execution: { type: BotExecutionSchema, default: undefined }
     },
     default: null
   },

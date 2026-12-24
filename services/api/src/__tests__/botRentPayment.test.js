@@ -1565,13 +1565,13 @@ describe('7 — no route and no Telegram file names the two functions', () => {
           : []
     );
 
-  test('only rentmanager.ts calls or imports them', () => {
+  test('only rentmanager.ts and the execution engine call or import them', () => {
     const naming = files(SRC).filter((f) =>
       /(previewBotRentPayment|recordBotRentPayment)\s*\(|import[^;]*BotRentPayment/.test(
         fs.readFileSync(f, 'utf8')
       )
     );
-    expect(naming.map((f) => path.relative(SRC, f))).toEqual(['managers/rentmanager.ts']);
+    expect(naming.map((f) => path.relative(SRC, f))).toEqual(['managers/botexecution.ts', 'managers/rentmanager.ts']);
   });
 
   test('routes.ts and the Telegram files exist and do not name them', () => {

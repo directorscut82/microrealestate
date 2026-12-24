@@ -21,6 +21,7 @@ const at = (doc, p) => p.split('.').reduce((o, k) => (o == null ? undefined : o[
 const OPS = {
   $in: (v, x) => x.includes(v),
   $ne: (v, x) => v !== x,
+  $nin: (v, x) => !x.includes(v),
   $lte: (v, x) => v <= x
 };
 const holds = (v, c) =>

@@ -2083,10 +2083,17 @@ function _botSealHolds(realmId: string, q: AnyRecord): boolean {
   );
 }
 
-function _botReceiptOf(tenant: AnyRecord | null, dialogueId: string) {
+// The dialogue's entry on the tenant: a receipt, or a CLOSED entry (`closeBotDialogue`).
+function _botEntryOf(tenant: AnyRecord | null, dialogueId: string) {
   return ((tenant?.botReceipts || []) as AnyRecord[]).find(
     (r) => r?.dialogueId === dialogueId
   );
+}
+
+// The dialogue's RECEIPT: a closed entry is not one.
+function _botReceiptOf(tenant: AnyRecord | null, dialogueId: string) {
+  const entry = _botEntryOf(tenant, dialogueId);
+  return entry && entry.closed !== true ? entry : undefined;
 }
 
 async function _botRealm(realmId: string): Promise<CollectionTypes.Realm | null> {
@@ -2232,6 +2239,7 @@ async function _botPreview(
         .filter((r) => {
           const at = new Date(r?.at).getTime();
           return (
+            r?.closed !== true &&
             Number(r?.term) === Number(termStr) &&
             at > nowMs - BOT_RECENT_MS &&
             at <= nowMs
@@ -2302,7 +2310,8 @@ export async function previewBotRentPayment(
  * Records the payment of a `quote` that PREVIEW sealed, for the dialogue `dialogueId`,
  * once: `recorded` (with the receipt the write stored), `already` (this dialogue's receipt
  * is on the quote's tenant: nothing done), or `refused` with a code and a Greek text
- * (nothing written). Never a refusal for a dialogue that has paid. Throws only when the
+ * (nothing written). Never a refusal for a dialogue that has paid; always `refused`
+ * `changed` for a dialogue `closeBotDialogue` closed. Throws only when the
  * outcome is not known (a database error).
  */
 export async function recordBotRentPayment(
@@ -2325,17 +2334,18 @@ export async function recordBotRentPayment(
     return refused('ledger');
   }
 
-  // The dialogue's receipt, on whichever tenant of the organisation holds it: on the
-  // quote's tenant the dialogue has paid; on another, this quote is not the dialogue's.
+  // The dialogue's entry, on whichever tenant of the organisation holds it: on the
+  // quote's tenant a receipt means the dialogue has paid, a CLOSED entry that it never will
+  // (`changed`); on another tenant, this quote is not the dialogue's.
   const paid = async (): Promise<BotRecordAnswer | null> => {
     const holder = (await Collections.Tenant.findOne({
       realmId: realm._id,
       'botReceipts.dialogueId': dialogueId
     }).lean()) as AnyRecord | null;
     if (!holder) return null;
-    return String(holder._id) === String(quote.tenantId)
-      ? { state: 'already', receipt: _botReceiptOf(holder, dialogueId)! }
-      : refused('quote');
+    if (String(holder._id) !== String(quote.tenantId)) return refused('quote');
+    const receipt = _botReceiptOf(holder, dialogueId);
+    return receipt ? { state: 'already', receipt } : refused('changed');
   };
   // every refusal is answered only after looking for the receipt once more
   const refusedUnlessPaid = async (code: BotRefusalCode, text?: string) =>
@@ -2388,4 +2398,70 @@ export async function recordBotRentPayment(
   if (!saved) return refusedUnlessPaid('changed');
   // (6) the receipt as the written document holds it
   return { state: 'recorded', receipt: _botReceiptOf(saved, dialogueId)! };
+}
+
+export type BotCloseAnswer =
+  | { state: 'closed' }
+  | { state: 'paid'; receipt: AnyRecord }
+  | ({ state: 'refused' } & BotRefusal);
+
+/**
+ * CLOSES the dialogue `dialogueId` without a payment, so that it can never pay: the
+ * dialogue's fate is decided on the quote's tenant, by whichever is written first, its
+ * receipt (RECORD) or this closed entry. For a `quote` PREVIEW sealed, ONE conditional
+ * update of that tenant: «no entry of this dialogue» → push {dialogueId, closed: true, at}
+ * onto `botReceipts`; nothing else is written (not the ledger, not the version, so a
+ * quote of another dialogue stays true). RECORD's own write carries the same condition,
+ * so a late write of RECORD changes nothing once the dialogue is closed, and RECORD then
+ * answers `refused` `changed`. Answers `closed` (written now, or it was closed already),
+ * `paid` with the receipt (the dialogue's payment is there: nothing written), or `refused`
+ * with RECORD's code (a quote that does not verify, the dialogue's entry on another
+ * tenant, no such tenant: nothing written). Throws only on a database error.
+ */
+export async function closeBotDialogue(
+  realmId: string,
+  { dialogueId, quote }: { dialogueId: string; quote: BotQuote }
+): Promise<BotCloseAnswer> {
+  const refused = (code: BotRefusalCode): BotCloseAnswer => ({
+    state: 'refused',
+    code,
+    text: _botText(code, '')
+  });
+  const realm = await _botRealm(realmId);
+  if (!realm) return refused('ledger');
+  if (typeof dialogueId !== 'string' || !dialogueId || !quote || typeof quote !== 'object') {
+    return refused('ledger');
+  }
+  if (!_botSealHolds(String(realm._id), quote) || !_isId(quote.tenantId)) return refused('quote');
+  // what the tenants say of this dialogue
+  const entry = async (): Promise<BotCloseAnswer | null> => {
+    const holder = (await Collections.Tenant.findOne({
+      realmId: realm._id,
+      'botReceipts.dialogueId': dialogueId
+    }).lean()) as AnyRecord | null;
+    if (!holder) return null;
+    if (String(holder._id) !== String(quote.tenantId)) return refused('quote');
+    const receipt = _botReceiptOf(holder, dialogueId);
+    return receipt ? { state: 'paid', receipt } : { state: 'closed' };
+  };
+  const known = await entry();
+  if (known) return known;
+  let res;
+  try {
+    res = await Collections.Tenant.updateOne(
+      {
+        _id: quote.tenantId,
+        realmId: realm._id,
+        'botReceipts.dialogueId': { $ne: dialogueId }
+      },
+      { $push: { botReceipts: { dialogueId, closed: true, at: new Date() } } }
+    );
+  } catch (error: any) {
+    // the unique index: another tenant holds this dialogue's entry
+    if (error?.code !== 11000) throw error;
+    return (await entry()) ?? refused('quote');
+  }
+  if (res.matchedCount) return { state: 'closed' };
+  // nothing matched: the dialogue's entry came first, or there is no such tenant
+  return (await entry()) ?? refused('ledger');
 }

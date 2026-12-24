@@ -468,18 +468,24 @@ export namespace CollectionTypes {
     lastExpiryNoticeSentAt?: Date | null;
     expiryNoticesSent?: Array<{ window: number; sentAt: Date }>;
     // The bot's receipts of the rent payments it recorded (api rentmanager.ts
-    // recordBotRentPayment). Never taken from a request, never in a response.
-    botReceipts?: Array<{
-      dialogueId: string;
-      term: number;
-      amountCents: number;
-      type: string;
-      date: string;
-      at: Date;
-      beforeCents: number;
-      afterCents: number;
-      attribution: { category: string; lineKey: string; amountCents: number }[];
-    }>;
+    // recordBotRentPayment), and the dialogues it CLOSED without a payment
+    // (closeBotDialogue: such a dialogue can never pay). Never taken from a request,
+    // never in a response.
+    botReceipts?: Array<
+      | {
+          dialogueId: string;
+          closed?: undefined;
+          term: number;
+          amountCents: number;
+          type: string;
+          date: string;
+          at: Date;
+          beforeCents: number;
+          afterCents: number;
+          attribution: { category: string; lineKey: string; amountCents: number }[];
+        }
+      | { dialogueId: string; closed: true; at: Date }
+    >;
     // Read-side enrichment fields produced by frontdata.toOccupantData on
     // the wire (NOT stored in mongo). Document them so the API
     // response shape is type-checked end-to-end.
@@ -811,7 +817,9 @@ export namespace CollectionTypes {
     // kind:'voiceCommand' (shadow mode) only:
     | 'awaiting_confirmation'
     | 'validated'
-    | 'abandoned';
+    | 'abandoned'
+    // a command confirmed in EXECUTE mode, between its claim and its settled outcome
+    | 'executing';
   export type InboxItemKind =
     | 'bill'
     | 'notice'
@@ -873,6 +881,61 @@ export namespace CollectionTypes {
     expiresAt?: Date;
     confirmationDelivered?: boolean;
     chatId?: string;
+    // EXECUTE mode (api botexecution.ts); absent: a rehearsal
+    mode?: 'execute';
+    // the sealed quote the landlord confirms, stored whole and never changed
+    quote?: InboxItemBotQuote;
+    execution?: InboxItemBotExecution;
+  };
+
+  // The bot's quote of one rent payment (api rentmanager.ts `BotQuote`), as stored.
+  export type InboxItemBotQuote = {
+    tenantId: string;
+    label: string;
+    term: number;
+    amountCents: number;
+    type: string;
+    date: string;
+    version?: number;
+    beforeCents: number;
+    afterCents: number;
+    attribution: { category: string; lineKey: string; amountCents: number }[];
+    archived: false;
+    terminationDate: string | null;
+    monthly: true;
+    recentReceipts: { amountCents: number; at: string }[];
+    seal: string;
+  };
+
+  // The life of one confirmed command from its claim to its told outcome (api botexecution.ts).
+  export type InboxItemBotExecution = {
+    actId: string;
+    attempt: string;
+    claimedAt: Date;
+    tries: number;
+    triedAt?: Date;
+    state?: 'recorded' | 'already' | 'refused' | 'unknown';
+    code?: string;
+    text?: string;
+    // frozen from the receipt
+    figures?: {
+      term: number;
+      amountCents: number;
+      type: string;
+      date: string;
+      at: Date;
+      beforeCents: number;
+      afterCents: number;
+      attribution: { category: string; lineKey: string; amountCents: number }[];
+    };
+    settledAt?: Date;
+    // an `unknown` outcome: when RESUME last tried to resolve it by the close
+    lookedAt?: Date;
+    told?: 'no' | 'yes' | 'undeliverable';
+    toldAt?: Date;
+    tellTries?: number;
+    tellTriedAt?: Date;
+    noticed?: ('unknown' | 'undeliverable')[];
   };
 
   // kind:'notice' payload — a server-composed alert. `message` is the

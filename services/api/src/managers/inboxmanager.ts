@@ -165,8 +165,14 @@ export async function listVoiceSamples(req: Req, res: Res): Promise<void> {
   if (!realmId) {
     throw new ServiceError('Unauthorized', 401);
   }
-  // a pending command (awaiting_confirmation) is not a sample until its outcome is written
-  const base = { realmId, kind: 'voiceCommand', status: { $ne: 'awaiting_confirmation' } } as const;
+  // a pending command (awaiting_confirmation) is not a sample until its outcome is written, nor
+  // is a command between its claim and its settled outcome (executing: botexecution.ts); every
+  // other row is, a row without a status included
+  const base = {
+    realmId,
+    kind: 'voiceCommand',
+    status: { $nin: ['awaiting_confirmation', 'executing'] }
+  } as const;
   const [rows, total, validated, rejected, abandoned, validatedLe1] =
     await Promise.all([
       Collections.InboxItem.find(base)

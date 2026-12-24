@@ -86,6 +86,36 @@
 > payment's missing fields and attribution), which the bot leaves as stored. Wiring them into the
 > dialogue is the next order (EXEC-1b).
 
+> **State 2026-12-24 (EXEC-1b-A):** the engine that carries ONE confirmed command to its told
+> outcome exists, and NOTHING calls it yet (no route, no import but its own tests: a jest test
+> pins it). `botexecution.ts`: `claim` (one compare-and-set on the command's record: pending →
+> `executing`, with the confirming act's id and a fresh attempt token; another act meets `busy`;
+> the same act again, held to the same nonce, mode and quote, goes on under a new attempt only
+> when RESUME could, else `busy`; a settled command answers the same act `done`), `run` (RECORD
+> with the record's sealed quote, then SETTLE by the attempt: → `validated`, outcome
+> `validated`, the outcome frozen from the receipt), `resume` (from the records alone: a claim
+> left 15 s, or a failed try left 5 s / 15 s / 30 s / 60 s …, is taken over by replacing its
+> attempt, and the job goes on from the record as the takeover wrote it) and `tell` (the outcome
+> through a function handed to it, tries spaced 10 s / 30 s / 60 s …, ten failures →
+> `undeliverable`; a notice AT LEAST once per record for `unknown` and for `undeliverable`). THE
+> DIALOGUE'S FATE IS DECIDED ON THE TENANT: before it settles anything that is not a payment (a
+> refusal, ten failed tries), the engine CLOSES the dialogue (`rentmanager.ts`
+> `closeBotDialogue`: a closed entry pushed onto the tenant's `botReceipts` by one conditional
+> update, whichever is written first, the receipt or the closed entry, decides; a closed dialogue
+> never pays). The close answers `paid` → settled `already`; closed → the refusal, or after ten
+> failed tries `refused` `failed`; the close failing too → `unknown`, which means the tenant's
+> document could not be written, so a payment may or may not exist. It does not stay: RESUME
+> resolves it by the close as soon as the tenant can be written (tried every minute for a day
+> after the settle, then every hour, without end): `paid` → `recorded`, closed → `refused`
+> `failed`, no such tenant → `refused` with the ledger's code, each told again; RECORD is never
+> called for it again. No ledger call is made for a record that was not `executing` under the
+> worker's attempt at its last read; a worker held between that read and the ledger call can
+> still complete it, and the tenant's closed entry, or its version, then decides. It holds
+> no sentence. The record gains `voiceCommand.mode`, `.quote` and `.execution`, and the status
+> `executing`, which no sweep, list, count or request of the app touches (the samples list is
+> the one reader that needed a line: neither `awaiting_confirmation` nor `executing`). The
+> dialogue's EXECUTE mode, its texts and the wiring are the next order (EXEC-1b-B).
+
 ## What is shipped
 
 | Piece | Where | What it does |

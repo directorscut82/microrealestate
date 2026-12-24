@@ -213,12 +213,17 @@ const TenantSchema = new mongoose.Schema<CollectionTypes.Tenant>({
   // The receipts of the rent payments the Telegram bot recorded, one per dialogue
   // (api rentmanager.ts `recordBotRentPayment`, whose conditional write pushes it
   // together with the payment). The bot's alone: never taken from a request, never in
-  // a response. No default: a tenant the bot never paid for has no such field.
+  // a response. No default: a tenant the bot never paid for has no such field. An entry
+  // may instead say the dialogue was CLOSED without a payment (see `closed`).
   botReceipts: {
     type: [
       new mongoose.Schema(
         {
           dialogueId: { type: String, required: true },
+          // a dialogue the bot CLOSED without a payment (api rentmanager.ts
+          // `closeBotDialogue`): {dialogueId, closed: true, at}. It can never pay, and it is
+          // not a receipt for any reader.
+          closed: Boolean,
           term: Number,
           amountCents: Number,
           type: { type: String },
