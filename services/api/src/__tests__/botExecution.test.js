@@ -1567,7 +1567,7 @@ describe('V2 — an `unknown` never stays: RESUME resolves it by the close', () 
     expect(r.voiceCommand.execution).toMatchObject({
       state: 'refused',
       code: 'ledger',
-      text: 'Η εφαρμογή δεν δέχεται αυτή την καταβολή: καταχωρήστε την στην εφαρμογή.',
+      text: 'Η εφαρμογή δεν δέχεται αυτή την καταβολή από το bot. Καταχωρήστε την στην εφαρμογή.',
       told: 'no'
     });
     const tell = telling();

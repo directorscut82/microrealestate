@@ -31,6 +31,8 @@ const BotQuoteSchema = new mongoose.Schema(
   },
   { _id: false }
 );
+// A tenant of a tie the bot asked about (api voicesession.ts `PersonEntry`).
+const VoiceCandidateSchema = new mongoose.Schema({ id: String, name: String }, { _id: false });
 const BotExecutionSchema = new mongoose.Schema(
   {
     actId: String, // the act that claimed it: the press id or the message number
@@ -175,7 +177,7 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       // The PENDING command (status 'awaiting_confirmation', BUTTONS): one record per dialogue
       // from its first confirmation on; its outcome is later written into it.
       dialogueId: String, // the dialogue's id: the record's unique key
-      asked: String, // what the bot last asked: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month'
+      asked: String, // what the bot last asked: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month' | 'method'
       nonce: String, // the random id in the live buttons' callback_data (absent: no live buttons)
       confirmationMessageId: Number, // the message those buttons are on
       senderId: Number, // who gave the command: only his typed or spoken yes counts
@@ -185,6 +187,15 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       // EXECUTE mode (api botexecution.ts). 'execute': the confirmation was built to record the
       // payment; absent: a rehearsal.
       mode: String,
+      // EXECUTE records only (a rehearsal's holds none of these): how the rent was paid ('cash' |
+      // 'transfer' | 'cheque'), whether a voice note set or changed a piece, the tenants a name
+      // tied between (in the numbered order the bot printed them)
+      method: String,
+      spoken: Boolean,
+      // the organisation's mode function answered true at the dialogue's first message: fixed
+      // for the dialogue's life (another answer later ends it); absent: not true
+      executeOrg: Boolean,
+      candidates: { type: [VoiceCandidateSchema], default: undefined },
       // the QUOTE the landlord confirms (api rentmanager.ts `previewBotRentPayment`), stored
       // whole and never changed: RECORD is given exactly this
       quote: { type: BotQuoteSchema, default: undefined },

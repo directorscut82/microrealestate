@@ -537,7 +537,7 @@ describe('B2 — every refusal, its code and its Greek text, in order', () => {
       });
       return t;
     });
-    expect(text).toMatch(/καταχωρήστε την στην εφαρμογή\.$/);
+    expect(text).toMatch(/Καταχωρήστε την καταβολή στην εφαρμογή\.$/);
   });
   test('ledger: a refusal of the computation in English becomes Greek; a Greek one is kept', async () => {
     // a stored discount above the month's total: the writer's own 422, in English
@@ -1537,7 +1537,7 @@ describe('B4 — RECORD writes the quote, once, or nothing', () => {
   });
 
   test('X6: a missing organisation is a Greek refusal, not a thrown error', async () => {
-    const text = 'Η εφαρμογή δεν δέχεται αυτή την καταβολή: καταχωρήστε την στην εφαρμογή.';
+    const text = 'Η εφαρμογή δεν δέχεται αυτή την καταβολή από το bot. Καταχωρήστε την στην εφαρμογή.';
     for (const id of ['64b000000000000000000009', 'not-an-id']) {
       expect(
         await rentManager.previewBotRentPayment(id, { tenantId: TID, term: CURRENT, amountCents: 1, type: 'cash' })
@@ -1584,5 +1584,66 @@ describe('7 — no route and no Telegram file names the two functions', () => {
       const text = fs.readFileSync(path.join(SRC, f), 'utf8');
       expect(text).not.toMatch(/BotRentPayment/);
     }
+  });
+});
+
+// ── EXEC-1b-B1a (FIX-1): the dialogue shows the payment writer's own Greek refusal ────
+describe('the dialogue in EXECUTE mode, on the real preview', () => {
+  test('a month outside the lease: the writer\'s sentence and four buttons; a correction → T2 of the real quote', async () => {
+    const { handleVoiceCommand } = await import('../jobs/voicecommandhandler.js');
+    const { monthYear } = await import('../utils/greektext.js');
+    const NOMINATIVE = ['Ιανουάριος', 'Φεβρουάριος', 'Μάρτιος', 'Απρίλιος', 'Μάιος', 'Ιούνιος', 'Ιούλιος', 'Αύγουστος', 'Σεπτέμβριος', 'Οκτώβριος', 'Νοέμβριος', 'Δεκέμβριος'];
+    // the lease begins this month; the stored ledger still holds last month
+    put({ ...tenant(), beginDate: m0.toDate() });
+    const stored = copy(TENANTS[TID]);
+    const sent = [];
+    let pending = null;
+    let n = 100;
+    const deps = {
+      now: () => new Date(),
+      newId: () => 'dlg-real',
+      downloadFileById: async () => null,
+      recognize: async () => null,
+      peopleForRealm: async () => [{ id: TID, name: 'ΔΟΚΙΜΗ ΑΛΦΑ' }],
+      sendReply: async (_t, _c, text, buttons) => {
+        sent.push({ text, buttons: buttons ? buttons.map((b) => b.text) : null, data: buttons?.[0]?.data, id: ++n });
+        return n;
+      },
+      saveSample: async (s) => {
+        pending = s.outcome ? null : copy(s);
+        return true;
+      },
+      sampleExists: async () => false,
+      removeButtons: async () => {},
+      answerPress: async () => {},
+      pendingSession: async () => (pending ? { ...copy(pending), recorded: true } : null),
+      executeMode: async () => true,
+      previewPayment: (realmId, input) => rentManager.previewBotRentPayment(realmId, input)
+    };
+    const realm = { realmId: REALM_ID, botToken: 'tok' };
+    const say = (text) =>
+      handleVoiceCommand(realm, { message_id: ++n, date: Math.floor(Date.now() / 1000), chat: { id: 777 }, from: { id: 1 }, text }, deps);
+    const last = m0.clone().subtract(1, 'months');
+    await say(`ενοίκιο Δοκιμή 350 ${NOMINATIVE[last.month()]} μεταφορά`);
+    expect(sent.map((s) => [s.text, s.buttons])).toEqual([
+      [`Ο ${monthYear(PREVIOUS)} είναι εκτός της διάρκειας της μίσθωσης, γι' αυτό δεν δέχεται καταβολή.`, ['Όνομα', 'Ποσό', 'Μήνας', 'Μέθοδος']]
+    ]);
+    expect(writes).toHaveLength(0);
+    expect(TENANTS[TID]).toEqual(stored);
+    // the dialogue is open: «Μήνας», then a month inside the lease
+    const nonce = /^vc:([^:]+):/.exec(sent[0].data)[1];
+    await handleVoiceCommand(realm, { press: { id: 'q1', from: { id: 1 }, message: { message_id: sent[0].id, chat: { id: 777 } }, data: `vc:${nonce}:m` } }, deps);
+    expect(sent.at(-1).text).toBe('Για ποιον μήνα;');
+    await say(NOMINATIVE[m0.month()]);
+    const t2 = sent.at(-1).text.split('\n');
+    const real = await preview({ amountCents: 35000, type: 'transfer' });
+    expect(t2.slice(0, 4)).toEqual([
+      'Επιβεβαιώστε την καταβολή ενοικίου:',
+      real.quote.label,
+      `350,00\u00a0€ · ${monthYear(CURRENT)} · μεταφορά`,
+      `Ημερομηνία καταβολής: ${TODAY}`
+    ]);
+    expect(pending.quote).toMatchObject({ tenantId: TID, term: CURRENT, amountCents: 35000, type: 'transfer', seal: real.quote.seal });
+    expect(writes).toHaveLength(0);
   });
 });

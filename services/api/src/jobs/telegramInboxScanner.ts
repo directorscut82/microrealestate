@@ -1091,7 +1091,19 @@ async function _saveVoiceSample(
     senderId: session.senderId,
     expiresAt: new Date(session.expiresAt),
     confirmationDelivered: session.confirmationDelivered,
-    chatId: session.chatId
+    chatId: session.chatId,
+    // (EXEC-1b) the organisation's answer the dialogue began with and the spoken flag when it
+    // was true, the rest for an EXECUTE record only: a rehearsal organisation's record is
+    // written as it was
+    ...(session.executeOrg ? { executeOrg: true, spoken: session.spoken } : {}),
+    ...(session.mode === 'execute'
+      ? {
+          mode: session.mode,
+          method: s.method,
+          candidates: session.candidates,
+          quote: session.quote
+        }
+      : {})
   };
   try {
     if (session.recorded) {

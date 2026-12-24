@@ -514,14 +514,18 @@ describe('with no `executing` record every reader answers as today', () => {
     expect((await pending.record()).status).toBe('awaiting_confirmation');
   });
 
-  test('its dialogue in memory answers yes to a PENDING record: validated, as today (the same path as above)', async () => {
+  test('its dialogue in memory answers yes to a PENDING record whose mode the wiring does not give: the dialogue is over, the yes answered as a yes with no dialogue', async () => {
     const pending = await executingRecord({ claim: false });
     const live = VS.sessionFromRecord(await pending.record());
     live.expiresAt = T0.getTime() + 600_000;
     VS.restoreSession(REALM_ID, live);
-    expect(await handle(message(CONFIRMATION + 1, 'ναι'))).toBe(true);
-    expect((await pending.record()).status).toBe('validated');
-    expect(telegram.filter((t) => t.method === 'sendMessage')).toHaveLength(1);
+    // a yes with no dialogue is not the dialogue's: the caller answers it as today
+    expect(await handle(message(CONFIRMATION + 1, 'ναι'))).toBe(false);
+    const after = await pending.record();
+    expect([after.status, after.voiceCommand.outcome]).toEqual(['abandoned', 'abandoned']);
+    expect(telegram.filter((t) => t.method === 'sendMessage')).toEqual([]);
+    expect(telegram.filter((t) => t.method === 'editMessageReplyMarkup').map((t) => t.body.message_id)).toEqual([CONFIRMATION]);
+    expect(VS.activeSession(REALM_ID, T0.getTime())).toBeNull();
   });
   test('a pending command is still rebuilt from its record by a press, as before', async () => {
     const pending = await executingRecord({ claim: false });

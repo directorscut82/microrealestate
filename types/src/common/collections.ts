@@ -874,7 +874,7 @@ export namespace CollectionTypes {
     outcome?: 'validated' | 'rejected' | 'abandoned';
     // the pending command (status 'awaiting_confirmation')
     dialogueId?: string;
-    asked?: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month';
+    asked?: 'confirm' | 'whatToFix' | 'person' | 'amount' | 'month' | 'method';
     nonce?: string;
     confirmationMessageId?: number;
     senderId?: number;
@@ -883,6 +883,12 @@ export namespace CollectionTypes {
     chatId?: string;
     // EXECUTE mode (api botexecution.ts); absent: a rehearsal
     mode?: 'execute';
+    // EXECUTE records only: how the rent was paid, whether a voice note set or changed a piece,
+    // the tenants a name tied between
+    method?: 'cash' | 'transfer' | 'cheque';
+    spoken?: boolean;
+    executeOrg?: boolean;
+    candidates?: { id: string; name: string }[];
     // the sealed quote the landlord confirms, stored whole and never changed
     quote?: InboxItemBotQuote;
     execution?: InboxItemBotExecution;

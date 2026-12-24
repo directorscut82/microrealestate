@@ -27,19 +27,26 @@ import {
   endSession,
   extractSlots,
   isCommand,
+  LEDGER_REFUSED,
   mustRerun,
   noteRerun,
+  paymentOf,
   press,
   PRESS_REFUSED,
+  quoteConfirm,
+  refusedReply,
   restoreSession,
   startSession,
   startsNewCommand,
   SWEEP_GRACE_MS,
+  syncMode,
   PersonEntry,
+  Quote,
   Reply,
   Utterance,
   VoiceDecode,
-  VoiceSession
+  VoiceSession,
+  withoutMethods
 } from '../managers/voicesession.js';
 import type { RecognizeMode, RecognizeResult } from '../managers/voiceasrclient.js';
 import { randomBytes } from 'crypto';
@@ -88,6 +95,16 @@ export interface VoiceHandlerDeps {
    * dialogue alone): the pending command is then written nowhere and read nowhere.
    */
   pendingSession?: (realmId: string, nonce?: string) => Promise<VoiceSession | null>;
+  /**
+   * (EXEC-1b) Is the organisation in EXECUTE mode: its rent commands confirmed from a look at
+   * the ledger? Absent (the scanner's wiring today): every dialogue is a rehearsal.
+   */
+  executeMode?: (realmId: string) => boolean | Promise<boolean>;
+  /** (EXEC-1b) The look at the ledger before the confirmation: a sealed quote, or a refusal. */
+  previewPayment?: (
+    realmId: string,
+    input: { tenantId: string; term: number; amountCents: number; type: string }
+  ) => Promise<{ quote: Quote } | { refused: { code: string; text: string } }>;
 }
 
 interface Msg {
@@ -187,7 +204,17 @@ export async function handleVoiceCommand(
   }
   // (C3) After a restart the pending command is in its record, not in memory: rebuilt at
   // the point it stopped, the message is its answer.
+  // (EXEC-1b, Y1) the organisation's answer (absent in the scanner's wiring, false or a throw:
+  // not EXECUTE), asked at every message
+  const execute = await modeNow(realm, deps);
   if (!existing) existing = await rebuild(realm, now, deps);
+  // (Y1) another answer than the one the dialogue began with: the dialogue is over, as at its
+  // time limit; the message is then one with no dialogue (a record no longer pending: silence)
+  if (existing && !!existing.executeOrg !== execute) {
+    const stored = await abandon(realm, existing, deps);
+    existing = null;
+    if (stored === false) return true;
+  }
   if (existing?.messageIds.includes(msg.message_id)) {
     doneRerun(realm.realmId, msg.message_id);
     return true;
@@ -203,9 +230,10 @@ export async function handleVoiceCommand(
   // tenant read.
   let people: PersonEntry[] | null = null;
   if (!existing && !fileId) {
-    if (!couldBeCommand(text)) return false;
+    // (X2) in EXECUTE mode the cheap test reads the text without its method words too
+    if (!couldBeCommand(execute ? withoutMethods(text) : text)) return false;
     people = await deps.peopleForRealm(realm.realmId);
-    if (!isCommand(extractSlots({ text, source: 'text' }, people, now))) return false;
+    if (!isCommand(extractSlots({ text, source: 'text' }, people, now, { methods: execute }))) return false;
   }
 
   // The dialogue as it was BEFORE this turn. If the turn fails (a save, a lookup) it is
@@ -213,7 +241,7 @@ export async function handleVoiceCommand(
   // save at «ναι» left the dialogue «done», the retry found none and the confirmed
   // command was lost; a retried voice turn stored its decode twice.
   const before = existing ? structuredClone(existing) : null;
-  let session = existing || begin(realm.realmId, deps, now, sender, msg.chat.id);
+  let session = existing || begin(realm.realmId, deps, now, sender, msg.chat.id, execute);
   let replaced = false;
   try {
     // Build the normalized utterance. Modality is erased AFTER this point.
@@ -283,7 +311,7 @@ export async function handleVoiceCommand(
     people = people ?? (await deps.peopleForRealm(realm.realmId));
     // A NEW command while a piece is missing starts a new dialogue from this message;
     // the one waiting is stored as abandoned, never mixed with it.
-    if (existing && startsNewCommand(existing, utt, people, now)) {
+    if (existing && startsNewCommand(existing, utt, people, now, execute)) {
       // (R6, F3) the old dialogue is stored under this message's number: noted BEFORE that
       // write (its answer may be lost after it committed), so a retry runs again
       noteRerun(realm.realmId, msg.message_id);
@@ -294,7 +322,7 @@ export async function handleVoiceCommand(
       await retireButtons(realm, msg.chat.id, existing, deps);
       endSession(realm.realmId);
       replaced = true;
-      session = begin(realm.realmId, deps, now, sender, msg.chat.id);
+      session = begin(realm.realmId, deps, now, sender, msg.chat.id, execute);
     }
     if (decode) {
       session.decodes.push(decode);
@@ -319,11 +347,12 @@ export async function handleVoiceCommand(
       session.chatId === String(msg.chat.id) &&
       (msg.reply_to_message == null || msg.reply_to_message.message_id === session.confirmationMessageId) &&
       msg.external_reply == null;
-    const answer = stage === 'confirm' ? confirmAnswer(session, utt, people, now) : null;
-    const reply: Reply =
+    const answer = stage === 'confirm' ? confirmAnswer(session, utt, people, now, execute) : null;
+    let reply: Reply =
       (answer === 'yes' || answer === 'no') && !bound
         ? confirmAgain(session, utt, now)
-        : advance(session, utt, people, now);
+        : advance(session, utt, people, now, execute);
+    reply = await look(realm, session, reply, deps);
 
     if (reply.outcome) {
       // PERSIST BEFORE REPLYING, and let a failure THROW. The terminal message
@@ -369,10 +398,12 @@ function begin(
   deps: VoiceHandlerDeps,
   now: number,
   sender: number | undefined,
-  chatId: string | number
+  chatId: string | number,
+  execute: boolean
 ): VoiceSession {
   const s = startSession(realmId, deps.newId(), now);
   if (sender != null) s.senderId = sender;
+  if (execute) s.executeOrg = true;
   s.chatId = String(chatId);
   return s;
 }
@@ -405,14 +436,32 @@ async function abandon(
   s: VoiceSession,
   deps: VoiceHandlerDeps,
   quiet = false
-): Promise<void> {
+): Promise<boolean | void> {
   s.outcome = 'abandoned';
-  await deps.saveSample(s);
+  let stored: boolean | void;
+  try {
+    stored = await deps.saveSample(s);
+  } catch (err) {
+    // (Z1) the record was not written: nothing of the ending stays in memory, the dialogue
+    // is dropped as after any failed save, and the retry rebuilds it from its record
+    s.outcome = undefined;
+    if (activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
+    throw err;
+  }
   if (activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
   if (quiet) s.nonce = undefined;
   else await retireButtons(realm, null, s, deps);
+  return stored;
 }
 
+/** (X1) The organisation's mode NOW: only an answer of exactly true is EXECUTE; a throw is not. */
+async function modeNow(realm: { realmId: string }, deps: VoiceHandlerDeps): Promise<boolean> {
+  try {
+    return (await deps.executeMode?.(realm.realmId)) === true;
+  } catch {
+    return false;
+  }
+}
 /** (C4) The pending commands past the limit and the grace become abandoned; their buttons go. */
 async function expirePending(realm: { realmId: string; botToken: string }, deps: VoiceHandlerDeps): Promise<void> {
   if (!deps.pendingSession) return;
@@ -475,10 +524,42 @@ async function deliver(
   } else if (reply.asked !== 'confirm') {
     session.confirmationDelivered = undefined;
   }
-  if (deps.pendingSession && (session.recorded || reply.asked === 'confirm')) {
+  // (EXEC-1b) an EXECUTE dialogue is a record from its first reply on: its buttons (the
+  // method's, the corrections' after a refusal) and its stage survive a restart
+  if (deps.pendingSession && (session.recorded || reply.asked === 'confirm' || session.mode === 'execute')) {
     await deps.saveSample(session);
     session.recorded = true;
   }
+}
+
+/**
+ * (EXEC-1b) The EXECUTE-mode confirmation, made from a look at the ledger: the stored quote when
+ * it is only shown again, else a new look. A refusal is the ledger's sentence with the
+ * correction's buttons; a look that fails is the ledger's «ledger» sentence (never a crash,
+ * never a rehearsal's confirmation). Any other reply passes as it is.
+ */
+async function look(
+  realm: { realmId: string },
+  session: VoiceSession,
+  reply: Reply,
+  deps: VoiceHandlerDeps
+): Promise<Reply> {
+  if (!reply.preview) return reply;
+  if (!session.quote) {
+    let answer: Awaited<ReturnType<NonNullable<VoiceHandlerDeps['previewPayment']>>>;
+    try {
+      if (!deps.previewPayment) throw new Error('no look at the ledger is wired');
+      answer = await deps.previewPayment(realm.realmId, paymentOf(session.slots));
+    } catch {
+      return refusedReply(session, LEDGER_REFUSED);
+    }
+    if (!answer || !('quote' in answer) || !answer.quote) {
+      const text = answer && 'refused' in answer ? answer.refused?.text : undefined;
+      return refusedReply(session, text || LEDGER_REFUSED);
+    }
+    session.quote = answer.quote;
+  }
+  return quoteConfirm(session);
 }
 
 /**
@@ -494,11 +575,23 @@ async function handlePress(
   deps: VoiceHandlerDeps
 ): Promise<boolean> {
   const at = deps.now().getTime();
-  const m = /^vc:([A-Za-z0-9_-]{8,48}):([ynpam])$/.exec(p.data || '');
+  const m = /^vc:([A-Za-z0-9_-]{8,48}):([ynpamhtcq])$/.exec(p.data || '');
   const msg = p.message;
   const rec = msg && m && deps.pendingSession ? await deps.pendingSession(realm.realmId, m[1]) : null;
   const live = activeSession(realm.realmId, at);
-  const key = m?.[2] as 'y' | 'n' | 'p' | 'a' | 'm' | undefined;
+  const key = m?.[2] as 'y' | 'n' | 'p' | 'a' | 'm' | 'h' | 't' | 'c' | 'q' | undefined;
+  const stillExecute = rec?.mode === 'execute';
+  // the keys of the stage the pressed message shows: «Μέθοδος» only on an EXECUTE correction
+  const stageKeys =
+    rec?.asked === 'confirm'
+      ? 'yn'
+      : rec?.asked === 'whatToFix'
+        ? stillExecute
+          ? 'pamh'
+          : 'pam'
+        : rec?.asked === 'method' && stillExecute
+          ? 'tcq'
+          : '';
   const accepted =
     !!rec &&
     !!msg &&
@@ -509,15 +602,23 @@ async function handlePress(
     (rec.chatId == null || rec.chatId === String(msg.chat.id)) &&
     at <= rec.expiresAt + SWEEP_GRACE_MS &&
     (!live || live.id === rec.id) &&
-    (rec.asked === 'confirm' ? 'yn'.includes(key) : rec.asked === 'whatToFix' && 'pam'.includes(key));
+    stageKeys.includes(key);
   if (!accepted) return refusePress(realm, p, deps);
+  // (Y1) the organisation's answer, asked at every press: another one than the dialogue began
+  // with ends it as its time limit does, and the press is refused as today's are
+  const execute = await modeNow(realm, deps);
+  if (!!rec!.executeOrg !== execute) {
+    await abandon(realm, rec!, deps);
+    return refusePress(realm, p, deps);
+  }
 
   // the record holds exactly what the pressed message shows: the memory follows it
   restoreSession(realm.realmId, rec!);
   const session = rec!;
   try {
     const stage = session.asked;
-    const reply = press(session, key!, at);
+    syncMode(session, execute);
+    const reply = await look(realm, session, press(session, key!, at), deps);
     if (reply.outcome) {
       const stored = await deps.saveSample(session);
       endSession(realm.realmId);

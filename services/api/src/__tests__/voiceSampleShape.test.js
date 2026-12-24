@@ -222,3 +222,75 @@ describe('the pending command is a record (BUTTONS C1)', () => {
     expect(schema).toMatch(/\{\s*realmId:\s*1,\s*'voiceCommand\.dialogueId':\s*1\s*\},\s*\{\s*unique:\s*true/);
   });
 });
+
+describe('EXECUTE mode (EXEC-1b): its fields are declared, and written for an EXECUTE record only', () => {
+  const read = (rel) => fs.readFileSync(path.join(HERE, rel), 'utf8');
+  const FIELDS = [
+    ['mode', 'String', "'execute'"],
+    ['method', 'String', "'cash' \\| 'transfer' \\| 'cheque'"],
+    ['spoken', 'Boolean', 'boolean'],
+    ['executeOrg', 'Boolean', 'boolean'],
+    ['candidates', '\\{ type: \\[VoiceCandidateSchema\\], default: undefined \\}', '\\{ id: string; name: string \\}\\[\\]'],
+    ['quote', '\\{ type: BotQuoteSchema, default: undefined \\}', 'InboxItemBotQuote']
+  ];
+  it('the schema and the shared type declare every field', () => {
+    const schema = read('../../../common/src/collections/inboxItem.ts');
+    const vcAt = schema.indexOf('voiceCommand: {');
+    const vcBlock = schema.slice(vcAt, schema.indexOf('notice: {', vcAt));
+    const types = read('../../../../types/src/common/collections.ts');
+    const tAt = types.indexOf('export type InboxItemVoiceCommand');
+    const tBlock = types.slice(tAt, types.indexOf('};', tAt));
+    for (const [field, mongoType, tsType] of FIELDS) {
+      expect([field, new RegExp(`\\b${field}:\\s*${mongoType}`).test(vcBlock)]).toEqual([field, true]);
+      expect([field, new RegExp(`\\b${field}\\?:\\s*${tsType}`).test(tBlock)]).toEqual([field, true]);
+    }
+    // a tie's tenant is { id, name } and nothing else (no _id per entry)
+    expect(schema).toMatch(/const VoiceCandidateSchema = new mongoose\.Schema\(\{ id: String, name: String \}, \{ _id: false \}\);/);
+  });
+  it('the writer writes them inside the EXECUTE condition only: a rehearsal\'s record is as it was', () => {
+    const scanner = read('../jobs/telegramInboxScanner.ts');
+    const fnAt = scanner.indexOf('async function _saveVoiceSample');
+    const body = scanner.slice(fnAt, scanner.indexOf('\n}', fnAt));
+    const literal = body.slice(body.indexOf('const voiceCommand = {'), body.indexOf('\n  };', body.indexOf('const voiceCommand = {')));
+    // the spoken flag: in an organisation whose mode function answered true (X5); the rest:
+    // an EXECUTE record only
+    const orgAt = literal.indexOf('...(session.executeOrg ? { executeOrg: true, spoken: session.spoken } : {}),');
+    const at = literal.indexOf("...(session.mode === 'execute'");
+    expect([orgAt > -1, at > orgAt]).toEqual([true, true]);
+    const before = literal.slice(0, orgAt);
+    const inside = literal.slice(at);
+    for (const [field] of FIELDS) {
+      expect([field, new RegExp(`\\b${field}:`).test(before)]).toEqual([field, false]);
+      expect([field, new RegExp(`\\b${field}:`).test(field === 'spoken' || field === 'executeOrg' ? literal.slice(orgAt, at) : inside)]).toEqual([field, true]);
+    }
+    expect(inside).toMatch(/:\s*\{\}\)\s*$/);
+  });
+  it('a schema shaped like the declaration keeps them, and leaves a rehearsal record without them', () => {
+    const Candidate = new mongoose.Schema({ id: String, name: String }, { _id: false });
+    const Probe =
+      mongoose.models.VoiceExecuteProbe ||
+      mongoose.model(
+        'VoiceExecuteProbe',
+        new mongoose.Schema({
+          voiceCommand: {
+            type: {
+              intent: String,
+              mode: String,
+              method: String,
+              spoken: Boolean,
+              candidates: { type: [Candidate], default: undefined }
+            },
+            default: null
+          }
+        })
+      );
+    const execute = new Probe({
+      voiceCommand: { intent: 'rentPayment', mode: 'execute', method: 'cash', spoken: true, candidates: [{ id: 'p1', name: 'ΔΟΚΙΜΗ ΑΛΦΑ' }] }
+    }).toObject().voiceCommand;
+    // (the sub-document's own _id is mongoose's, as on every voiceCommand)
+    const own = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== '_id'));
+    expect(own(execute)).toEqual({ intent: 'rentPayment', mode: 'execute', method: 'cash', spoken: true, candidates: [{ id: 'p1', name: 'ΔΟΚΙΜΗ ΑΛΦΑ' }] });
+    const rehearsal = new Probe({ voiceCommand: { intent: 'rentPayment' } }).toObject().voiceCommand;
+    expect(own(rehearsal)).toEqual({ intent: 'rentPayment' });
+  });
+});

@@ -116,6 +116,46 @@
 > the one reader that needed a line: neither `awaiting_confirmation` nor `executing`). The
 > dialogue's EXECUTE mode, its texts and the wiring are the next order (EXEC-1b-B).
 
+> **State 2026-12-24 (EXEC-1b-B1a):** the dialogue has a second mode, EXECUTE, up to the
+> confirmation, and NOTHING in production reaches it: the mode and the look at the ledger are
+> handed to the dialogue by its wiring (`VoiceHandlerDeps.executeMode`, `.previewPayment`), and
+> the scanner's wiring hands neither (a jest test pins its eleven keys). In an organisation the
+> wiring says is in EXECUTE mode, a RENT command (the mode follows the intent at every turn; any
+> other intent is today's rehearsal) has a fourth piece, how it was paid: exactly «μετρητά»,
+> «μετρητοίς» (cash), «τράπεζα», «κατάθεση», «μεταφορά», «έμβασμα» (transfer), «επιταγή» (cheque),
+> case, accents, final sigma and greeklish folded, nothing fuzzy, taken OUT of the text before
+> the name is looked for and before the checks of a command (in every intent of such an
+> organisation); two methods are none; missing, it is asked last, «Μέθοδος πληρωμής:» with three
+> buttons (keys `t` `c` `q`). With every piece there the handler looks at the ledger
+> (`previewPayment`): a quote → the confirmation made of the quote's figures (its label, amount,
+> month, method, date, the balance now and after, the part that covers a previous balance; its
+> last line depends on whether a voice note set or changed a piece), the quote stored whole on
+> the record; a refusal → the ledger's sentence with four correction buttons (the fourth,
+> «Μέθοδος», key `h`); a failed look → the ledger's «ledger» sentence, the same buttons. A
+> correction makes a new look; a confirmation shown again keeps its quote. An EXECUTE dialogue is
+> a record from its first reply on, holding the mode, the method, the spoken flag, a tie's
+> tenants and the quote (a rehearsal's record holds none of them and is written as before), so a
+> restart between any two messages goes on. A yes still ends as a rehearsal's does: the
+> confirming act is the next order (EXEC-1b-B1b). The ledger's refusal sentences (`_botText`)
+> were reworded to the approved texts. After the reviews (FIX-1, FIX-2): what the mode
+> function answers for the organisation (true, or not true: false, absent, a throw) is taken
+> at the dialogue's first message and kept on it and on its record (stored only when true). A
+> message or a press is acted on only when the organisation's answer read AT IT equals the
+> answer the dialogue began with; another answer ends the dialogue as its time limit does
+> (abandoned, buttons removed; nothing validated, nothing looked up), the message then being one
+> with no dialogue. A change undone before any completed message or press leaves no trace;
+> expiry does not read the answer. ONE test says what a method word is: a piece of the
+> text between white spaces that, its separators (`, - – — / ( ) [ ] « » " '`) and its
+> trailing sentence marks (`. ; ? !`) set aside, is one of the seven words; taken, it leaves
+> its sentence marks (a question stays a question); glued to anything inside the piece it is
+> not one and the text stays as it was. A method word in any correction replaces the method,
+> two different ones make it unknown (asked again); «όχι» with a method word is a correction.
+> The spoken flag is set when a value of a piece was taken from a voice note. When the look is
+> refused with a Greek sentence of the payment writer itself («Ο … είναι εκτός της διάρκειας
+> της μίσθωσης, γι' αυτό δεν δέχεται καταβολή.»), the bot shows that sentence (the lead's
+> ruling: it is the app's own and says why); the «ledger» sentence is for a refusal without
+> one, and for a look that failed.
+
 ## What is shipped
 
 | Piece | Where | What it does |

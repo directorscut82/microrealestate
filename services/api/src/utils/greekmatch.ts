@@ -298,6 +298,14 @@ const FILLER_WORDS = [
 const NEGATION_WORDS = ['δεν', 'δε', 'μη', 'μην', 'όχι'];
 const BILL_WORD_PREFIXES = ['λογαριασμ', 'ρευμα', 'δεη', 'ευδαπ', 'νερο', 'νερου', 'τηλεφων', 'ιντερνετ'];
 const BILL_WORDS_LATIN = ['nova', 'deh', 'eydap', 'internet'];
+// How a rent was paid (EXECUTE mode, EXEC-1b): these words EXACTLY (case, accents, final
+// sigma and greeklish folded, nothing fuzzy), so that no name or other word is read as one.
+export type PayMethod = 'cash' | 'transfer' | 'cheque';
+const METHOD_WORDS: { value: PayMethod; forms: string[] }[] = [
+  { value: 'cash', forms: ['μετρητά', 'μετρητοίς'] },
+  { value: 'transfer', forms: ['τράπεζα', 'κατάθεση', 'μεταφορά', 'έμβασμα'] },
+  { value: 'cheque', forms: ['επιταγή'] }
+];
 // The currency words that mark a number as an amount.
 const CURRENCY_WORDS = ['ευρώ', 'euro', 'eur'];
 
@@ -405,6 +413,11 @@ export function intentOfWord(w: Word): Match<MoneyIntent> | null {
   return null;
 }
 
+/** The payment method ONE word names exactly («μετρητά», «metrhta», «ΕΠΙΤΑΓΗ»…), or null. */
+export function methodOfWord(w: Word): PayMethod | null {
+  if (w.digits || w.mixed) return null;
+  return METHOD_WORDS.find((e) => e.forms.some((f) => w.fold === fold(f)))?.value ?? null;
+}
 /** A word of a payment command: never read as a name or a month. */
 export function isCommandWord(w: Word): boolean {
   return !!intentOfWord(w) || COMMAND_WORDS.some((f) => formMatches(w, f));

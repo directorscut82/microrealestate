@@ -44,6 +44,7 @@
  */
 import {
   MoneyIntent,
+  PayMethod,
   Word,
   fold,
   holdsYesNoWord,
@@ -57,6 +58,7 @@ import {
   isQuestion,
   matchIntent,
   matchYesNo,
+  methodOfWord,
   monthOfWord,
   numberWordConfidence,
   parseAmountText,
@@ -65,7 +67,7 @@ import {
   words,
   WRITTEN_NUMBER
 } from '../utils/greekmatch.js';
-import { euro } from '../utils/greektext.js';
+import { euro, monthYear } from '../utils/greektext.js';
 import { orgNow } from '../utils/orgclock.js';
 
 export interface PersonEntry {
@@ -113,6 +115,25 @@ export interface Slots {
   month?: number;
   /** The year of that month: said beside it, else from the organisation's month (yearOfMonth). */
   year?: number;
+  /** How the rent was paid: the fourth piece, EXECUTE mode only. */
+  method?: PayMethod;
+}
+
+/**
+ * The look at the ledger the landlord confirms in EXECUTE mode, stored whole (the ledger
+ * seals it): only the figures the confirmation prints are named here.
+ */
+export interface Quote {
+  tenantId: string;
+  label: string;
+  term: number;
+  amountCents: number;
+  type: string;
+  date: string;
+  beforeCents: number;
+  afterCents: number;
+  attribution: { category: string; lineKey: string; amountCents: number }[];
+  [field: string]: unknown;
 }
 
 export type Phase = 'collecting' | 'confirming' | 'done';
@@ -123,7 +144,7 @@ export interface VoiceSession {
   phase: Phase;
   slots: Slots;
   /** Which slot the last bot message asked for; replies try this first. */
-  asked?: 'person' | 'amount' | 'month' | 'confirm' | 'whatToFix';
+  asked?: 'person' | 'amount' | 'month' | 'method' | 'confirm' | 'whatToFix';
   corrections: number;
   createdAt: number;
   expiresAt: number;
@@ -151,6 +172,20 @@ export interface VoiceSession {
   recorded?: boolean;
   /** The chat the dialogue is held in: a yes or a press counts only there (R5). */
   chatId?: string;
+  /**
+   * 'execute': a rent command of an organisation in EXECUTE mode, confirmed from a look at the
+   * ledger (EXEC-1b). It follows the intent at every turn; absent: a rehearsal.
+   */
+  mode?: 'execute';
+  /** A voice note filled a piece (person, amount, month, method), the same value too; a spoken yes/no does not. */
+  spoken?: boolean;
+  /** The quote the live confirmation shows (EXECUTE mode); a new piece needs a new look. */
+  quote?: Quote;
+  /**
+   * (Y1) The organisation's mode function answered true at the dialogue's first message: fixed
+   * for its life; another answer later ends the dialogue as the time limit does.
+   */
+  executeOrg?: boolean;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
@@ -267,6 +302,8 @@ export interface Reading extends Partial<Slots> {
    * amount, and no negation, question or word of a bill (T2).
    */
   everyday?: 'command' | 'sentence';
+  /** Two different payment methods named (EXECUTE mode): none is taken, it is asked. */
+  methodTie?: boolean;
   /** A typed question («;», «?») or a sentence with «δεν», «δε», «μη», «μην» (W3). */
   refused?: boolean;
 }
@@ -324,6 +361,56 @@ function isYearCandidate(w: Word, now: number): boolean {
   return y >= current - 10 && y <= current + 2;
 }
 
+// The readings of a voice note (Y4): a value taken from one of them was spoken. Kept apart
+// from the reading itself, which the existing suites compare whole.
+const SPOKEN = new WeakSet<Reading>();
+// (Y2) A method word's own separators, set aside before and after it, and the sentence marks
+// that may follow it (they stay in the text: a question stays a question).
+const LEADING = /^[,\-–—/()[\]«»"']*/;
+const TRAILING = /[,\-–—/()[\]«»"'.;?!]*$/;
+
+/**
+ * (Y2) THE ONE TEST of a payment-method word, for commands, corrections, the answer to T1,
+ * the numbered choice and the early check: a piece of the text between white spaces is one
+ * when, its leading and trailing separators and its trailing sentence marks set aside, what
+ * is left is one of the seven words. Anything glued inside the piece («Θήτα—μετρητά»,
+ * «μετρητά€», «350μετρητά») is not. Answers the method and the sentence marks it leaves.
+ */
+function methodOfPiece(piece: string): { method: PayMethod; marks: string } | null {
+  const lead = LEADING.exec(piece)![0].length;
+  const tail = TRAILING.exec(piece.slice(lead))![0];
+  const core = piece.slice(lead, piece.length - tail.length).normalize('NFC');
+  if (!core || !/^[\p{L}\p{M}]+$/u.test(core)) return null;
+  const [w] = words(core);
+  const method = w ? methodOfWord(w) : null;
+  return method ? { method, marks: tail.replace(/[^.;?!]/g, '') } : null;
+}
+
+/** The text without its payment-method words (each leaves its sentence marks), and the methods. */
+export function takeMethods(text: string): { text: string; found: Set<PayMethod> } {
+  const found = new Set<PayMethod>();
+  const out = text
+    .split(/(\s+)/)
+    .map((piece) => {
+      const m = /\S/.test(piece) ? methodOfPiece(piece) : null;
+      if (!m) return piece;
+      found.add(m.method);
+      return m.marks;
+    })
+    .join('');
+  return { text: out, found };
+}
+
+/** The text as the checks of a command read it in EXECUTE mode: without its method words. */
+export function withoutMethods(text: string): string {
+  return takeMethods(text).text;
+}
+
+/** A reply to «Μέθοδος πληρωμής:»: one method word and nothing else, or null. */
+function methodAnswer(text: string): PayMethod | null {
+  const pieces = text.trim().split(/\s+/);
+  return pieces.length === 1 ? methodOfPiece(pieces[0])?.method ?? null : null;
+}
 /**
  * Pull every slot the utterance carries, WORD BY WORD: each word is given to the ONE slot
  * it matches best — a number, a number word, a month, or a tenant's name — so a word can
@@ -335,10 +422,20 @@ export function extractSlots(
   people: PersonEntry[],
   now: number = Date.now(),
   // monthFirst: the bot asked for the month or a correction — a single month form or
-  // number word is then the month, never a tenant (W9)
-  opts: { monthFirst?: boolean } = {}
+  // number word is then the month, never a tenant (W9). methods: the organisation is in
+  // EXECUTE mode: the payment-method words are taken out of the text first (EXEC-1b)
+  opts: { monthFirst?: boolean; methods?: boolean } = {}
 ): Reading {
   const out: Reading = {};
+  if (utt.source === 'voice') SPOKEN.add(out);
+  if (opts.methods) {
+    // before the name is looked for and before the checks of a command: «επιταγή» named
+    // the tenant ΕΠΙΤΑΓΗΣ, and «Θήτα 368 Δεκέμβριος μετρητά» was a sentence (W1)
+    const taken = takeMethods(utt.text);
+    utt = { ...utt, text: taken.text };
+    if (taken.found.size === 1) out.method = [...taken.found][0];
+    if (taken.found.size > 1) out.methodTie = true;
+  }
   const intent = matchIntent(utt.text, utt.source);
   if (intent) {
     out.intent = intent.value;
@@ -653,10 +750,11 @@ export function startsNewCommand(
   session: VoiceSession,
   utt: Utterance,
   people: PersonEntry[],
-  now: number
+  now: number,
+  methods = false
 ): boolean {
   if (!session.asked) return false;
-  const r = extractSlots(utt, people, now);
+  const r = extractSlots(utt, people, now, { methods });
   if (!r.intent || !isCommand(r) || !(r.person || r.candidates) || !(r.amount || r.month)) return false;
   const s = session.slots;
   if ((r.intent ?? 'rentPayment') !== s.intent) return true;
@@ -682,6 +780,25 @@ export function missingSlot(s: Slots): 'person' | 'amount' | 'month' | null {
   return null;
 }
 
+/** The piece to ask next: the trio, then (EXECUTE mode) how it was paid, asked last. */
+function missingPiece(session: VoiceSession): 'person' | 'amount' | 'month' | 'method' | null {
+  return missingSlot(session.slots) ?? (session.mode === 'execute' && !session.slots.method ? 'method' : null);
+}
+
+/**
+ * Inside an organisation whose answer is EXECUTE (fixed for the dialogue's life: Y1), the mode
+ * follows the intent at every turn: a rent command is EXECUTE, anything else a rehearsal.
+ * Leaving it drops the quote and the method (a rehearsal's record holds neither); entering it
+ * asks the method if missing, then looks.
+ */
+export function syncMode(session: VoiceSession, execute: boolean): void {
+  const mode = execute && session.slots.intent === 'rentPayment' ? 'execute' : undefined;
+  if (session.mode === mode) return;
+  session.mode = mode;
+  session.quote = undefined;
+  if (!mode) delete session.slots.method;
+}
+
 // ── the transition function — pure, fully unit-testable ─────────────────────
 
 export interface Reply {
@@ -694,9 +811,11 @@ export interface Reply {
   /** For voice replies: which recognizer mode the NEXT audio should use. */
   expectMode?: 'amount' | 'yesno' | 'month' | 'command';
   /** The buttons the message carries: the confirmation's, or the correction's (E). */
-  keyboard?: 'confirm' | 'fix';
+  keyboard?: 'confirm' | 'fix' | 'fixExecute' | 'method';
   /** The text to send when Telegram refuses the keyboard (A3): the confirmation's old sentence. */
   plain?: string;
+  /** EXECUTE mode: the confirmation is made by the handler, from a look at the ledger. */
+  preview?: true;
 }
 
 /** The buttons' labels and the key each press carries (`vc:<nonce>:<key>`). */
@@ -709,6 +828,18 @@ export const BUTTONS = {
     ['Όνομα', 'p'],
     ['Ποσό', 'a'],
     ['Μήνας', 'm']
+  ],
+  // EXECUTE mode: the correction's fourth button, and the method's question
+  fixExecute: [
+    ['Όνομα', 'p'],
+    ['Ποσό', 'a'],
+    ['Μήνας', 'm'],
+    ['Μέθοδος', 'h']
+  ],
+  method: [
+    ['Μεταφορά', 't'],
+    ['Μετρητά', 'c'],
+    ['Επιταγή', 'q']
   ]
 } as const;
 
@@ -760,8 +891,119 @@ const WHAT_TO_FIX: Reply = {
   keyboard: 'fix'
 };
 
-function askFor(slot: 'person' | 'amount' | 'month', candidates?: PersonEntry[]): Reply {
+const WHAT_TO_FIX_EXECUTE: Reply = {
+  say: 'Τι να διορθώσω; Στείλτε το σωστό στοιχείο: όνομα, ποσό, μήνα ή μέθοδο πληρωμής (γραπτά ή φωνητικά).',
+  asked: 'whatToFix',
+  expectMode: 'command',
+  keyboard: 'fixExecute'
+};
+
+const whatToFix = (session: VoiceSession): Reply => ({
+  ...(session.mode === 'execute' ? WHAT_TO_FIX_EXECUTE : WHAT_TO_FIX)
+});
+
+/** The re-ask when a correction changes nothing; in EXECUTE mode it names the method too (X6). */
+const notUnderstood = (session: VoiceSession): string =>
+  session.mode === 'execute'
+    ? 'Δεν το κατάλαβα. Γράψτε ή πείτε το σωστό όνομα, ποσό, μήνα ή μέθοδο πληρωμής.'
+    : 'Δεν το κατάλαβα. Γράψτε ή πείτε το σωστό όνομα, ποσό ή μήνα.';
+
+/** The method each of its buttons gives, and the word the confirmation prints for it. */
+const METHOD_OF_KEY: Record<'t' | 'c' | 'q', PayMethod> = { t: 'transfer', c: 'cash', q: 'cheque' };
+const METHOD_LABEL: Record<PayMethod, string> = { transfer: 'μεταφορά', cash: 'μετρητά', cheque: 'επιταγή' };
+
+/**
+ * The confirmation once every piece is there. A rehearsal's is today's. In EXECUTE mode the
+ * handler makes it from a look at the ledger: a NEW look after a piece was given (`again`
+ * false: the quote of the old pieces is dropped), the same quote when it is only shown again.
+ */
+function confirmOf(session: VoiceSession, again = false): Reply {
+  if (session.mode !== 'execute') return confirmReply(session.slots);
+  if (!again) session.quote = undefined;
+  return { say: '', asked: 'confirm', expectMode: 'yesno', keyboard: 'confirm', preview: true };
+}
+
+/** What the look at the ledger is asked: the pieces, as the ledger takes them. */
+export function paymentOf(s: Slots): { tenantId: string; term: number; amountCents: number; type: string } {
+  return {
+    tenantId: s.person!.id,
+    term: Number(`${s.year}${String(s.month).padStart(2, '0')}0100`),
+    amountCents: Math.round(s.amount!.value * 100),
+    type: s.method!
+  };
+}
+
+function balanceText(cents: number, after: boolean): string {
+  if (after) {
+    if (cents < 0) return `Μετά την καταβολή: χρεωστικό υπόλοιπο ${euro(-cents / 100)}`;
+    if (cents > 0) return `Μετά την καταβολή: πιστωτικό υπόλοιπο ${euro(cents / 100)}`;
+    return `Μετά την καταβολή: υπόλοιπο ${euro(0)}`;
+  }
+  if (cents < 0) return `Χρεωστικό υπόλοιπο τώρα: ${euro(-cents / 100)}`;
+  if (cents > 0) return `Πιστωτικό υπόλοιπο τώρα: ${euro(cents / 100)}`;
+  return `Υπόλοιπο τώρα: ${euro(0)}`;
+}
+
+function quoteText(session: VoiceSession, buttons: boolean): string {
+  // every figure from the quote; the ledger's balance is paid minus owed (below 0: owed)
+  const q = session.quote!;
+  const previous = q.attribution
+    .filter((a) => a.category === 'previousBalance')
+    .reduce((sum, a) => sum + a.amountCents, 0);
+  return [
+    'Επιβεβαιώστε την καταβολή ενοικίου:',
+    q.label,
+    `${euro(q.amountCents / 100)} · ${monthYear(q.term)} · ${METHOD_LABEL[q.type as PayMethod] ?? q.type}`,
+    `Ημερομηνία καταβολής: ${q.date}`,
+    balanceText(q.beforeCents, false),
+    balanceText(q.afterCents, true),
+    ...(previous > 0 ? [`Από αυτά, ${euro(previous / 100)} καλύπτουν προηγούμενο υπόλοιπο.`] : []),
+    !buttons
+      ? 'Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά).'
+      : session.spoken
+        ? 'Θα καταχωρηθεί στα Ενοίκια μόλις πατήσετε «Ναι». Για διόρθωση πατήστε «Όχι».'
+        : 'Θα καταχωρηθεί στα Ενοίκια. Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά.'
+  ].join('\n');
+}
+
+/** The EXECUTE-mode confirmation of the session's quote (T2). */
+export function quoteConfirm(session: VoiceSession): Reply {
+  return {
+    say: quoteText(session, true),
+    plain: quoteText(session, false),
+    asked: 'confirm',
+    expectMode: 'yesno',
+    keyboard: 'confirm'
+  };
+}
+
+/** The answer when the look at the ledger itself failed (the ledger's own «ledger» sentence). */
+export const LEDGER_REFUSED = 'Η εφαρμογή δεν δέχεται αυτή την καταβολή από το bot. Καταχωρήστε την στην εφαρμογή.';
+
+/** The ledger refused the pieces: its sentence, and the dialogue waits for a correction. */
+export function refusedReply(session: VoiceSession, text: string): Reply {
+  session.quote = undefined;
+  session.asked = 'whatToFix';
+  return { say: text, asked: 'whatToFix', expectMode: 'command', keyboard: 'fixExecute' };
+}
+
+/** The next question, or the confirmation when every piece is there. */
+function proceed(session: VoiceSession): Reply {
+  const miss = missingPiece(session);
+  if (miss) {
+    session.asked = miss;
+    session.phase = 'collecting';
+    return askFor(miss, session.candidates);
+  }
+  session.asked = 'confirm';
+  session.phase = 'confirming';
+  return confirmOf(session);
+}
+
+function askFor(slot: 'person' | 'amount' | 'month' | 'method', candidates?: PersonEntry[]): Reply {
   switch (slot) {
+    case 'method':
+      return { say: 'Μέθοδος πληρωμής:', asked: 'method', expectMode: 'command', keyboard: 'method' };
     case 'person':
       return {
         // After a tie the question lists the tenants, numbered, one per line: «1» picks.
@@ -789,11 +1031,19 @@ function askFor(slot: 'person' | 'amount' | 'month', candidates?: PersonEntry[])
 }
 
 /** Fill a slot from a reading: a month always with its year, a person ends a tie. */
-function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month', found: Reading): void {
+function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month' | 'method', found: Reading): void {
+  // (Y4) only when a value was TAKEN from the voice note: two methods take none
+  if (SPOKEN.has(found) && (slot !== 'method' || !!found.method)) session.spoken = true;
   if (slot === 'person') {
     session.slots.person = found.person;
     session.candidates = undefined;
   } else if (slot === 'amount') session.slots.amount = found.amount;
+  else if (slot === 'method') {
+    // (X4) two different methods in a correction: the method is no longer known, it is asked
+    if (found.methodTie) delete session.slots.method;
+    else session.slots.method = found.method;
+    session.quote = undefined;
+  }
   else {
     session.slots.month = found.month;
     session.slots.year = found.year;
@@ -821,34 +1071,47 @@ export function confirmAnswer(
   session: VoiceSession,
   utt: Utterance,
   people: PersonEntry[],
-  now: number
+  now: number,
+  methods = false
 ): 'yes' | 'no' | 'unclear' | null {
+  // (Y3) in EXECUTE mode a message that begins with a no-word and carries a method word is a
+  // correction («όχι, επιταγή», «όχι 400 επιταγή»), not a plain «όχι»
+  const corrects = () =>
+    methods && holdsYesNoWord(utt.text.trim().split(/\s+/)[0] || '', 'no') && takeMethods(utt.text).found.size > 0;
   if (utt.voiceYesNo !== undefined) {
     const heard = utt.voiceYesNo.accept ? utt.voiceYesNo.value : null;
+    if (heard === 'no' && corrects()) return null;
     if (heard !== 'yes') return heard;
   } else {
     // (FIX-4) matchYesNo reads the whole text (transliterated), the words are read one by one:
     // either one taking it for a yes is enough to go on, and neither one's yes is returned as it
     // is: 'yes' comes only from the plain test below
     const yn = matchYesNo(utt.text);
-    if (yn === 'no') return 'no';
+    if (yn === 'no') return corrects() ? null : 'no';
     if (yn !== 'yes' && !holdsYesNoWord(utt.text, 'yes')) return null;
   }
   if (holdsYesNoWord(utt.text, 'no')) return 'unclear';
   if (isPlainYes(utt.text)) return 'yes';
-  return differsFromConfirmation(session, utt, people, now) ? null : 'unclear';
+  return differsFromConfirmation(session, utt, people, now, methods) ? null : 'unclear';
 }
 
-/** (D2) Does the answer name a piece other than the confirmation shows (intent, tenant, amount, month, year)? */
-function differsFromConfirmation(session: VoiceSession, utt: Utterance, people: PersonEntry[], now: number): boolean {
-  const found = extractSlots(utt, people, now, { monthFirst: true });
+/** (D2) Does the answer name a piece other than the confirmation shows (intent, tenant, amount, month, year, method)? */
+function differsFromConfirmation(
+  session: VoiceSession,
+  utt: Utterance,
+  people: PersonEntry[],
+  now: number,
+  methods: boolean
+): boolean {
+  const found = extractSlots(utt, people, now, { monthFirst: true, methods });
   const s = session.slots;
   return (
     (!!found.intent && found.intent !== s.intent) ||
     (!!found.person && found.person.id !== s.person?.id) ||
     (!!found.candidates && !found.candidates.some((c) => c.id === s.person?.id)) ||
     (!!found.amount && found.amount.value !== s.amount?.value) ||
-    (!!found.month && (found.month !== s.month || found.year !== s.year))
+    (!!found.month && (found.month !== s.month || found.year !== s.year)) ||
+    (session.mode === 'execute' && ((!!found.method && found.method !== s.method) || !!found.methodTie))
   );
 }
 
@@ -859,16 +1122,21 @@ function differsFromConfirmation(session: VoiceSession, utt: Utterance, people: 
 export function confirmAgain(session: VoiceSession, utt: Utterance, now: number): Reply {
   session.transcript.push({ text: utt.text, source: utt.source });
   session.expiresAt = now + TTL_MS;
-  return confirmReply(session.slots);
+  return confirmOf(session, true);
 }
 
 /**
  * A press on a button of the dialogue, already accepted (bound to its message, B2): «Ναι»
- * validates, «Όχι» asks what to fix, «Όνομα» / «Ποσό» / «Μήνας» ask that piece's own question,
- * so the next voice note is read in that piece's mode (E, V13). A press carries no time of its
- * own: `now` is when it is handled.
+ * validates, «Όχι» asks what to fix, «Όνομα» / «Ποσό» / «Μήνας» / «Μέθοδος» ask that piece's own
+ * question, so the next voice note is read in that piece's mode (E, V13); «Μεταφορά» /
+ * «Μετρητά» / «Επιταγή» give the method. A press carries no time of its own: `now` is when it
+ * is handled.
  */
-export function press(session: VoiceSession, key: 'y' | 'n' | 'p' | 'a' | 'm', now: number): Reply {
+export function press(
+  session: VoiceSession,
+  key: 'y' | 'n' | 'p' | 'a' | 'm' | 'h' | 't' | 'c' | 'q',
+  now: number
+): Reply {
   session.expiresAt = now + TTL_MS;
   if (key === 'y') {
     session.phase = 'done';
@@ -878,9 +1146,14 @@ export function press(session: VoiceSession, key: 'y' | 'n' | 'p' | 'a' | 'm', n
   if (key === 'n') {
     session.corrections++;
     session.asked = 'whatToFix';
-    return { ...WHAT_TO_FIX };
+    if (session.mode === 'execute') session.quote = undefined;
+    return whatToFix(session);
   }
-  const slot = key === 'p' ? 'person' : key === 'a' ? 'amount' : 'month';
+  if (key === 't' || key === 'c' || key === 'q') {
+    session.slots.method = METHOD_OF_KEY[key];
+    return proceed(session);
+  }
+  const slot = key === 'p' ? 'person' : key === 'a' ? 'amount' : key === 'm' ? 'month' : 'method';
   session.asked = slot;
   session.phase = 'collecting';
   return askFor(slot);
@@ -898,6 +1171,10 @@ export function sessionFromRecord(row: any): VoiceSession | null {
   if (has(vc.amount)) slots.amount = { value: vc.amount, source: vc.amountSource };
   if (has(vc.month)) slots.month = vc.month;
   if (has(vc.year)) slots.year = vc.year;
+  // the pieces and the state of EXECUTE mode: read from an EXECUTE record only (a rehearsal's
+  // holds none, and its restart stays as it was)
+  const execute = vc.mode === 'execute';
+  if (execute && vc.method) slots.method = vc.method;
   return {
     id: vc.dialogueId,
     realmId: String(row.realmId),
@@ -929,6 +1206,20 @@ export function sessionFromRecord(row: any): VoiceSession | null {
     ...(has(vc.confirmationMessageId) ? { confirmationMessageId: vc.confirmationMessageId } : {}),
     ...(has(vc.confirmationDelivered) ? { confirmationDelivered: vc.confirmationDelivered } : {}),
     ...(has(vc.chatId) ? { chatId: String(vc.chatId) } : {}),
+    // (Y1) the organisation's answer the dialogue began with, stored only when true; a record
+    // with an EXECUTE mode was begun in such an organisation too
+    ...(vc.executeOrg === true || execute ? { executeOrg: true } : {}),
+    ...(vc.spoken ? { spoken: true } : {}),
+    ...(execute
+      ? {
+          mode: 'execute' as const,
+          ...(vc.quote ? { quote: vc.quote } : {}),
+          ...(vc.candidates?.length
+            ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              { candidates: vc.candidates.map((c: any) => ({ id: c.id, name: c.name })) }
+            : {})
+        }
+      : {}),
     recorded: true
   };
 }
@@ -945,20 +1236,24 @@ export function advance(
   // reading Date.now() here instead mixed wall-clock into a session whose TTL is
   // set from the injected clock, so the sweep (also injected-clock) could never
   // see the row as expired. Defaults to real time for production callers.
-  now: number = Date.now()
+  now: number = Date.now(),
+  // The organisation is in EXECUTE mode (its handler's wiring says so): its rent commands
+  // are EXECUTE (syncMode), and in all its commands a payment-method word is taken out.
+  execute = false
 ): Reply {
   session.transcript.push({ text: utt.text, source: utt.source });
   session.expiresAt = now + TTL_MS;
+  syncMode(session, execute);
 
   // ── pass 1: the slot we explicitly asked for ──────────────────────────────
   if (session.asked === 'confirm') {
-    const yn = confirmAnswer(session, utt, people, now);
+    const yn = confirmAnswer(session, utt, people, now, execute);
     // A spoken yes with a number its yes/no mode does not read: two readings, nothing taken.
-    if (yn === 'unclear') return confirmReply(session.slots);
+    if (yn === 'unclear') return confirmOf(session, true);
     // (Z4) A «ναι» to a confirmation Telegram did not accept validates nothing: the landlord
     // never saw those values. The confirmation is sent again.
     if (yn === 'yes' && session.confirmationDelivered === false) {
-      return confirmReply(session.slots);
+      return confirmOf(session, true);
     }
     if (yn === 'yes') {
       session.phase = 'done';
@@ -971,25 +1266,36 @@ export function advance(
     if (yn === 'no') {
       session.corrections++;
       session.asked = 'whatToFix';
-      return { ...WHAT_TO_FIX };
+      if (session.mode === 'execute') session.quote = undefined;
+      return whatToFix(session);
     }
     // Not a clean ναι/όχι: maybe they sent a correction directly («ναι αλλά 350» is one, D2).
     // Fall through to the any-slot pass rather than punishing the shortcut.
   }
 
+  // (EXEC-1b) «Μέθοδος πληρωμής:» is answered by one of the exact words; anything else asks again
+  // (a new command was already taken apart by the handler)
+  if (session.asked === 'method') {
+    if (session.mode !== 'execute') return proceed(session);
+    const method = methodAnswer(utt.text);
+    if (!method) return askFor('method');
+    if (utt.source === 'voice') session.spoken = true;
+    fill(session, 'method', { method });
+    return proceed(session);
+  }
   // (W4) A typed message with a payment word that is NOT a command («Πληρωμή λογαριασμού
   // Θήτα 419 ευρώ Μάιος») fills and changes nothing: the bot repeats what it waits for.
   if (session.asked && utt.source === 'text') {
-    const probe = extractSlots(utt, people, now);
+    const probe = extractSlots(utt, people, now, { methods: execute });
     // any payment word, not the single intent: «ενοίκιο κοινόχρηστα …» names two (Z5)
     const paymentWord = !!probe.intent || words(utt.text).some((w) => !!intentOfWord(w));
     if (paymentWord && !isCommand(probe)) {
       if (session.asked === 'confirm') {
-        return confirmReply(session.slots);
+        return confirmOf(session, true);
       }
       if (session.asked === 'whatToFix') {
         return {
-          say: 'Δεν το κατάλαβα. Γράψτε ή πείτε το σωστό όνομα, ποσό ή μήνα.',
+          say: notUnderstood(session),
           asked: 'whatToFix',
           expectMode: 'command'
         };
@@ -999,7 +1305,7 @@ export function advance(
   }
 
   if (session.asked === 'whatToFix' || session.asked === 'confirm') {
-    const found = extractSlots(utt, people, now, { monthFirst: true });
+    const found = extractSlots(utt, people, now, { monthFirst: true, methods: execute });
     // A direct correction replaces exactly the slots the message carries — and a word
     // fills ONE slot (extractSlots), so «Ιούλιος» changes the month and never the tenant.
     let changed = false;
@@ -1008,7 +1314,7 @@ export function advance(
       changed = true;
     }
     if (found.amount) {
-      session.slots.amount = found.amount;
+      fill(session, 'amount', found);
       changed = true;
     }
     if (found.month) {
@@ -1017,21 +1323,27 @@ export function advance(
     }
     if (found.intent && found.intent !== session.slots.intent) {
       session.slots.intent = found.intent;
+      syncMode(session, execute);
+      changed = true;
+    }
+    // (X4) a method word in any correction replaces the method; two different ones: asked
+    if ((found.method || found.methodTie) && session.mode === 'execute') {
+      fill(session, 'method', found);
       changed = true;
     }
     if (changed) {
-      const miss = missingSlot(session.slots);
+      const miss = missingPiece(session);
       if (miss) {
         session.asked = miss;
         return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return confirmReply(session.slots);
+      return confirmOf(session);
     }
     session.asked = session.asked === 'confirm' ? 'confirm' : 'whatToFix';
     return {
-      say: 'Δεν το κατάλαβα. Γράψτε ή πείτε το σωστό όνομα, ποσό ή μήνα.',
+      say: notUnderstood(session),
       asked: session.asked,
       expectMode: 'command'
     };
@@ -1043,23 +1355,29 @@ export function advance(
     // (W6) A message of numbers only, written any way («1,00», «1 €»), is a choice or
     // nothing: plain digits inside the list pick, any other asks again.
     const numbersOnly = /^(€\s*)?\d[\d\s.,]*\s*(€|ευρώ|ευρω|euro)?$/i;
-    if (session.asked === 'person' && session.candidates?.length && utt.source === 'text' && numbersOnly.test(utt.text.trim())) {
-      const pick = utt.text.trim().match(/^(\d+)\.?$/);
+    // (X3) in EXECUTE mode the choice is read without its method words: «2 μετρητά»
+    const taken = execute ? takeMethods(utt.text) : null;
+    const choice = (taken ? taken.text : utt.text).trim();
+    if (session.asked === 'person' && session.candidates?.length && utt.source === 'text' && numbersOnly.test(choice)) {
+      const pick = choice.match(/^(\d+)\.?$/);
       {
         const chosen = pick ? session.candidates[Number(pick[1]) - 1] : undefined;
         if (!chosen) return askFor('person', session.candidates);
         fill(session, 'person', { person: { id: chosen.id, name: chosen.name, confidence: 1 } });
-        const miss = missingSlot(session.slots);
+        if (taken?.found.size && session.mode === 'execute') {
+          fill(session, 'method', taken.found.size === 1 ? { method: [...taken.found][0] } : { methodTie: true });
+        }
+        const miss = missingPiece(session);
         if (miss) {
           session.asked = miss;
           return askFor(miss);
         }
         session.asked = 'confirm';
         session.phase = 'confirming';
-        return confirmReply(session.slots);
+        return confirmOf(session);
       }
     }
-    const found = extractSlots(utt, people, now, { monthFirst: session.asked === 'month' });
+    const found = extractSlots(utt, people, now, { monthFirst: session.asked === 'month', methods: execute });
     if (found.candidates && !session.slots.person) session.candidates = found.candidates;
     const wanted = session.asked;
     const got =
@@ -1075,17 +1393,19 @@ export function advance(
       if (wanted !== 'person' && found.person && !session.slots.person)
         fill(session, 'person', found);
       if (wanted !== 'amount' && found.amount && !session.slots.amount)
-        session.slots.amount = found.amount;
+        fill(session, 'amount', found);
       if (wanted !== 'month' && found.month && !session.slots.month)
         fill(session, 'month', found);
-      const miss = missingSlot(session.slots);
+      // (X4) the method is replaced, not only filled: a correction's method counts
+      if ((found.method || found.methodTie) && session.mode === 'execute') fill(session, 'method', found);
+      const miss = missingPiece(session);
       if (miss) {
         session.asked = miss;
         return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return confirmReply(session.slots);
+      return confirmOf(session);
     }
     // The asked slot did not resolve — maybe they answered something else.
     // Same fill-if-empty rule as the pass-2 bonus, same demonstrated hazard.
@@ -1095,22 +1415,26 @@ export function advance(
       absorbed = true;
     }
     if (found.amount && !session.slots.amount) {
-      session.slots.amount = found.amount;
+      fill(session, 'amount', found);
       absorbed = true;
     }
     if (found.month && !session.slots.month) {
       fill(session, 'month', found);
       absorbed = true;
     }
+    if ((found.method || found.methodTie) && session.mode === 'execute') {
+      fill(session, 'method', found);
+      absorbed = true;
+    }
     if (absorbed) {
-      const miss = missingSlot(session.slots);
+      const miss = missingPiece(session);
       if (miss) {
         session.asked = miss;
         return askFor(miss, session.candidates);
       }
       session.asked = 'confirm';
       session.phase = 'confirming';
-      return confirmReply(session.slots);
+      return confirmOf(session);
     }
     // Nothing resolved: honest re-ask of the same slot, with the voice-refusal
     // reason surfaced when there is one (e.g. possibly_truncated → "again").
@@ -1125,7 +1449,7 @@ export function advance(
   }
 
   // ── first message of the dialogue (or a fresh command mid-flight) ─────────
-  const found = extractSlots(utt, people, now);
+  const found = extractSlots(utt, people, now, { methods: execute });
   // Only a COMMAND opens a dialogue: a phrase, a payment word with another slot, or the
   // bare «Χ 300 Αύγουστος». A lone payment word in a sentence is conversation — «το
   // ενοίκιο του μαγαζιού είναι ακριβό φέτος» opened a dialogue that then swallowed every
@@ -1142,16 +1466,18 @@ export function advance(
   }
   // The bare form names no payment: it is the everyday rent one.
   session.slots.intent = found.intent ?? 'rentPayment';
+  syncMode(session, execute);
   if (found.person) fill(session, 'person', found);
-  if (found.amount) session.slots.amount = found.amount;
+  if (found.amount) fill(session, 'amount', found);
   if (found.month) fill(session, 'month', found);
   if (found.candidates) session.candidates = found.candidates;
-  const miss = missingSlot(session.slots);
+  if (found.method && session.mode === 'execute') fill(session, 'method', found);
+  const miss = missingPiece(session);
   if (miss) {
     session.asked = miss;
     return askFor(miss, session.candidates);
   }
   session.asked = 'confirm';
   session.phase = 'confirming';
-  return confirmReply(session.slots);
+  return confirmOf(session);
 }
