@@ -368,7 +368,9 @@ beforeAll(async () => {
     };
   });
   // THE PROBE WIRING: the scanner's own voice wiring, as it is, handed to the dialogue; with
-  // PROBE.on the organisation is in EXECUTE mode and the look at the ledger is a stand-in
+  // PROBE.on the organisation is in EXECUTE mode and the look at the ledger is a stand-in.
+  // (EXEC-1b-B1b) This suite pins the dialogue UP TO the confirmation: the probe hands it no
+  // execution engine, so a yes ends as it did in B1a; the act is voiceDialogueAct.test.js's.
   realHandler = await import('../jobs/voicecommandhandler.js');
   jest.unstable_mockModule('../jobs/voicecommandhandler.js', () => ({
     ...realHandler,
@@ -377,7 +379,17 @@ beforeAll(async () => {
       return realHandler.handleVoiceCommand(
         realm,
         input,
-        PROBE.on ? { ...deps, executeMode: (realmId) => PROBE.execute(realmId), previewPayment: preview } : deps
+        PROBE.on
+          ? {
+              ...deps,
+              executeMode: (realmId) => PROBE.execute(realmId),
+              previewPayment: preview,
+              claim: undefined,
+              run: undefined,
+              tell: undefined,
+              executedCommand: undefined
+            }
+          : deps
       );
     }
   }));
@@ -597,13 +609,16 @@ const REHEARSAL_KEYS = [
 // ── 9. NOT REACHABLE: the scanner hands neither the mode nor the look ────────
 
 describe('must-hold 9: with the scanner\'s real wiring nothing changes', () => {
-  it('the dialogue is handed the eleven keys: no executeMode, no previewPayment', async () => {
+  // (EXEC-1b-B1b, on purpose) the scanner hands the mode, the look and the engine; B1a: the eleven
+  it('the dialogue is handed the eleven keys and those of EXECUTE mode; without the switch the mode is off', async () => {
     const c = chat();
     await c.say('ενοίκιο Θήτα 350 Δεκέμβριος μετρητά');
     expect(PROBE.keys).toEqual([
       'now', 'newId', 'downloadFileById', 'recognize', 'peopleForRealm', 'sendReply',
-      'saveSample', 'sampleExists', 'removeButtons', 'answerPress', 'pendingSession'
+      'saveSample', 'sampleExists', 'removeButtons', 'answerPress', 'pendingSession',
+      'executeMode', 'previewPayment', 'claim', 'run', 'tell', 'executedCommand'
     ]);
+    expect(record().voiceCommand.mode).toBeUndefined();
   });
 
   it('a rent command with «μετρητά» is today\'s rehearsal, word for word (the released answers)', async () => {
@@ -850,7 +865,10 @@ describe('must-hold 4: T2, every line from the quote', () => {
     const c = chat();
     expect(sent(await c.say('ενοίκιο Θήτα 350 Δεκέμβριος μετρητά'))).toEqual([T2_OF('350,00', 'μετρητά', { last: LAST_PLAIN })]);
     expect(record().voiceCommand).toMatchObject({ confirmationDelivered: true, asked: 'confirm' });
-    expect(record().voiceCommand.nonce).toBeUndefined();
+    // (EXEC-1b-B1b, C) the record names THIS confirmation by its nonce, buttons or not; that they
+    // were refused is its own fact (B1a: no nonce)
+    expect(record().voiceCommand.nonce).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(record().voiceCommand.buttonsDelivered).toBe(false);
   });
   it('a yes still ends as a rehearsal does', async () => {
     PROBE.on = true;
@@ -1125,10 +1143,12 @@ describe('must-hold 8: another intent in an EXECUTE organisation is today\'s reh
     expect(Object.keys(record().voiceCommand)).toEqual(REHEARSAL_KEYS);
     await tapLabel(c, 'Όχι');
     expect(Object.keys(record().voiceCommand)).toEqual(REHEARSAL_KEYS);
-    // and an EXECUTE record adds exactly the five fields of the mode
+    // and an EXECUTE record adds exactly the fields of the mode (EXEC-1b-B1b: `buttonsDelivered`)
     PROBE.on = true;
     await c.say('ενοίκιο Θήτα 360 Δεκέμβριος μετρητά');
-    expect(Object.keys(record().voiceCommand)).toEqual([...REHEARSAL_KEYS, 'executeOrg', 'spoken', 'mode', 'method', 'candidates', 'quote']);
+    expect(Object.keys(record().voiceCommand)).toEqual([
+      ...REHEARSAL_KEYS, 'executeOrg', 'spoken', 'mode', 'method', 'candidates', 'buttonsDelivered', 'quote'
+    ]);
   });
 });
 

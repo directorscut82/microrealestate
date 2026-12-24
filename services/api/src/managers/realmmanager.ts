@@ -443,6 +443,11 @@ export async function update(req: Req, res: Res) {
       );
     }
   }
+  // (EXEC-1b-B1b) the bot's switch for recording rent payments: a boolean or not sent (kept)
+  const recordRentPayments = req.body.thirdParties?.telegram?.recordRentPayments;
+  if (recordRentPayments !== undefined && typeof recordRentPayments !== 'boolean') {
+    throw new ServiceError('thirdParties.telegram.recordRentPayments must be a boolean', 422);
+  }
 
   const smtpPasswordUpdated = !!req.body.thirdParties?.smtp?.passwordUpdated;
   const mailgunApiKeyUpdated = !!req.body.thirdParties?.mailgun?.apiKeyUpdated;

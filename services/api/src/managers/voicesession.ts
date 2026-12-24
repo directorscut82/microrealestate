@@ -186,6 +186,12 @@ export interface VoiceSession {
    * for its life; another answer later ends the dialogue as the time limit does.
    */
   executeOrg?: boolean;
+  /**
+   * (EXEC-1b-B1b, EXECUTE mode) Whether Telegram accepted the buttons of the last message that
+   * carried them. In EXECUTE mode `nonce` names that message's confirmation even when its
+   * buttons were refused (the act's claim needs it): this says whether they are on screen.
+   */
+  buttonsDelivered?: boolean;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
@@ -811,11 +817,13 @@ export interface Reply {
   /** For voice replies: which recognizer mode the NEXT audio should use. */
   expectMode?: 'amount' | 'yesno' | 'month' | 'command';
   /** The buttons the message carries: the confirmation's, or the correction's (E). */
-  keyboard?: 'confirm' | 'fix' | 'fixExecute' | 'method';
+  keyboard?: 'confirm' | 'confirmSecond' | 'fix' | 'fixExecute' | 'method';
   /** The text to send when Telegram refuses the keyboard (A3): the confirmation's old sentence. */
   plain?: string;
   /** EXECUTE mode: the confirmation is made by the handler, from a look at the ledger. */
   preview?: true;
+  /** (EXEC-1b-B1b) The confirmation shown again because only its button counts: T5 at its end. */
+  hint?: true;
 }
 
 /** The buttons' labels and the key each press carries (`vc:<nonce>:<key>`). */
@@ -840,11 +848,22 @@ export const BUTTONS = {
     ['Μεταφορά', 't'],
     ['Μετρητά', 'c'],
     ['Επιταγή', 'q']
+  ],
+  // EXECUTE mode, a second bot payment of the month within 24 hours (T4): only this button records it
+  confirmSecond: [
+    ['Ναι, και δεύτερη', 'y'],
+    ['Όχι', 'n']
   ]
 } as const;
 
 /** The answer to a press that is not accepted (B2). */
 export const PRESS_REFUSED = 'Η εντολή αυτή δεν είναι πια ενεργή.';
+
+// (EXEC-1b-B1b) The confirming act's sentences (T5, T8, T10).
+export const PRESS_THE_BUTTON = 'Πατήστε το κουμπί για να καταχωρηθεί.';
+export const EXECUTING = 'Η εντολή αυτή εκτελείται.';
+export const BUTTONS_NOT_SENT =
+  "Δεν στάλθηκαν τα κουμπιά επιβεβαίωσης, γι' αυτό η εντολή δεν θα καταχωρηθεί. Στείλτε την ξανά.";
 
 const INTENT_LABEL: Record<MoneyIntent, string> = {
   rentPayment: 'καταβολή ενοικίου',
@@ -944,12 +963,30 @@ function balanceText(cents: number, after: boolean): string {
   return `Υπόλοιπο τώρα: ${euro(0)}`;
 }
 
-function quoteText(session: VoiceSession, buttons: boolean): string {
+/** (T4) The quote's most recent bot payment of the month in the last 24 hours, if any. */
+function lastBotPayment(q: Quote): { amountCents: number; at: string } | null {
+  const recent = (Array.isArray(q.recentReceipts) ? q.recentReceipts : []) as { amountCents: number; at: string }[];
+  return recent.reduce<{ amountCents: number; at: string } | null>(
+    (last, r) => (!last || Date.parse(r.at) > Date.parse(last.at) ? r : last),
+    null
+  );
+}
+
+/**
+ * (EXEC-1b-B1b, D3) Only the button records this confirmation: a piece of the command was
+ * spoken, or the month has a bot payment of the last 24 hours (T4).
+ */
+export function buttonOnly(session: VoiceSession): boolean {
+  return session.mode === 'execute' && (!!session.spoken || (!!session.quote && !!lastBotPayment(session.quote)));
+}
+
+function quoteText(session: VoiceSession, buttons: boolean, hint = false): string {
   // every figure from the quote; the ledger's balance is paid minus owed (below 0: owed)
   const q = session.quote!;
   const previous = q.attribution
     .filter((a) => a.category === 'previousBalance')
     .reduce((sum, a) => sum + a.amountCents, 0);
+  const second = lastBotPayment(q);
   return [
     'Επιβεβαιώστε την καταβολή ενοικίου:',
     q.label,
@@ -958,23 +995,85 @@ function quoteText(session: VoiceSession, buttons: boolean): string {
     balanceText(q.beforeCents, false),
     balanceText(q.afterCents, true),
     ...(previous > 0 ? [`Από αυτά, ${euro(previous / 100)} καλύπτουν προηγούμενο υπόλοιπο.`] : []),
+    // (T4) the organisation's clock
+    ...(second
+      ? [
+          `Προσοχή: το bot κατέγραψε ήδη ${euro(second.amountCents / 100)} για αυτόν τον μήνα στις ` +
+            `${orgNow(new Date(second.at)).format('DD/MM HH:mm')}.`
+        ]
+      : []),
     !buttons
       ? 'Απαντήστε «ναι» ή «όχι» (γραπτά ή φωνητικά).'
-      : session.spoken
-        ? 'Θα καταχωρηθεί στα Ενοίκια μόλις πατήσετε «Ναι». Για διόρθωση πατήστε «Όχι».'
-        : 'Θα καταχωρηθεί στα Ενοίκια. Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά.'
+      : second
+        ? 'Θα καταχωρηθεί δεύτερη καταβολή μόλις πατήσετε «Ναι, και δεύτερη».'
+        : session.spoken
+          ? 'Θα καταχωρηθεί στα Ενοίκια μόλις πατήσετε «Ναι». Για διόρθωση πατήστε «Όχι».'
+          : 'Θα καταχωρηθεί στα Ενοίκια. Πατήστε «Ναι» ή «Όχι», ή απαντήστε γραπτά ή φωνητικά.',
+    ...(buttons && hint ? [PRESS_THE_BUTTON] : [])
   ].join('\n');
 }
 
-/** The EXECUTE-mode confirmation of the session's quote (T2). */
-export function quoteConfirm(session: VoiceSession): Reply {
+/** The EXECUTE-mode confirmation of the session's quote (T2; T4 with a recent bot payment; T5 with `hint`). */
+export function quoteConfirm(session: VoiceSession, hint = false): Reply {
   return {
-    say: quoteText(session, true),
+    say: quoteText(session, true, hint),
     plain: quoteText(session, false),
     asked: 'confirm',
     expectMode: 'yesno',
-    keyboard: 'confirm'
+    keyboard: lastBotPayment(session.quote!) ? 'confirmSecond' : 'confirm',
+    ...(hint ? { hint: true as const } : {})
   };
+}
+
+const methodLabel = (type: unknown): string => METHOD_LABEL[type as PayMethod] ?? String(type ?? '');
+
+/**
+ * (EXEC-1b-B1b, F) What the chat is told of a settled act, from its record: the execution and
+ * the quote (the figures of a payment from its receipt, frozen at the settle).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function outcomeText(record: any): string {
+  const vc = record?.voiceCommand || {};
+  const q: Partial<Quote> = vc.quote || {};
+  const ex = vc.execution || {};
+  const f = ex.figures || q;
+  const paid = `${euro((Number(f.amountCents) || 0) / 100)} · ${monthYear(f.term as number)} · ${methodLabel(f.type)} · ${f.date ?? ''}`;
+  switch (ex.state) {
+    case 'recorded': {
+      const after = Number(f.afterCents) || 0;
+      return [
+        '✓ Καταχωρήθηκε στα Ενοίκια',
+        q.label ?? '',
+        paid,
+        after < 0
+          ? `Χρεωστικό υπόλοιπο μετά την καταβολή: ${euro(-after / 100)}`
+          : after > 0
+            ? `Πιστωτικό υπόλοιπο μετά την καταβολή: ${euro(after / 100)}`
+            : `Υπόλοιπο μετά την καταβολή: ${euro(0)}`
+      ].join('\n');
+    }
+    case 'already':
+      return ['✓ Η καταβολή αυτή έχει ήδη καταχωρηθεί.', q.label ?? '', paid].join('\n');
+    case 'refused':
+      if (ex.code === 'changed') {
+        return '✗ Δεν καταχωρήθηκε: τα στοιχεία άλλαξαν από την επιβεβαίωση. Στείλτε ξανά την εντολή.';
+      }
+      if (ex.code === 'failed') {
+        return '✗ Δεν καταχωρήθηκε: η εφαρμογή δεν μπόρεσε να αποθηκεύσει την καταβολή. Στείλτε ξανά την εντολή.';
+      }
+      // the refusal's own sentence (a refusal without one: the ledger's own)
+      return `✗ Δεν καταχωρήθηκε. ${ex.text || LEDGER_REFUSED}`;
+    default:
+      return unknownText(q);
+  }
+}
+
+/** (T9) An act whose outcome is not known: in the chat and in the bell. */
+export function unknownText(q: Partial<Quote>): string {
+  return (
+    `Δεν επιβεβαιώθηκε αν καταχωρήθηκε η καταβολή: ${q.label ?? ''}, ${euro((Number(q.amountCents) || 0) / 100)}, ` +
+    `${monthYear(q.term as number)}. Ελέγξτε τα Ενοίκια του μήνα.`
+  );
 }
 
 /** The answer when the look at the ledger itself failed (the ledger's own «ledger» sentence). */
@@ -1214,6 +1313,7 @@ export function sessionFromRecord(row: any): VoiceSession | null {
       ? {
           mode: 'execute' as const,
           ...(vc.quote ? { quote: vc.quote } : {}),
+          ...(typeof vc.buttonsDelivered === 'boolean' ? { buttonsDelivered: vc.buttonsDelivered } : {}),
           ...(vc.candidates?.length
             ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
               { candidates: vc.candidates.map((c: any) => ({ id: c.id, name: c.name })) }

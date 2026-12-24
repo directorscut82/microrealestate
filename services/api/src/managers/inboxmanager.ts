@@ -148,7 +148,10 @@ export function _voiceSampleView(rows: any[]): any[] {
       corrections: typeof vc.corrections === 'number' ? vc.corrections : 0,
       outcome: vc.outcome || null,
       // 🎤 vs ⌨️ on the card: the modality of the FIRST message of the dialogue.
-      firstSource: vc.transcript?.[0]?.source || null
+      firstSource: vc.transcript?.[0]?.source || null,
+      // (EXEC-1b-B1b) what the confirming act did (recorded, already, refused, unknown); absent for
+      // a rehearsal: nothing else of the execution or the quote leaves the server
+      ...(vc.execution?.state ? { executionState: vc.execution.state } : {})
     };
   });
 }

@@ -2,7 +2,8 @@
  * Routes a Telegram message into the money-command dialogue when it is one,
  * and returns false when it is not (so the caller falls through to bill/text
  * handling). SHADOW MODE: the terminal state persists a validation sample via
- * the injected `saveSample`; NOTHING here imports or calls a money manager.
+ * the injected `saveSample`; NOTHING here imports a money manager or the execution engine.
+ * In EXECUTE mode (EXEC-1b) the confirming act calls the engine's functions handed in by the wiring.
  *
  * The routing rule (modality-independent, owner requirement):
  *   · an ACTIVE dialogue exists for this realm → the message is its reply,
@@ -20,11 +21,14 @@ import {
   advance,
   activeSession,
   BUTTONS,
+  BUTTONS_NOT_SENT,
+  buttonOnly,
   confirmAgain,
   confirmAnswer,
   couldBeCommand,
   doneRerun,
   endSession,
+  EXECUTING,
   extractSlots,
   isCommand,
   LEDGER_REFUSED,
@@ -105,6 +109,27 @@ export interface VoiceHandlerDeps {
     realmId: string,
     input: { tenantId: string; term: number; amountCents: number; type: string }
   ) => Promise<{ quote: Quote } | { refused: { code: string; text: string } }>;
+  /**
+   * (EXEC-1b-B1b) The execution engine (botexecution.ts), handed in: CLAIM of a command confirmed
+   * in EXECUTE mode by the act that confirmed it, and RUN of the claim (RECORD and SETTLE). Absent:
+   * a yes ends as a rehearsal's does.
+   */
+  claim?: (
+    realmId: string,
+    act: { dialogueId: string; nonce: string; actId: string | number },
+    now: Date
+  ) => Promise<{ state: 'claimed'; attempt: string } | { state: 'busy' | 'done' | 'gone' }>;
+  run?: (realmId: string, dialogueId: string, attempt: string, now: Date) => Promise<{ state: string }>;
+  /** (EXEC-1b-B1b) TELL the settled outcomes not told yet; with a dialogue: its outcome once more. */
+  tell?: (again?: { realmId: string; dialogueId: string }) => Promise<void>;
+  /**
+   * (EXEC-1b-B1b) The EXECUTE command, no longer pending (claimed or settled), whose buttons
+   * carry `nonce`, or that the act `actId` claimed.
+   */
+  executedCommand?: (
+    realmId: string,
+    by: { nonce: string } | { actId: string | number }
+  ) => Promise<{ dialogueId: string; nonce: string; senderId?: number } | null>;
 }
 
 interface Msg {
@@ -195,6 +220,12 @@ export async function handleVoiceCommand(
   // number keys the abandoned row, and its retry must run again.
   const rerun = mustRerun(realm.realmId, msg.message_id);
   if (!rerun && (await deps.sampleExists(realm.realmId, msg.message_id))) {
+    // (EXEC-1b-B1b) the yes that claimed an EXECUTE command, delivered again: the engine says
+    // what it is now (still executing, or its outcome told once more); any other: silence
+    if (deps.executedCommand && deps.claim && deps.run) {
+      const cmd = await deps.executedCommand(realm.realmId, { actId: msg.message_id });
+      if (cmd) return (await act(realm, cmd, { msg }, deps)) ?? true;
+    }
     // (R2) the dialogue's own record holds a turn the memory does not: the memory is a stale
     // copy, dropped; the next message rebuilds from the record
     if (existing && deps.pendingSession && (await deps.pendingSession(realm.realmId))?.id === existing.id) {
@@ -348,10 +379,25 @@ export async function handleVoiceCommand(
       (msg.reply_to_message == null || msg.reply_to_message.message_id === session.confirmationMessageId) &&
       msg.external_reply == null;
     const answer = stage === 'confirm' ? confirmAnswer(session, utt, people, now, execute) : null;
+    // (EXEC-1b-B1b, D) In EXECUTE mode a yes bound to the confirmation is the act, unless only the
+    // button counts (a piece was spoken, or a second bot payment of the month is asked): then the
+    // confirmation is shown again with T5.
+    const onlyButton = session.mode === 'execute' && answer === 'yes' && buttonOnly(session);
+    if (session.mode === 'execute' && answer === 'yes' && bound && !onlyButton && deps.claim && deps.run) {
+      // its act id is its message number, the one after the confirmation's (`bound`): TELL tells a
+      // yes from a press by it; a retry of a claim that did not land meets the pending record again
+      const acted = await act(realm, { dialogueId: session.id, nonce: session.nonce ?? '' }, { msg }, deps);
+      doneRerun(realm.realmId, msg.message_id);
+      if (acted !== null) return acted;
+      // the command is not this act's any more: a yes with no dialogue
+      if (activeSession(realm.realmId, now)?.id === session.id) endSession(realm.realmId);
+      return false;
+    }
     let reply: Reply =
-      (answer === 'yes' || answer === 'no') && !bound
+      ((answer === 'yes' || answer === 'no') && !bound) || onlyButton
         ? confirmAgain(session, utt, now)
         : advance(session, utt, people, now, execute);
+    if (onlyButton) reply = { ...reply, hint: true };
     reply = await look(realm, session, reply, deps);
 
     if (reply.outcome) {
@@ -443,9 +489,10 @@ async function abandon(
     stored = await deps.saveSample(s);
   } catch (err) {
     // (Z1) the record was not written: nothing of the ending stays in memory, the dialogue
-    // is dropped as after any failed save, and the retry rebuilds it from its record
+    // is dropped as after any failed save, and the retry rebuilds it from its record. (B1b, I)
+    // A dialogue with no record yet is only in memory: it stays there as it was.
     s.outcome = undefined;
-    if (activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
+    if (s.recorded && activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
     throw err;
   }
   if (activeSession(realm.realmId, s.expiresAt)?.id === s.id) endSession(realm.realmId);
@@ -485,7 +532,10 @@ async function retireButtons(
 ): Promise<void> {
   const messageId = s.confirmationMessageId;
   const chat = chatId ?? s.chatId ?? realm.adminChatId;
-  if (s.nonce && messageId != null && chat != null) await deps.removeButtons?.(realm.botToken, chat, messageId);
+  // (B1b) an EXECUTE confirmation keeps its nonce when its buttons were refused: none to remove
+  if (s.nonce && s.buttonsDelivered !== false && messageId != null && chat != null) {
+    await deps.removeButtons?.(realm.botToken, chat, messageId);
+  }
   s.nonce = undefined;
 }
 
@@ -511,15 +561,26 @@ async function deliver(
   let sent = await deps.sendReply(realm.botToken, chatId, reply.say, buttons);
   let carried = !!buttons;
   if (sent == null && buttons) {
+    // (B1b, D3) the confirmation shown again because only its button counts is nothing without
+    // it: the dialogue ends (T10)
+    if (reply.hint) {
+      await abandon(realm, session, deps);
+      await deps.sendReply(realm.botToken, chatId, BUTTONS_NOT_SENT);
+      return;
+    }
     sent = await deps.sendReply(realm.botToken, chatId, reply.plain ?? reply.say);
     carried = false;
   }
   if (reply.keyboard && sent != null) {
     session.confirmationMessageId = sent;
-    session.nonce = carried ? nonce : undefined;
+    // (B1b) in EXECUTE mode the nonce names THIS confirmation whether or not its buttons came
+    // (the act's claim takes it); that they came is its own fact
+    session.nonce = carried || session.mode === 'execute' ? nonce : undefined;
+    if (session.mode === 'execute') session.buttonsDelivered = carried;
+    else delete session.buttonsDelivered;
   }
   // Whether Telegram accepted a confirmation decides whether a «ναι» may validate it (Z4, D1).
-  if (reply.keyboard === 'confirm') {
+  if (reply.keyboard === 'confirm' || reply.keyboard === 'confirmSecond') {
     session.confirmationDelivered = sent != null;
   } else if (reply.asked !== 'confirm') {
     session.confirmationDelivered = undefined;
@@ -559,7 +620,7 @@ async function look(
     }
     session.quote = answer.quote;
   }
-  return quoteConfirm(session);
+  return quoteConfirm(session, !!reply.hint);
 }
 
 /**
@@ -581,6 +642,19 @@ async function handlePress(
   const live = activeSession(realm.realmId, at);
   const key = m?.[2] as 'y' | 'n' | 'p' | 'a' | 'm' | 'h' | 't' | 'c' | 'q' | undefined;
   const stillExecute = rec?.mode === 'execute';
+  // (B1b, D2) in EXECUTE mode a press counts only from the command's sender: another's, or one
+  // with no sender, is refused and the buttons stay for him
+  const fromSender = (senderId: number | undefined) => p.from?.id != null && p.from.id === senderId;
+  if (stillExecute && !fromSender(rec!.senderId)) return refusePress(realm, p, deps, true);
+  // (B1b, E) a press on an EXECUTE command that is no longer pending: the engine says what it is
+  // now (being recorded, its outcome told once more for the same press, else refused)
+  if (!rec && msg && m && deps.executedCommand && deps.claim && deps.run) {
+    const cmd = await deps.executedCommand(realm.realmId, { nonce: m[1] });
+    if (cmd) {
+      if (!fromSender(cmd.senderId)) return refusePress(realm, p, deps, true);
+      return (await act(realm, cmd, { press: p }, deps)) ?? refusePress(realm, p, deps);
+    }
+  }
   // the keys of the stage the pressed message shows: «Μέθοδος» only on an EXECUTE correction
   const stageKeys =
     rec?.asked === 'confirm'
@@ -612,6 +686,16 @@ async function handlePress(
     return refusePress(realm, p, deps);
   }
 
+  // (B1b, E) «Ναι» on an EXECUTE confirmation is the act: the record is the engine's from its claim
+  if (key === 'y' && stillExecute && deps.claim && deps.run) {
+    try {
+      return (await act(realm, { dialogueId: rec!.id, nonce: rec!.nonce! }, { press: p }, deps)) ?? refusePress(realm, p, deps);
+    } catch (err) {
+      // nothing of it is in memory: the retry of the press claims again from the record
+      if (activeSession(realm.realmId, at)?.id === rec!.id) endSession(realm.realmId);
+      throw err;
+    }
+  }
   // the record holds exactly what the pressed message shows: the memory follows it
   restoreSession(realm.realmId, rec!);
   const session = rec!;
@@ -638,8 +722,69 @@ async function handlePress(
   }
 }
 
-async function refusePress(realm: { realmId: string; botToken: string }, p: Press, deps: VoiceHandlerDeps): Promise<boolean> {
+async function refusePress(
+  realm: { realmId: string; botToken: string },
+  p: Press,
+  deps: VoiceHandlerDeps,
+  keepButtons = false
+): Promise<boolean> {
   await deps.answerPress?.(realm.botToken, p.id, PRESS_REFUSED);
+  if (keepButtons) return true;
   if (p.message) await deps.removeButtons?.(realm.botToken, p.message.chat.id, p.message.message_id);
   return true;
+}
+
+/**
+ * (EXEC-1b-B1b, E) THE ACT: a press on «Ναι» (its id: the callback query's) or a yes (its id:
+ * its message number) confirms the command `cmd`. CLAIM; `claimed` → RUN at once and, settled,
+ * TELL at once; `busy` → T8; `done` (this act settled it, delivered again) → its outcome told
+ * once more; `retry` / `lost` of the run → nothing more now (RESUME goes on). `gone` answers
+ * null: the caller treats the act as one with no command. Once claimed the record is the
+ * engine's: the dialogue in memory is over whatever the answer. A throw of the claim is the
+ * claim's (the same act again); a throw of the run or the telling is the engine's to finish.
+ */
+async function act(
+  realm: { realmId: string; botToken: string },
+  cmd: { dialogueId: string; nonce: string },
+  a: { press: Press } | { msg: Msg },
+  deps: VoiceHandlerDeps
+): Promise<boolean | null> {
+  const now = deps.now();
+  const answer = await deps.claim!(
+    realm.realmId,
+    { dialogueId: cmd.dialogueId, nonce: cmd.nonce, actId: 'press' in a ? a.press.id : a.msg.message_id },
+    now
+  );
+  if (activeSession(realm.realmId, now.getTime())?.id === cmd.dialogueId) endSession(realm.realmId);
+  const answerPress = async (text?: string) => {
+    if ('press' in a) await deps.answerPress?.(realm.botToken, a.press.id, text);
+  };
+  const finish = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+    } catch {
+      // the record says what is left to do: RESUME and TELL on the next pass
+    }
+  };
+  switch (answer.state) {
+    case 'claimed': {
+      const attempt = answer.attempt;
+      await answerPress();
+      await finish(async () => {
+        const ran = await deps.run!(realm.realmId, cmd.dialogueId, attempt, now);
+        if (ran.state === 'settled') await deps.tell?.();
+      });
+      return true;
+    }
+    case 'busy':
+      if ('press' in a) await answerPress(EXECUTING);
+      else await deps.sendReply(realm.botToken, a.msg.chat.id, EXECUTING);
+      return true;
+    case 'done':
+      await answerPress();
+      await finish(async () => deps.tell?.({ realmId: realm.realmId, dialogueId: cmd.dialogueId }));
+      return true;
+    default:
+      return null;
+  }
 }

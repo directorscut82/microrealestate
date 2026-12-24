@@ -33,6 +33,11 @@ const MONEY_MANAGERS = [
   'accountingmanager'
 ];
 const moneyCalls = [];
+// (EXEC-1b-B1b) the scanner hands the dialogue the look at the ledger and the execution engine:
+// stand-ins that record their calls (every other money export still throws). In a rehearsal the
+// dialogue makes no look, no claim and no run.
+const ENGINE_DOORS = { rentmanager: ['previewBotRentPayment'] };
+const engineCalls = [];
 
 // ── the fake InboxItem store ────────────────────────────────────────────────
 const store = { rows: [], seq: 0, failWrites: 0, failCreates: 0, commitThenThrow: 0 };
@@ -299,6 +304,13 @@ beforeAll(async () => {
     await jest.unstable_mockModule(`../managers/${m}.js`, () => {
       const mod = {};
       for (const n of names) {
+        if ((ENGINE_DOORS[m] || []).includes(n)) {
+          mod[n] = async () => {
+            engineCalls.push(`${m}.${n}`);
+            return { refused: { code: 'ledger', text: 'stand-in' } };
+          };
+          continue;
+        }
         mod[n] = () => {
           moneyCalls.push(`${m}.${n}`);
           throw new Error(`the dialogue reached a money manager: ${m}.${n}`);
@@ -307,6 +319,12 @@ beforeAll(async () => {
       return mod;
     });
   }
+  await jest.unstable_mockModule('../managers/botexecution.js', () => ({
+    claim: async () => (engineCalls.push('botexecution.claim'), { state: 'gone' }),
+    run: async () => (engineCalls.push('botexecution.run'), { state: 'lost' }),
+    resume: async () => (engineCalls.push('botexecution.resume'), { taken: 0, settled: 0, retry: 0, lost: 0, found: 0 }),
+    tell: async () => (engineCalls.push('botexecution.tell'), { told: 0, failed: 0, undeliverable: 0, noticed: 0 })
+  }));
   await jest.unstable_mockModule('axios', () => ({ default: { get, post }, get, post }));
   await jest.unstable_mockModule('@microrealestate/common', () => {
     class ServiceError extends Error {
@@ -352,6 +370,7 @@ beforeEach(() => {
   VS._clearAll();
   _clearRetries();
   moneyCalls.length = 0;
+  engineCalls.length = 0;
   Object.assign(store, { rows: [], seq: 0, failWrites: 0, failCreates: 0, commitThenThrow: 0 });
   resetTelegram();
   tenants.length = 0;
@@ -365,6 +384,9 @@ afterEach(() => {
   jest.useRealTimers();
   expect(tg.violations).toEqual([]);
   expect(moneyCalls).toEqual([]);
+  // (EXEC-1b-B1b) no look at the ledger and no engine in a rehearsal (no command was ever in
+  // EXECUTE mode: the poller's pass does not load the engine either)
+  expect(engineCalls).toEqual([]);
 });
 
 const NB = '\u00a0';
@@ -1014,6 +1036,8 @@ describe('must-hold 7 (C4): an expired record becomes abandoned, its buttons rem
     expect(said(tg.calls.slice(before))).toEqual([['editMessageReplyMarkup', conf.id]]);
     expect(brief()).toEqual([{ status: 'abandoned', person: 'ΘΗΤΑ ΩΜΕΓΑΣ', amount: 300, month: 8, year: 2026 }]);
     expect(rows()[0].voiceCommand.outcome).toBe('abandoned');
+    // (EXEC-1b-B1b) no command was ever in EXECUTE mode here: the pass does not even load the engine
+    expect(engineCalls).toEqual([]);
   });
 
   it('after a restart too: the sweep reads the record, not the memory', async () => {

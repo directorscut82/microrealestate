@@ -43,12 +43,33 @@ import { parseGreekLease as _parseGreekLease } from '../managers/greekleaseparse
 import { parseE9 as _parseE9 } from '../managers/e9parser.js';
 import { classifyAgainstExisting as _classifyLease } from '../managers/pdfimportmanager.js';
 import { recognize as _recognizeVoice } from '../managers/voiceasrclient.js';
+import { createNotice as _createNotice } from './noticeHelpers.js';
 import type { VoiceSession } from '../managers/voicesession.js';
 import {
+  outcomeText as _outcomeText,
+  unknownText as _unknownText,
   sessionFromRecord as _sessionFromRecord,
   sweepAbandoned as _sweepAbandonedVoice
 } from '../managers/voicesession.js';
 import { randomUUID } from 'crypto';
+import type * as BotExecution from '../managers/botexecution.js';
+
+// (EXEC-1b-B1b) The confirming act: the look at the ledger and the execution engine, handed to
+// the dialogue; RESUME and TELL on every pass. Loaded at their first use: theirs is the rent
+// engine's module graph, not the poller's, and an organisation that never records by the bot
+// never loads it (see `_executionPass`).
+let engineLoaded = false;
+const _engine = async () => {
+  const engine = await import('../managers/botexecution.js');
+  engineLoaded = true;
+  return engine;
+};
+const _previewBotRentPayment = async (realmId: string, input: { tenantId: string; term: number; amountCents: number; type: string }) =>
+  (await import('../managers/rentmanager.js')).previewBotRentPayment(realmId, input);
+const _claimCommand = async (...a: Parameters<typeof BotExecution.claim>) => (await _engine()).claim(...a);
+const _runCommand = async (...a: Parameters<typeof BotExecution.run>) => (await _engine()).run(...a);
+const _resumeCommands = async (...a: Parameters<typeof BotExecution.resume>) => (await _engine()).resume(...a);
+const _tellCommands = async (...a: Parameters<typeof BotExecution.tell>) => (await _engine()).tell(...a);
 
 // The work that is not the poll (the stalled-item sweep, the voice records' sweep) runs on
 // this minute; the poll itself is a loop of long polls (FAST).
@@ -100,6 +121,8 @@ export interface TelegramRealmConfig {
   realmName: string;
   botToken: string;
   adminChatId: string;
+  /** (EXEC-1b-B1b) `thirdParties.telegram.recordRentPayments` is exactly true: a confirmed rent command records the payment. */
+  recordRentPayments: boolean;
 }
 
 export interface InboxScanDeps {
@@ -322,7 +345,8 @@ async function _findTelegramRealms(): Promise<TelegramRealmConfig[]> {
         realmId: String(realm._id),
         realmName: String(realm.name || ''),
         botToken: Crypto.decrypt(tg.botToken),
-        adminChatId: String(tg.adminChatId).trim()
+        adminChatId: String(tg.adminChatId).trim(),
+        recordRentPayments: tg.recordRentPayments === true
       });
     } catch (err: any) {
       logger.error(
@@ -802,6 +826,131 @@ async function _editReply(
   await _sendReply(botToken, chatId, text);
 }
 
+/** The buttons of a dialogue message go and its text stays (editMessageReplyMarkup); a refusal is logged. */
+async function _removeButtons(botToken: string, chatId: string | number, messageId: number): Promise<void> {
+  try {
+    await axios.post(
+      telegramBotUrl(botToken, 'editMessageReplyMarkup'),
+      { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } },
+      { timeout: 15_000, ...telegramAxiosOptions() }
+    );
+  } catch (err: any) {
+    logger.warn(redactTelegramToken(`telegram-inbox: buttons of message ${messageId} not removed: ${err?.message || err}`, botToken));
+  }
+}
+
+/**
+ * (EXEC-1b-B1b, F) TELL's `send`: the outcome of a settled act, in the record's own chat, by the
+ * bot of the record's organisation as it is NOW (no Telegram settings any more: false). After a
+ * PRESS the confirmation message is edited into the outcome (its buttons go with the edit);
+ * «not modified» is told; «not found» / «can't be edited»: one new message instead. After a YES
+ * (its act id is the message after the confirmation, the only one a yes can claim): a new
+ * message, then the confirmation's buttons go. True only when Telegram accepted.
+ */
+async function _sendOutcome(rec: any): Promise<boolean> {
+  const vc = rec?.voiceCommand;
+  if (!vc?.chatId) return false;
+  const token = await _botTokenForRealm(String(rec.realmId), new Map());
+  if (!token) return false;
+  const text = _outcomeText(rec);
+  const confirmation = typeof vc.confirmationMessageId === 'number' ? vc.confirmationMessageId : null;
+  const byYes = confirmation != null && vc.execution?.actId === String(confirmation + 1);
+  if (confirmation != null && !byYes) {
+    try {
+      await axios.post(
+        telegramBotUrl(token, 'editMessageText'),
+        { chat_id: vc.chatId, message_id: confirmation, text, disable_web_page_preview: true },
+        { timeout: 15_000, ...telegramAxiosOptions() }
+      );
+      return true;
+    } catch (err: any) {
+      const said = String(err?.response?.data?.description || '');
+      if (/message is not modified/i.test(said)) return true;
+      if (!/message to edit not found|message can't be edited/i.test(said)) {
+        logger.warn(redactTelegramToken(`telegram-inbox: outcome of ${vc.dialogueId} not told: ${err?.message || err}`, token));
+        return false;
+      }
+    }
+  }
+  if ((await _sendReply(token, vc.chatId, text)) == null) return false;
+  if (byYes && vc.buttonsDelivered !== false) await _removeButtons(token, vc.chatId, confirmation!);
+  return true;
+}
+
+/**
+ * (EXEC-1b-B1b, F) TELL's `notify`: a row in the bell (not a Telegram message: the engine tells
+ * the chat itself), one per dialogue and kind; a write that failed is thrown (asked again).
+ */
+async function _notifyOutcome(rec: any, kind: 'unknown' | 'undeliverable'): Promise<void> {
+  const vc = rec.voiceCommand || {};
+  const term = String(vc.quote?.term ?? '');
+  let failure: unknown = null;
+  await _createNotice(
+    {
+      realmId: String(rec.realmId),
+      code: kind === 'unknown' ? 'bot-payment-unknown' : 'bot-payment-undeliverable',
+      message: kind === 'unknown' ? _unknownText(vc.quote || {}) : _outcomeText(rec),
+      link: /^\d{6}/.test(term) ? `/rents/${term.slice(0, 4)}.${term.slice(4, 6)}` : '',
+      dedupeKey: `bot-payment-${kind}:${vc.dialogueId}`
+    },
+    {
+      insertNotice: async (doc) => {
+        try {
+          return await Collections.InboxItem.create(doc);
+        } catch (err: any) {
+          if (err?.code !== 11000) failure = err;
+          throw err;
+        }
+      }
+    }
+  );
+  if (failure) throw failure;
+}
+
+/** (EXEC-1b-B1b) The outcome of a settled act told once more (the same act delivered again). */
+async function _retellCommand({ realmId, dialogueId }: { realmId: string; dialogueId: string }): Promise<void> {
+  const rec = await Collections.InboxItem.findOne({
+    realmId,
+    kind: 'voiceCommand',
+    'voiceCommand.dialogueId': dialogueId,
+    status: 'validated'
+  }).lean();
+  if ((rec as any)?.voiceCommand?.execution?.state) await _sendOutcome(rec);
+}
+
+// one RESUME / TELL at a time in this process (the pass, the start, an act's settle)
+let executionRunning = false;
+
+/**
+ * (EXEC-1b-B1b, G) The engine's work from the records alone: RESUME what a failure or a crash
+ * left, then TELL every settled outcome not told yet. A failure of either is logged and stops
+ * nothing else; one already running is not waited for.
+ */
+async function _executionPass(now: Date = new Date(), { resume = true }: { resume?: boolean } = {}): Promise<void> {
+  if (executionRunning) return;
+  executionRunning = true;
+  try {
+    // nothing for the engine while no command of any organisation was ever in EXECUTE mode (a
+    // failed look: the next pass looks again)
+    if (!engineLoaded) {
+      const any = await Promise.resolve()
+        .then(() => Collections.InboxItem.exists({ kind: 'voiceCommand', 'voiceCommand.mode': 'execute' }))
+        .catch(() => null);
+      if (!any) return;
+    }
+    if (resume) {
+      await _resumeCommands(now).catch((err: any) =>
+        logger.error(`telegram-inbox: the confirmed commands were not resumed: ${err?.message || err}`)
+      );
+    }
+    await _tellCommands(now, { send: _sendOutcome, notify: _notifyOutcome }).catch((err: any) =>
+      logger.error(`telegram-inbox: the outcomes of the confirmed commands were not told: ${err?.message || err}`)
+    );
+  } finally {
+    executionRunning = false;
+  }
+}
+
 /**
  * EXPORTED so the REAL implementations can be tested, not just the injected
  * stubs. The existing suite passes `findMatch: async () => matchResult`, which
@@ -950,21 +1099,12 @@ export function _defaultDeps(): InboxScanDeps {
             // the terminal message, or any other message the dialogue consumed
             $or: [
               { telegramMessageId: messageId },
-              { 'voiceCommand.telegramMessageIds': messageId }
+              { 'voiceCommand.telegramMessageIds': messageId },
+              // (EXEC-1b-B1b) the yes that claimed an EXECUTE command (it is in no list of the record)
+              { 'voiceCommand.mode': 'execute', 'voiceCommand.execution.actId': String(messageId) }
             ]
           })),
-        // the buttons of a dialogue message go and its text stays (editMessageReplyMarkup)
-        removeButtons: async (botToken, chatId, messageId) => {
-          try {
-            await axios.post(
-              telegramBotUrl(botToken, 'editMessageReplyMarkup'),
-              { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } },
-              { timeout: 15_000, ...telegramAxiosOptions() }
-            );
-          } catch (err: any) {
-            logger.warn(redactTelegramToken(`telegram-inbox: buttons of message ${messageId} not removed: ${err?.message || err}`, botToken));
-          }
-        },
+        removeButtons: _removeButtons,
         // stops the button's spinner; Telegram refuses a late answer, which changes nothing
         answerPress: async (botToken, callbackQueryId, text) => {
           try {
@@ -989,7 +1129,30 @@ export function _defaultDeps(): InboxScanDeps {
             })
               .sort({ 'voiceCommand.expiresAt': 1 })
               .lean()
-          )
+          ),
+        // (EXEC-1b-B1b) EXECUTE mode: the organisation's switch as this pass read it, the look at
+        // the ledger and the engine; TELL at once after an act's settle (and once more for an act
+        // delivered again)
+        executeMode: () => realm.recordRentPayments === true,
+        previewPayment: (realmId, input) => _previewBotRentPayment(realmId, input),
+        claim: _claimCommand,
+        run: _runCommand,
+        tell: (again) => (again ? _retellCommand(again) : _executionPass(new Date(), { resume: false })),
+        executedCommand: async (realmId, by) => {
+          const row: any = await Collections.InboxItem.findOne({
+            realmId,
+            kind: 'voiceCommand',
+            'voiceCommand.mode': 'execute',
+            status: { $in: ['executing', 'validated'] },
+            ...('nonce' in by
+              ? { 'voiceCommand.nonce': by.nonce }
+              : { 'voiceCommand.execution.actId': String(by.actId) })
+          }).lean();
+          const vc = row?.voiceCommand;
+          return vc?.dialogueId && vc.nonce
+            ? { dialogueId: vc.dialogueId, nonce: vc.nonce, ...(vc.senderId != null ? { senderId: vc.senderId } : {}) }
+            : null;
+        }
       })
   };
 }
@@ -1101,6 +1264,7 @@ async function _saveVoiceSample(
           mode: session.mode,
           method: s.method,
           candidates: session.candidates,
+          buttonsDelivered: session.buttonsDelivered,
           quote: session.quote
         }
       : {})
@@ -2110,6 +2274,8 @@ export async function runInboxPollOnce(
         `telegram-inbox: realms=${r.realms} updates=${r.updates} ingested=${r.ingested} skipped=${r.skipped} errors=${r.errors} stalled=${r.stalled || 0}`
       );
     }
+    // (EXEC-1b-B1b) the confirmed commands: after every scan, one that had errors too
+    await _executionPass(overrides.now ? overrides.now() : new Date());
     // Persist timed-out voice dialogues as 'abandoned' samples — the give-up signal the
     // validation dataset needs. AFTER the scan and inside this guard: an answer written
     // in time is handled before its dialogue is swept, and a sweep never runs in the
@@ -2366,6 +2532,8 @@ export function startTelegramInboxCron(): void {
   pollTimer.unref();
   loopErrors = 0;
   voiceRecordsDue = true;
+  // (EXEC-1b-B1b) what the previous process left of the confirmed commands, at the start
+  void _executionPass();
   loopAbort = new AbortController();
   void _loopPass(loopAbort);
   logger.info(

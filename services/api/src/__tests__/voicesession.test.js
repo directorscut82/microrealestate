@@ -384,7 +384,7 @@ describe('SHADOW MODE — no money path exists', () => {
     expect(moneyIn(read('../jobs/voicecommandhandler.ts'))).toEqual(CLEAN);
   });
 
-  it('the voice dependencies the scanner builds reach no money manager', () => {
+  it('the voice dependencies the scanner builds reach no money manager but the look at the ledger and the engine', () => {
     // The scanner itself imports billmanager for the BILLS lane (_findMatch); what is
     // guarded is what the dialogue is handed: the wiring of _defaultDeps and the three
     // functions it and the sweep call.
@@ -399,7 +399,12 @@ describe('SHADOW MODE — no money path exists', () => {
       wiring,
       from('async function _peopleForRealm', '\n}\n'),
       from('async function _saveVoiceSample', '\n}\n'),
-      from('async function _sweepAbandonedVoiceSessions', '\n}\n')
+      from('async function _sweepAbandonedVoiceSessions', '\n}\n'),
+      // (EXEC-1b-B1b) what the wiring's `tell` runs
+      from('async function _executionPass', '\n}\n'),
+      from('async function _retellCommand', '\n}\n'),
+      from('async function _sendOutcome', '\n}\n'),
+      from('async function _notifyOutcome', '\n}\n')
     ];
     for (const part of parts) {
       expect(part).not.toMatch(MONEY);
@@ -423,7 +428,30 @@ describe('SHADOW MODE — no money path exists', () => {
       parts.some((part) => new RegExp(`\\b${alias}\\b`).test(part))
     );
     expect(reached.length).toBeGreaterThan(3); // guard the guard: the wiring's imports were read
-    expect(reached.filter(([, from]) => MONEY.test(from))).toEqual([]);
+    // (EXEC-1b-B1b, on purpose) the money the dialogue may reach, exactly: the look at the ledger
+    // and the execution engine's four functions (claim and run at the act; resume and tell in the
+    // wiring's `tell`, which the poller's pass runs too)
+    expect(reached.filter(([, from]) => MONEY.test(from) || /botexecution/.test(from))).toEqual([]);
+    // the two are loaded at their first use, each through ONE line of the file: what the dialogue
+    // and the pass may call of them is exactly this
+    const loads = [...src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+    expect(loads.filter((x) => MONEY.test(x) || /botexecution/.test(x))).toEqual([
+      '../managers/botexecution.js',
+      '../managers/rentmanager.js',
+      '../managers/billmanager.js' // the BILLS lane's (_findMatch), as above
+    ]);
+    const doors = [
+      ...src.matchAll(/^const (_\w+) = async \([^)]*\)(?:: [^=]+)? =>\s*\(await (?:_engine\(\)|import\('([^']+)'\))\)\.(\w+)\(/gm)
+    ].map((m) => [m[1], m[2] || '../managers/botexecution.js', m[3]]);
+    expect(doors).toEqual([
+      ['_previewBotRentPayment', '../managers/rentmanager.js', 'previewBotRentPayment'],
+      ['_claimCommand', '../managers/botexecution.js', 'claim'],
+      ['_runCommand', '../managers/botexecution.js', 'run'],
+      ['_resumeCommands', '../managers/botexecution.js', 'resume'],
+      ['_tellCommands', '../managers/botexecution.js', 'tell']
+    ]);
+    // and nothing else of the file takes anything from them
+    expect(src.match(/\(await _engine\(\)\)\.\w+/g)).toHaveLength(4);
     // The dialogue is handed exactly these; a new one (a «record payment») fails here.
     const keys = [...wiring.matchAll(/^ {8}(\w+):/gm)].map((m) => m[1]);
     expect(keys).toEqual([
@@ -437,7 +465,13 @@ describe('SHADOW MODE — no money path exists', () => {
       'sampleExists',
       'removeButtons',
       'answerPress',
-      'pendingSession'
+      'pendingSession',
+      'executeMode',
+      'previewPayment',
+      'claim',
+      'run',
+      'tell',
+      'executedCommand'
     ]);
   });
 

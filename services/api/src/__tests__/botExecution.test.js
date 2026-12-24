@@ -1577,7 +1577,8 @@ describe('V2 — an `unknown` never stays: RESUME resolves it by the close', () 
   });
 });
 describe('E6 — nothing reaches the engine', () => {
-  test('no file under services/api/src imports botexecution but the engine\'s tests', () => {
+  // (EXEC-1b-B1b, on purpose) the Telegram scanner hands the engine to the dialogue and runs its pass
+  test('no file under services/api/src imports botexecution but the engine\'s tests and the Telegram scanner', () => {
     const root = path.resolve(HERE, '..');
     const files = [];
     const walk = (dir) => {
@@ -1597,7 +1598,11 @@ describe('E6 — nothing reaches the engine', () => {
       )
       .map((f) => path.relative(root, f))
       .sort();
-    expect(importers).toEqual(['__tests__/botExecution.test.js', '__tests__/botExecutionReaders.test.js']);
+    expect(importers).toEqual([
+      '__tests__/botExecution.test.js',
+      '__tests__/botExecutionReaders.test.js',
+      'jobs/telegramInboxScanner.ts'
+    ]);
   });
 });
 

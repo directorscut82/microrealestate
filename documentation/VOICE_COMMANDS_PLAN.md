@@ -4,6 +4,8 @@
 > follow-up). The bot holds the dialogue and persists validation samples; **no money
 > operation is ever executed from this path** — `voicesession.ts` imports no manager and
 > a jest test pins that. The samples decide whether recognition is ever allowed to act.
+> (Since EXEC-1b-B1b this holds for every organisation whose `recordRentPayments` switch is
+> not on: in one where it is, a confirmed rent command is executed by the engine; see below.)
 
 > **State 2026-12-22 (VOICE0):** still shadow mode — a finished dialogue stores a sample;
 > nothing in it records money. What the tests pin:
@@ -155,6 +157,36 @@
 > της μίσθωσης, γι' αυτό δεν δέχεται καταβολή.»), the bot shows that sentence (the lead's
 > ruling: it is the app's own and says why); the «ledger» sentence is for a refusal without
 > one, and for a look that failed.
+
+> **State 2026-12-24 (EXEC-1b-B1b):** the confirming act. In an organisation whose
+> `thirdParties.telegram.recordRentPayments` is exactly true (the database and the settings
+> request only: a boolean or nothing, anything else 422, kept when not sent; not on the screen
+> yet; at the deploy it is off everywhere) a confirmed RENT command records the payment; with the
+> switch absent or false, and for another intent, the bot rehearses exactly as before. The
+> scanner hands the dialogue the mode (as the pass read the organisation), the look at the ledger
+> (`previewBotRentPayment`) and the engine's `claim` and `run`, both loaded at their first use;
+> `voicesession.ts` and `voicecommandhandler.ts` still import no money manager. WHEN AN ACT
+> COUNTS: a press only from the command's sender (another's, or one with no sender, is refused
+> and the buttons stay); when a piece of the command was spoken, or the month has a bot payment
+> of the last 24 hours (T4: its buttons «Ναι, και δεύτερη» «Όχι»), only the button counts: a
+> typed or spoken yes shows the confirmation again with «Πατήστε το κουμπί για να
+> καταχωρηθεί.», and if that cannot carry its buttons the dialogue ends (abandoned) with «Δεν
+> στάλθηκαν τα κουμπιά επιβεβαίωσης, …»; otherwise a typed or spoken yes bound to the
+> confirmation counts as the button. An EXECUTE record keeps the confirmation's nonce whether
+> or not its buttons came (`buttonsDelivered` says which). THE ACT: claim with the act's id (a
+> press: its callback query's id; a yes: its message number, which is always the message after
+> the confirmation's, and is how TELL tells a yes from a press); `claimed` → run at once, settled
+> → told at once; `busy` → «Η εντολή αυτή εκτελείται.»; `done` (the same act delivered again) →
+> its outcome told once more; `gone` → as an act with no command. TELL: after a press the
+> confirmation message is EDITED into the outcome («not modified» counts as told; «not found» /
+> «can't be edited»: one new message); after a yes a new message and the confirmation's buttons
+> removed; by the record's organisation's bot as it is now. Two bell notices by `createNotice`
+> (no Telegram copy): `bot-payment-unknown` (T9) and `bot-payment-undeliverable` (the outcome's
+> text), one per dialogue and kind, linked to the month's Rents page. RESUME and TELL run on every
+> pass of the poller (after a scan with errors too) and at its start; until some command was
+> ever in EXECUTE mode the pass does not load the engine (there is nothing for it). The samples
+> list gains `executionState` for an executed command (nothing else of the execution or the
+> quote). A failed ending of a dialogue that has no record yet keeps it in memory as it was.
 
 ## What is shipped
 

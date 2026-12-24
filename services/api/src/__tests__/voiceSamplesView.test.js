@@ -175,6 +175,28 @@ it('tolerates a degenerate row: missing voiceCommand, missing corrections, empty
   expect(b.corrections).toBe(0);
 });
 
+// (EXEC-1b-B1b, H) a command executed in EXECUTE mode: its execution's state, nothing else of it
+it('an executed command adds `executionState` and nothing else of the execution or the quote', () => {
+  const executed = {
+    ...FULL_ROW,
+    _id: 'i5',
+    voiceCommand: {
+      ...FULL_ROW.voiceCommand,
+      mode: 'execute',
+      method: 'transfer',
+      quote: { tenantId: 't1', label: 'ΒΗΤΑΣ ΚΩΝΣΤΑΝΤΙΝΟΣ · Δ1', amountCents: 35000, seal: 'x'.repeat(64) },
+      execution: { state: 'recorded', actId: 'q1', attempt: 'a', figures: { amountCents: 35000, afterCents: 0 }, told: 'yes' }
+    }
+  };
+  for (const state of ['recorded', 'already', 'refused', 'unknown']) {
+    const [v] = view([{ ...executed, voiceCommand: { ...executed.voiceCommand, execution: { ...executed.voiceCommand.execution, state } } }]);
+    expect(v).toEqual({ ...view([FULL_ROW])[0], _id: 'i5', executionState: state });
+    expect(JSON.stringify(v)).not.toMatch(/seal|actId|attempt|figures|35000|Δ1/);
+  }
+  // a rehearsal row (no execution): the answer of today, no key at all
+  expect(Object.keys(view([FULL_ROW])[0])).not.toContain('executionState');
+});
+
 describe('BUTTONS C5: a pending command (awaiting_confirmation) is not a sample', () => {
   const REALM = 'org-v';
   const ID = '0000000000000000000000a1';

@@ -135,6 +135,8 @@ export namespace CollectionTypes {
         selected: boolean;
         botToken: string;
         adminChatId: string;
+        // a confirmed rent command of the bot records the payment; absent or false: it rehearses
+        recordRentPayments?: boolean;
       };
       // Inbox readers (multiple mailboxes) for auto-detecting incoming bills.
       // Separate from the single SENDING provider above. clientSecret +
@@ -842,9 +844,10 @@ export namespace CollectionTypes {
     };
   };
 
-  // kind:'voiceCommand' payload — a Telegram money-command dialogue held in
-  // SHADOW MODE. A completed row is a validation SAMPLE, never an executed
-  // payment; nothing reads it into a money pipeline.
+  // kind:'voiceCommand' payload — a Telegram money-command dialogue. A completed row is a
+  // validation SAMPLE; in a rehearsal never an executed payment. A rent command confirmed in
+  // EXECUTE mode is executed by the engine (api botexecution.ts), the only reader that takes it
+  // into a money pipeline; `execution` says what it did.
   export type InboxItemVoiceCommand = {
     intent?: 'rentPayment' | 'commonChargesPayment' | 'ownerPayment';
     personId?: string;
@@ -881,6 +884,8 @@ export namespace CollectionTypes {
     expiresAt?: Date;
     confirmationDelivered?: boolean;
     chatId?: string;
+    // EXECUTE records only: the buttons of the last message that carried them were accepted
+    buttonsDelivered?: boolean;
     // EXECUTE mode (api botexecution.ts); absent: a rehearsal
     mode?: 'execute';
     // EXECUTE records only: how the rent was paid, whether a voice note set or changed a piece,
@@ -957,7 +962,10 @@ export namespace CollectionTypes {
       | 'holdover-lease'
       | 'unit-vacant'
       | 'inbox-ttl'
-      | 'backup-failed';
+      | 'backup-failed'
+      // a confirmed bot payment whose outcome is not known; an outcome the chat could not be told
+      | 'bot-payment-unknown'
+      | 'bot-payment-undeliverable';
     message: string;
     link: string;
   };

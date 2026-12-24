@@ -137,7 +137,10 @@ const RealmSchema = new mongoose.Schema<CollectionTypes.Realm>({
     telegram: {
       selected: Boolean,
       botToken: String,
-      adminChatId: String
+      adminChatId: String,
+      // (EXEC-1b-B1b) a confirmed rent command of the bot records the payment (absent or false: the
+      // bot rehearses, nothing is recorded)
+      recordRentPayments: Boolean
     }
   },
   locale: String,

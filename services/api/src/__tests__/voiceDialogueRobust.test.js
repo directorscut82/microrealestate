@@ -34,6 +34,11 @@ const MONEY_MANAGERS = [
   'accountingmanager'
 ];
 const moneyCalls = [];
+// (EXEC-1b-B1b) the scanner hands the dialogue the look at the ledger and the execution engine:
+// stand-ins that record their calls (every other money export still throws). In a rehearsal the
+// dialogue makes no look, no claim and no run.
+const ENGINE_DOORS = { rentmanager: ['previewBotRentPayment'] };
+const engineCalls = [];
 // The real voice wiring of the scanner runs against these (B9).
 const db = { tenants: [], items: [], commitThenThrow: 0 };
 const posts = [];
@@ -92,6 +97,13 @@ beforeAll(async () => {
     await jest.unstable_mockModule(`../managers/${m}.js`, () => {
       const mod = {};
       for (const n of names) {
+        if ((ENGINE_DOORS[m] || []).includes(n)) {
+          mod[n] = async () => {
+            engineCalls.push(`${m}.${n}`);
+            return { refused: { code: 'ledger', text: 'stand-in' } };
+          };
+          continue;
+        }
         mod[n] = () => {
           moneyCalls.push(`${m}.${n}`);
           throw new Error(`the dialogue reached a money manager: ${m}.${n}`);
@@ -100,6 +112,12 @@ beforeAll(async () => {
       return mod;
     });
   }
+  await jest.unstable_mockModule('../managers/botexecution.js', () => ({
+    claim: async () => (engineCalls.push('botexecution.claim'), { state: 'gone' }),
+    run: async () => (engineCalls.push('botexecution.run'), { state: 'lost' }),
+    resume: async () => (engineCalls.push('botexecution.resume'), { taken: 0, settled: 0, retry: 0, lost: 0, found: 0 }),
+    tell: async () => (engineCalls.push('botexecution.tell'), { told: 0, failed: 0, undeliverable: 0, noticed: 0 })
+  }));
   await jest.unstable_mockModule('axios', () => {
     const fail = async () => {
       throw new Error('no network in this suite');
@@ -206,6 +224,7 @@ beforeEach(() => {
   VS._clearAll();
   _clearRetries();
   moneyCalls.length = 0;
+  engineCalls.length = 0;
   posts.length = 0;
   db.tenants = [];
   db.items = [];
@@ -214,6 +233,9 @@ beforeEach(() => {
 
 afterEach(() => {
   expect(moneyCalls).toEqual([]);
+  // (EXEC-1b-B1b) no look at the ledger and no engine in a rehearsal (no command was ever in
+  // EXECUTE mode: the poller's pass does not load the engine either)
+  expect(engineCalls).toEqual([]);
 });
 
 // 22/12/2026 12:00 Athens.

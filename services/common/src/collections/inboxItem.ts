@@ -97,7 +97,8 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
      * inboxmanager.confirm refuses it for the same reason it refuses a 'notice'.
      */
     // voiceCommand adds four: 'awaiting_confirmation' (the pending command, from its
-    // first «ναι/όχι» on: NOT a sample yet), 'validated' (confirmed — a sample, NOT an executed payment),
+    // first «ναι/όχι» on: NOT a sample yet), 'validated' (confirmed — a sample; in EXECUTE mode
+    // its `voiceCommand.execution` says what the confirming act did: api botexecution.ts),
     // 'abandoned' (dialogue timed out / restart lost the in-memory session), 'executing' (a
     // command confirmed in EXECUTE mode, claimed by the act that confirmed it and not settled
     // yet: api botexecution.ts; nothing else touches, lists or counts it).
@@ -118,8 +119,10 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
   // due, deposit unreturned, …) that can only be opened or dismissed; the
   // confirm pipeline rejects it.
   // 'voiceCommand' — a money-command dialogue held over Telegram (voice OR
-  // text), in SHADOW MODE: the completed row is a validation SAMPLE, never an
-  // executed operation. Nothing reads these rows into any money pipeline.
+  // text): the completed row is a validation SAMPLE. In a rehearsal it is never an
+  // executed operation; a rent command confirmed in EXECUTE mode (the organisation's
+  // `telegram.recordRentPayments`) is executed by the engine (api botexecution.ts), the only
+  // reader that takes these rows into a money pipeline: its sealed quote to the ledger.
   // 'leaseImport' / 'e9Import' — a PDF sent to the Telegram bot that the
   // orchestrator routed to the μισθωτήριο / Ε9 parser instead of the bill
   // lane. The row carries the parse result (importDoc below); the ACTUAL
@@ -184,6 +187,9 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       expiresAt: Date, // the dialogue's time limit; the sweep abandons the record after it
       confirmationDelivered: Boolean, // Telegram accepted the last confirmation
       chatId: String, // the chat it is held in: a yes or a press counts only there
+      // EXECUTE records only: Telegram accepted the buttons of the last message that carried them
+      // (the nonce names that confirmation either way)
+      buttonsDelivered: Boolean,
       // EXECUTE mode (api botexecution.ts). 'execute': the confirmation was built to record the
       // payment; absent: a rehearsal.
       mode: String,

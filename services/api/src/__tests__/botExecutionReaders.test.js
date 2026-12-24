@@ -384,7 +384,8 @@ describe('E5 — an `executing` record: after each reader and writer it is uncha
     expect(await cmd.record()).toEqual(snapshot);
   });
 
-  test('a press on its buttons (`pendingSession` by its nonce): refused, nothing written', async () => {
+  // (EXEC-1b-B1b, on purpose) the press meets the engine's claim: `busy`, answered T8 (EXEC-1b-A: refused)
+  test('a press on its buttons (`pendingSession` by its nonce): «Η εντολή αυτή εκτελείται.», nothing written', async () => {
     const cmd = await executingRecord();
     const snapshot = await cmd.record();
     expect(
@@ -397,7 +398,7 @@ describe('E5 — an `executing` record: after each reader and writer it is uncha
         }
       })
     ).toBe(true);
-    expect(telegram.find((t) => t.method === 'answerCallbackQuery').body.text).toBe('Η εντολή αυτή δεν είναι πια ενεργή.');
+    expect(telegram.find((t) => t.method === 'answerCallbackQuery').body.text).toBe('Η εντολή αυτή εκτελείται.');
     expect(await cmd.record()).toEqual(snapshot);
   });
 
@@ -435,15 +436,24 @@ describe('E5 — an `executing` record: after each reader and writer it is uncha
       setOffset: async () => {},
       getUpdates: async () => []
     };
+    // (EXEC-1b-B1b, on purpose) the pass now runs RESUME too: the engine, and only the engine,
+    // goes on with the job (its attempt, its tries); the sweeps leave everything else as it was
+    const apartFromTheEngine = (r) => {
+      const { updatedDate: _u, ...rest } = r;
+      const { attempt: _a, triedAt: _d, tries: _t, ...execution } = r.voiceCommand.execution;
+      return { ...rest, voiceCommand: { ...r.voiceCommand, execution } };
+    };
     expect(await scanner.runInboxPollOnce(overrides)).toMatchObject({ errors: 0 });
-    expect(await cmd.record()).toEqual(snapshot);
+    expect(apartFromTheEngine(await cmd.record())).toEqual(apartFromTheEngine(snapshot));
+    expect((await cmd.record()).voiceCommand.execution.tries).toBe(1);
     const unrecorded = { ...VS.sessionFromRecord({ ...snapshot, status: 'awaiting_confirmation' }), recorded: false };
     VS.restoreSession(REALM_ID, unrecorded);
     expect(await scanner.runInboxPollOnce(overrides)).toMatchObject({ errors: 0 });
-    expect(await cmd.record()).toEqual(snapshot);
+    expect(apartFromTheEngine(await cmd.record())).toEqual(apartFromTheEngine(snapshot));
     // the sweep of the pending commands, alone
+    const afterThePasses = await cmd.record();
     expect(await handle({ expire: true })).toBe(true);
-    expect(await cmd.record()).toEqual(snapshot);
+    expect(await cmd.record()).toEqual(afterThePasses);
     expect(telegram).toEqual([]);
   });
 
