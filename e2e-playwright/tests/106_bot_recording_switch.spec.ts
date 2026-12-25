@@ -2,7 +2,7 @@
  * THE BOT'S RECORDING SWITCH IN SETTINGS (order EXEC-1b-B2, 25/12/2026), through the Greek app.
  * The landlord's Telegram bot records a rent payment he confirms only when the organisation's
  * switch `thirdParties.telegram.recordRentPayments` is on. The switch is a row of the Telegram
- * section of «Υπηρεσίες τρίτων» (S1, S2), saved with «Αποθήκευση» as the rest of the form; the
+ * section of «Υπηρεσίες τρίτων» (S1, S2), saved by itself the moment it is flipped (EXEC-1b-B3); the
  * commands list under it says what the SAVED switch does (S3, S4) and each row's pill what the
  * command did (S5); the bell shows the bot's two notices with their glyphs.
  *
@@ -157,6 +157,15 @@ function seededRow(page: Page, name: string): Locator {
     .locator('[data-cy=voiceSampleRow]')
     .filter({ hasText: name });
 }
+/** Flips the bot's switch and waits for the save it makes by itself (no «Αποθήκευση»). */
+async function flip(page: Page): Promise<void> {
+  const answered = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'PATCH' && /\/api\/v2\/realms\//.test(r.url())
+  );
+  await recordSwitch(page).click();
+  expect((await answered).status(), 'the flip is saved').toBe(200);
+}
 async function save(page: Page): Promise<void> {
   const answered = page.waitForResponse(
     (r) =>
@@ -245,20 +254,16 @@ test("off: the switch shows S1 and S2, the list today's title; the rows their pi
       seededRow(page, name).locator(':scope > div').last()
     ).toHaveText(pill);
   }
-  // the toggle on, not saved: the list still says what the saved switch does
-  await recordSwitch(page).click();
-  await expect(recordSwitch(page)).toHaveAttribute('aria-checked', 'true');
-  await expect(cardTitle(page)).toHaveText(TODAY_TITLE);
-  expect(stored().rrp).toBe('absent');
 });
 
-test('on, «Αποθήκευση», a reload: still on; the list shows S3 and S4, the pills as before', async ({
+test('on by the flip alone (no «Αποθήκευση»), a reload: still on; the list shows S3 and S4, the pills as before', async ({
   page
 }) => {
   await signIn(page);
   await openSettings(page);
-  await recordSwitch(page).click();
-  await save(page);
+  await flip(page);
+  await expect(recordSwitch(page)).toHaveAttribute('aria-checked', 'true');
+  await expect(cardTitle(page)).toHaveText(S3);
   expect(stored()).toEqual({ selected: true, rrp: true });
   await page.reload();
   await expect(card(page)).toBeVisible({ timeout: 60_000 });
@@ -291,14 +296,13 @@ test('the Telegram section off and saved: the stored switch is kept, and back wh
   expect(stored()).toEqual({ selected: true, rrp: true });
 });
 
-test("off, «Αποθήκευση», a reload: off, today's title and helper", async ({
+test("off by the flip alone, a reload: off, today's title and helper", async ({
   page
 }) => {
   await signIn(page);
   await openSettings(page);
   await expect(recordSwitch(page)).toHaveAttribute('aria-checked', 'true');
-  await recordSwitch(page).click();
-  await save(page);
+  await flip(page);
   expect(stored()).toEqual({ selected: true, rrp: false });
   await page.reload();
   await expect(card(page)).toBeVisible({ timeout: 60_000 });

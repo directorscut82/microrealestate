@@ -190,7 +190,7 @@
 
 > **State 2026-12-25 (EXEC-1b-B2):** the switch is on the screen. Settings → «Υπηρεσίες τρίτων» →
 > «Ειδοποιήσεις Telegram», after «Chat ID διαχειριστή»: «Καταχώρηση καταβολών ενοικίου από το bot»
-> with its helper; a field of the form (it starts on only when the server's answer holds exactly true), saved with «Αποθήκευση»
+> with its helper; a field of the form (it starts on only when the server's answer holds exactly true), saved by itself the moment it is flipped (EXEC-1b-B3: the form's request for the organisation as stored but for the Telegram part as shown; the other sections' unsaved edits are neither sent nor lost; a failure puts it back), as by «Αποθήκευση»
 > and sent as `recordRentPayments` with the Telegram settings while the section is on; with the
 > section off the request is as before and the server keeps the stored value. The commands list
 > under it follows the switch as SAVED (the organisation as given to the form: as loaded, and again each

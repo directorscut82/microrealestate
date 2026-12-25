@@ -7,6 +7,9 @@
 // are replaced. What is asserted: the request the form sends (today's, plus the one key while the
 // Telegram section is on), that the list follows the SAVED switch and never the unsaved toggle,
 // and each row's pill by the answer's `executionState`. Synthetic data only.
+// ORDER EXEC-1b-B3 (C below): the switch saves itself when it is flipped, with the request the form
+// builds for the organisation as stored but for its Telegram part; the other sections' edits are
+// neither sent nor lost; a failure puts it back; one request at a time.
 import 'moment/locale/el';
 import moment from 'moment';
 import React from 'react';
@@ -26,6 +29,7 @@ const renderToStaticMarkup = (element) => require('react-dom/server').renderToSt
 
 const mockSave = jest.fn();
 const mockSamples = jest.fn();
+const mockToast = { error: jest.fn() };
 
 const transCore = require('next-translate/lib/cjs/transCore').default;
 const el = require('../../locales/el/common.json');
@@ -62,7 +66,7 @@ jest.mock('react-hook-form', () => {
     }
   };
 });
-jest.mock('sonner', () => ({ toast: { success() {}, error() {}, warning() {} } }));
+jest.mock('sonner', () => ({ toast: { success() {}, error: (...a) => mockToast.error(...a), warning() {} } }));
 jest.mock('next/router', () => ({ useRouter: () => ({ push: () => {}, query: {} }) }));
 jest.mock('../config.js', () => ({ __esModule: true, default: { BASE_PATH: '/landlord' } }));
 jest.mock('../utils/fetch', () => ({ apiFetcher: () => ({}), setOrganizationId: () => {} }));
@@ -78,8 +82,8 @@ jest.mock('../components/NumberFormat', () => ({
 jest.mock('../components/Link', () => ({ __esModule: true, default: ({ children }) => <a>{children}</a> }));
 // a switch a test can press without a browser: a checkbox that keeps the id the form gives it
 jest.mock('../components/ui/switch', () => ({
-  Switch: ({ id, checked, onCheckedChange }) => (
-    <input type="checkbox" id={id} checked={!!checked} onChange={(e) => onCheckedChange?.(e.target.checked)} />
+  Switch: ({ id, checked, onCheckedChange, disabled }) => (
+    <input type="checkbox" id={id} checked={!!checked} disabled={!!disabled} onChange={(e) => onCheckedChange?.(e.target.checked)} />
   )
 }));
 
@@ -156,22 +160,96 @@ const sectionSwitch = (title) =>
 const sentTelegram = () => mockSave.mock.calls.at(-1)[0].thirdParties.telegram;
 const card = () => container.querySelector('[data-cy=voiceSamplesCard]');
 const cardLines = () => [...card().children].slice(0, 2).map((d) => d.textContent);
+const byId = (id) => container.querySelector(`[id="${id}"]`);
+const type = async (input, value) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await settle();
+};
+const addMailbox = () => click([...container.querySelectorAll('button')].find((b) => b.textContent === '+ Προσθήκη γραμματοκιβωτίου'));
+
+// the settings page around the form: it gives the form the organisation it fetched; `refetch` is
+// that fetch again after a save (the page's own re-sync)
+let setPageOrganization;
+function SettingsPage({ initial }) {
+  const [organization, setOrganization] = React.useState(initial);
+  setPageOrganization = setOrganization;
+  return <ThirdPartiesForm organization={organization} />;
+}
+const refetch = async (organization) => {
+  await act(async () => setPageOrganization(organization));
+  await settle();
+};
+
+// what the server answers a save with: the organisation as stored, a new version, secrets masked
+const MASK = '**********';
+const SECRETS = ['appPassword', 'password', 'apiKey', 'keyId', 'applicationKey', 'botToken', 'clientSecret', 'refreshToken'];
+const asStored = (part) =>
+  Object.fromEntries(
+    Object.entries(part)
+      .filter(([k]) => !k.endsWith('Updated'))
+      .map(([k, v]) => [k, SECRETS.includes(k) && v ? MASK : v])
+  );
+const answerOf = (sent) => ({
+  ...sent,
+  __v: (sent.__v || 0) + 1,
+  thirdParties: Object.fromEntries(
+    Object.entries(sent.thirdParties || {}).map(([k, v]) => [k, v === null ? null : Array.isArray(v) ? v.map(asStored) : asStored(v)])
+  )
+});
+
+// an organisation shaped like the landlord's: every section on (e-mail by Gmail, B2, SMS, Telegram,
+// a mailbox reader), the bot's switch as given
+const everySectionOn = (telegram = {}) => ({
+  ...baseOrganization,
+  __v: 1,
+  thirdParties: {
+    gmail: { selected: true, email: 'apostoleas@example.invalid', appPassword: MASK, fromEmail: ME, replyToEmail: ME },
+    b2: { keyId: MASK, applicationKey: MASK, endpoint: 'https://s3.example.invalid', bucket: 'dokimi-alfa' },
+    smsGateway: { selected: true, url: 'https://sms.example.invalid', username: 'dokimi', password: MASK, countryCode: '+30' },
+    telegram: { selected: true, botToken: MASK, adminChatId: '777', ...telegram },
+    mailReaders: [{ provider: 'gmail', email: 'anagnostis@example.invalid', clientId: 'c1', clientSecret: MASK, refreshToken: MASK, label: 'ΔΟΚΙΜΗ' }]
+  }
+});
+// the body an untouched form's «Αποθήκευση» sends for everySectionOn(), written out: the stored values,
+// every «…Updated» false, B2 with its keys (never null)
+const untouchedBody = (recordRentPayments) => ({
+  ...everySectionOn(),
+  thirdParties: {
+    gmail: { selected: true, email: 'apostoleas@example.invalid', appPassword: MASK, appPasswordUpdated: false, fromEmail: ME, replyToEmail: ME },
+    smtp: { selected: false, server: '', port: 25, secure: false, authentication: true, username: '', password: '', passwordUpdated: false, fromEmail: ME, replyToEmail: ME },
+    mailgun: { selected: false, apiKey: '', apiKeyUpdated: false, domain: '', fromEmail: ME, replyToEmail: ME },
+    b2: { keyId: MASK, applicationKey: MASK, keyIdUpdated: false, applicationKeyUpdated: false, endpoint: 'https://s3.example.invalid', bucket: 'dokimi-alfa' },
+    smsGateway: { selected: true, url: 'https://sms.example.invalid', username: 'dokimi', password: MASK, passwordUpdated: false, countryCode: '+30' },
+    telegram: { selected: true, botToken: MASK, botTokenUpdated: false, adminChatId: '777', recordRentPayments },
+    mailReaders: [{ provider: 'gmail', email: 'anagnostis@example.invalid', clientId: 'c1', clientSecret: MASK, refreshToken: MASK, label: 'ΔΟΚΙΜΗ', clientSecretUpdated: false, refreshTokenUpdated: false }]
+  }
+});
 
 afterAll(() => expect([...new Set(missingKeys)]).toEqual([]));
 beforeEach(() => {
   mockSave.mockReset();
+  mockToast.error.mockReset();
   mockSave.mockImplementation(async (o) => o);
   mockSamples.mockReset();
   mockSamples.mockResolvedValue({ items: [], stats: { total: 0, validated: 0, rejected: 0, abandoned: 0, validatedLe1: 0 } });
 });
-afterEach(async () => {
+async function unmount() {
   if (root) {
     await act(async () => root.unmount());
     document.body.removeChild(container);
     queryClient.clear();
     root = null;
   }
-});
+}
+/** A reload: the page mounted again, from what is stored. */
+async function remount(element) {
+  await unmount();
+  await mount(element);
+}
+afterEach(unmount);
 
 // ── A. the switch in the form ─────────────────────────────────────────────────────────────
 describe('A: the switch in the Telegram section (S1, S2)', () => {
@@ -227,13 +305,19 @@ describe('A: the switch in the Telegram section (S1, S2)', () => {
     expect(sentTelegram().recordRentPayments).toBe(true);
   });
 
-  it('turned on, then off: each save sends what the switch shows, as a boolean', async () => {
+  // (EXEC-1b-B3) was: the toggle moved and only «Αποθήκευση» sent it; now each flip is a save of its own
+  it('turned on, then off: each flip sends what the switch shows, as a boolean; «Αποθήκευση» too', async () => {
     await mount(<ThirdPartiesForm organization={withTelegram({})} />);
     await click(recordSwitch());
     expect(recordSwitch().checked).toBe(true);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(sentTelegram()).toEqual({ selected: true, botToken: '**********', botTokenUpdated: false, adminChatId: '777', recordRentPayments: true });
     await submit();
+    expect(mockSave).toHaveBeenCalledTimes(2);
     expect(sentTelegram()).toEqual({ selected: true, botToken: '**********', botTokenUpdated: false, adminChatId: '777', recordRentPayments: true });
     await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(3);
+    expect(sentTelegram().recordRentPayments).toBe(false);
     await submit();
     expect(sentTelegram().recordRentPayments).toBe(false);
   });
@@ -256,18 +340,21 @@ describe('A: the switch in the Telegram section (S1, S2)', () => {
 
 // ── B. the list follows the SAVED switch ──────────────────────────────────────────────────
 describe('B: the list\'s title and helper follow the saved switch, never the unsaved toggle', () => {
-  it('stored off: today\'s title and helper; the toggle turned on and not saved changes nothing', async () => {
+  // (EXEC-1b-B3) was: the toggle turned and not saved changed nothing; now the flip IS the save
+  it('stored off: today\'s title and helper; the switch flipped on: saved, and the list follows the answer', async () => {
     await mount(<ThirdPartiesForm organization={withTelegram({})} />);
     expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
     await click(recordSwitch());
-    expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(cardLines()).toEqual([S3, S4]);
   });
 
-  it('stored on: S3 and S4; the toggle turned off and not saved changes nothing', async () => {
+  it('stored on: S3 and S4; the switch flipped off: saved, and the list follows the answer', async () => {
     await mount(<ThirdPartiesForm organization={withTelegram({ recordRentPayments: true })} />);
     expect(cardLines()).toEqual([S3, S4]);
     await click(recordSwitch());
-    expect(cardLines()).toEqual([S3, S4]);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
   });
 
   it('stored as the text «true»: today\'s title', async () => {
@@ -319,6 +406,197 @@ describe('B: the list\'s title and helper follow the saved switch, never the uns
     await click(recordSwitch());
     await submit();
     expect(cardLines()).toEqual([S3, S4]);
+  });
+});
+
+// ── C. the switch saves itself when it is flipped (EXEC-1b-B3) ─────────────────────────────────────
+// The answer of a save is what the server would store (answerOf); the page fetches the organisations
+// again after it (refetch) and the form re-syncs to them.
+describe('C: the flip of the bot\'s switch is a save of its own', () => {
+  beforeEach(() => mockSave.mockImplementation(async (o) => answerOf(o)));
+
+  it('(1) on, nothing else touched: one request, the untouched «Αποθήκευση» body with true; off again: the same with false', async () => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await submit(); // what an untouched «Αποθήκευση» sends
+    expect(mockSave.mock.calls[0][0]).toEqual(untouchedBody(false));
+    await remount(<SettingsPage initial={everySectionOn()} />);
+    mockSave.mockClear();
+
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    const on = mockSave.mock.calls[0][0];
+    expect(on).toEqual(untouchedBody(true));
+    expect(recordSwitch().checked).toBe(true);
+    expect(cardLines()).toEqual([S3, S4]);
+    await refetch(answerOf(on));
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(recordSwitch().checked).toBe(true);
+
+    // a reload: the page as stored
+    await remount(<SettingsPage initial={answerOf(on)} />);
+    expect(recordSwitch().checked).toBe(true);
+    expect(cardLines()).toEqual([S3, S4]);
+
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(2);
+    expect(mockSave.mock.calls[1][0]).toEqual({ ...untouchedBody(false), __v: 2 });
+    expect(recordSwitch().checked).toBe(false);
+    expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
+  });
+
+  it('(2) edits typed in OTHER sections: not in the flip\'s request, still in their fields after the answer, then sent by «Αποθήκευση»', async () => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await type(byId('gmail_email'), 'allos@example.invalid');
+    await type(byId('gmail_appPassword'), 'neos-kodikos');
+    await addMailbox();
+    await type(byId('mailReaders.1.email'), 'deuteros@example.invalid');
+    await click(sectionSwitch('Backblaze B2 Cloud Storage')); // off: a save would erase its keys
+    expect(byId('keyId')).toBeNull();
+
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    const flip = mockSave.mock.calls[0][0];
+    expect(flip).toEqual(untouchedBody(true));
+
+    await refetch(answerOf(flip));
+    expect(recordSwitch().checked).toBe(true);
+    expect(byId('gmail_email').value).toBe('allos@example.invalid');
+    expect(byId('gmail_appPassword').value).toBe('neos-kodikos');
+    expect(byId('mailReaders.1.email').value).toBe('deuteros@example.invalid');
+    expect(sectionSwitch('Backblaze B2 Cloud Storage').checked).toBe(false);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+
+    await submit();
+    expect(mockSave).toHaveBeenCalledTimes(2);
+    const saved = mockSave.mock.calls[1][0];
+    expect(saved.__v).toBe(2);
+    expect(saved.thirdParties.gmail).toEqual({
+      selected: true, email: 'allos@example.invalid', appPassword: 'neos-kodikos', appPasswordUpdated: true, fromEmail: ME, replyToEmail: ME
+    });
+    expect(saved.thirdParties.b2).toBeNull();
+    expect(saved.thirdParties.mailReaders.map((r) => r.email)).toEqual(['anagnostis@example.invalid', 'deuteros@example.invalid']);
+    expect(saved.thirdParties.telegram).toEqual(untouchedBody(true).thirdParties.telegram);
+  });
+
+  it('(2) an edit typed while the request is on its way is kept too', async () => {
+    let answer;
+    mockSave.mockImplementationOnce((o) => new Promise((resolve) => { answer = () => resolve(answerOf(o)); }));
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await click(recordSwitch());
+    await type(byId('smsUsername'), 'allos');
+    await act(async () => answer());
+    await settle();
+    await refetch(answerOf(mockSave.mock.calls[0][0]));
+    expect(byId('smsUsername').value).toBe('allos');
+    expect(mockSave.mock.calls[0][0]).toEqual(untouchedBody(true));
+  });
+
+  it('(3) the Telegram fields edited and not saved: the flip sends them as the form shows them; then as stored', async () => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await type(byId('telegramBotToken'), '123456:NEW');
+    await type(byId('telegramAdminChatId'), '888');
+    await click(recordSwitch());
+    const flip = mockSave.mock.calls[0][0];
+    expect(flip).toEqual({
+      ...untouchedBody(true),
+      thirdParties: {
+        ...untouchedBody(true).thirdParties,
+        telegram: { selected: true, botToken: '123456:NEW', botTokenUpdated: true, adminChatId: '888', recordRentPayments: true }
+      }
+    });
+    await refetch(answerOf(flip));
+    // the Telegram part was saved: it shows the stored one (the token masked), not the typed secret
+    expect(byId('telegramBotToken').value).toBe(MASK);
+    expect(byId('telegramAdminChatId').value).toBe('888');
+    await submit();
+    expect(sentTelegram()).toEqual({ selected: true, botToken: MASK, botTokenUpdated: false, adminChatId: '888', recordRentPayments: true });
+  });
+
+  it('(3) the section just turned on and not saved: the flip sends it on', async () => {
+    await mount(<SettingsPage initial={everySectionOn({ selected: false, botToken: '' })} />);
+    expect(recordSwitch()).toBeNull();
+    await click(sectionSwitch('Ειδοποιήσεις Telegram'));
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(sentTelegram()).toEqual({ selected: true, botToken: '', botTokenUpdated: false, adminChatId: '777', recordRentPayments: true });
+  });
+
+  it.each([
+    ['409 from a save made elsewhere', () => ({ response: { status: 409, data: { message: 'Ο οργανισμός τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.', el: true } } })],
+    ['403', () => ({ response: { status: 403, data: { message: 'Ο ρόλος σας δεν επιτρέπει αυτή την αλλαγή.', el: true } } })],
+    ['a dropped connection', () => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })]
+  ])('(4) %s: the switch back, the message of a failed «Αποθήκευση», nothing else changed; the next flip works', async (_n, failure) => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await type(byId('gmail_email'), 'allos@example.invalid');
+    mockSave.mockRejectedValueOnce(failure());
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(recordSwitch().checked).toBe(false);
+    expect(recordSwitch().disabled).toBe(false);
+    expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
+    expect(byId('gmail_email').value).toBe('allos@example.invalid');
+    expect(mockToast.error).toHaveBeenCalledTimes(1);
+    const said = mockToast.error.mock.calls[0][0];
+
+    mockSave.mockRejectedValueOnce(failure());
+    await submit();
+    expect(mockToast.error).toHaveBeenCalledTimes(2);
+    expect(said).toBe(mockToast.error.mock.calls[1][0]);
+
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(3);
+    expect(sentTelegram().recordRentPayments).toBe(true);
+    expect(recordSwitch().checked).toBe(true);
+    expect(cardLines()).toEqual([S3, S4]);
+    expect(mockToast.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('(5) two quick flips: one request at a time; the second is built on the first one\'s answer', async () => {
+    let answer;
+    mockSave.mockImplementationOnce((o) => new Promise((resolve) => { answer = () => resolve(answerOf(o)); }));
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await click(recordSwitch());
+    expect(recordSwitch().checked).toBe(true);
+    await click(recordSwitch()); // while the first is on its way
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(recordSwitch().checked).toBe(true);
+    await act(async () => answer());
+    await settle();
+    // flipped again before the page has fetched the organisations again: on the answer's version,
+    // not on the copy the server would refuse with a 409
+    await click(recordSwitch());
+    expect(mockSave).toHaveBeenCalledTimes(2);
+    expect(mockSave.mock.calls[1][0]).toEqual({ ...untouchedBody(false), __v: 2 });
+    expect(recordSwitch().checked).toBe(false);
+    expect(cardLines()).toEqual([TODAY_TITLE, TODAY_HELPER]);
+  });
+
+  it('(6) «Αποθήκευση» with edits: its request as before, and the form re-syncs to the stored organisation as before', async () => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await type(byId('gmail_appPassword'), 'neos-kodikos');
+    await type(byId('smsUrl'), 'https://sms2.example.invalid');
+    await submit();
+    const saved = mockSave.mock.calls[0][0];
+    expect(saved).toEqual({
+      ...untouchedBody(false),
+      thirdParties: {
+        ...untouchedBody(false).thirdParties,
+        gmail: { ...untouchedBody(false).thirdParties.gmail, appPassword: 'neos-kodikos', appPasswordUpdated: true },
+        smsGateway: { ...untouchedBody(false).thirdParties.smsGateway, url: 'https://sms2.example.invalid' }
+      }
+    });
+    await refetch(answerOf(saved));
+    expect(byId('gmail_appPassword').value).toBe(MASK);
+    expect(byId('smsUrl').value).toBe('https://sms2.example.invalid');
+  });
+
+  it('(6) a flip whose re-sync never came (the fetch failed), then «Αποθήκευση»: that save re-syncs as before', async () => {
+    await mount(<SettingsPage initial={everySectionOn()} />);
+    await click(recordSwitch()); // answered; the page does not fetch the organisations again
+    await type(byId('gmail_appPassword'), 'neos-kodikos');
+    await submit();
+    await refetch(answerOf(mockSave.mock.calls[1][0]));
+    expect(byId('gmail_appPassword').value).toBe(MASK);
   });
 });
 

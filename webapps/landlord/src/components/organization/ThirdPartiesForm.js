@@ -95,6 +95,8 @@ const isRangeIssue = (error) => ['too_small', 'too_big'].includes(error?.type);
 
 // the bot records rent payments only when the stored switch is exactly true
 const savedRecordOf = (o) => o?.thirdParties?.telegram?.recordRentPayments === true;
+// (EXEC-1b-B3) the Telegram part of the form: what a flip of the bot's switch sends as the form shows
+const TELEGRAM_FIELDS = ['telegramActive', 'telegramBotToken', 'telegramAdminChatId', 'telegramRecordRentPayments'];
 
 export default function ThirdPartiesForm({ organization }) {
   const { t } = useTranslation('common');
@@ -104,10 +106,16 @@ export default function ThirdPartiesForm({ organization }) {
   // and from each save's answer (a refetch that fails must not leave the list on the old value)
   const [savedRecord, setSavedRecord] = useState(savedRecordOf(organization));
   useEffect(() => setSavedRecord(savedRecordOf(organization)), [organization]);
+  // (EXEC-1b-B3) the organisation as the last save answered it, until the page gives a newer one: a
+  // second flip before the organisations are fetched again is built on its version, not on a copy
+  // the server refuses with a 409
+  const [answered, setAnswered] = useState(null);
+  useEffect(() => setAnswered(null), [organization]);
   const { mutateAsync } = useMutation({
     mutationFn: updateOrganization,
     onSuccess: (updatedOrganization) => {
       setSavedRecord(savedRecordOf(updatedOrganization));
+      setAnswered(updatedOrganization);
       updateStoreOrganization(store, updatedOrganization);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ORGANIZATIONS] });
     },
@@ -184,11 +192,23 @@ export default function ThirdPartiesForm({ organization }) {
     };
   }, [organization]);
 
-  const { register, handleSubmit, watch, setValue, control, formState: { isSubmitting, errors } } = useForm({
+  // (EXEC-1b-B3) from a flip of the bot's switch until the form re-syncs to the stored organisation
+  // (the values it was flipped on): that re-sync keeps what is typed in the other sections, which
+  // the flip did not send
+  const [keepEditsOf, setKeepEditsOf] = useState(null);
+  const [flipping, setFlipping] = useState(false);
+  const { register, handleSubmit, watch, setValue, getValues, control, formState: { isSubmitting, errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: initialValues,
-    values: initialValues
+    values: initialValues,
+    resetOptions: keepEditsOf ? { keepValues: true } : undefined
   });
+  // ... but the Telegram part was saved: it shows the stored one (a typed token masked again)
+  useEffect(() => {
+    if (!keepEditsOf || keepEditsOf === initialValues) return;
+    for (const name of TELEGRAM_FIELDS) setValue(name, initialValues[name]);
+    setKeepEditsOf(null);
+  }, [initialValues, keepEditsOf, setValue]);
   const { fields: readerFields, append: appendReader, remove: removeReader } =
     useFieldArray({ control, name: 'mailReaders' });
 
@@ -200,8 +220,9 @@ export default function ThirdPartiesForm({ organization }) {
   const telegramActive = watch('telegramActive');
   const mailReadersActive = watch('mailReadersActive');
 
-  const onSubmit = useCallback(
-    async (values) => {
+  // the form's one request: `values` over the organisation `stored`
+  const requestOf = useCallback(
+    (values, stored = organization) => {
       const formData = { thirdParties: {} };
       if (values.emailDeliveryServiceActive) {
         formData.thirdParties.gmail = {
@@ -322,9 +343,41 @@ export default function ThirdPartiesForm({ organization }) {
       } else {
         formData.thirdParties.mailReaders = [];
       }
-      await mutateAsync(mergeOrganization(organization, formData));
+      return mergeOrganization(stored, formData);
     },
-    [mutateAsync, organization, initialValues]
+    [organization, initialValues]
+  );
+
+  const onSubmit = useCallback(
+    async (values) => {
+      setKeepEditsOf(null);
+      await mutateAsync(requestOf(values));
+    },
+    [mutateAsync, requestOf]
+  );
+
+  // (EXEC-1b-B3) the bot's switch saves itself when it is flipped: the request for the organisation
+  // as stored, but for the Telegram part as the form shows it with the switch's new position. A
+  // failure puts the switch back (the mutation says why, as for «Αποθήκευση»).
+  const onRecordFlip = useCallback(
+    async (on) => {
+      const shown = getValues();
+      setValue('telegramRecordRentPayments', on);
+      setFlipping(true);
+      setKeepEditsOf(initialValues);
+      const telegram = Object.fromEntries(TELEGRAM_FIELDS.map((name) => [name, shown[name]]));
+      try {
+        await mutateAsync(
+          requestOf({ ...initialValues, ...telegram, telegramRecordRentPayments: on }, answered || organization)
+        );
+      } catch {
+        setValue('telegramRecordRentPayments', shown.telegramRecordRentPayments);
+        setKeepEditsOf(null);
+      } finally {
+        setFlipping(false);
+      }
+    },
+    [getValues, setValue, mutateAsync, requestOf, initialValues, answered, organization]
   );
 
   return (
@@ -444,7 +497,7 @@ export default function ThirdPartiesForm({ organization }) {
             <div className="mt-4">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="telegramRecordRentPayments">{t('Record rent payments from the bot')}</Label>
-                <Switch id="telegramRecordRentPayments" checked={watch('telegramRecordRentPayments')} onCheckedChange={(v) => setValue('telegramRecordRentPayments', v)} />
+                <Switch id="telegramRecordRentPayments" checked={watch('telegramRecordRentPayments')} onCheckedChange={onRecordFlip} disabled={flipping || isSubmitting} />
               </div>
               <div className="text-xs text-muted-foreground">
                 {t('When on, a rent payment you confirm in Telegram is recorded in Rents. When off, commands are recorded only as samples.')}
@@ -526,7 +579,7 @@ export default function ThirdPartiesForm({ organization }) {
           </div>
         ) : null}
       </SectionWithSwitch>
-      <Button type="submit" disabled={isSubmitting} data-cy="submit">
+      <Button type="submit" disabled={isSubmitting || flipping} data-cy="submit">
         {!isSubmitting ? t('Save') : t('Saving')}
       </Button>
     </form>
