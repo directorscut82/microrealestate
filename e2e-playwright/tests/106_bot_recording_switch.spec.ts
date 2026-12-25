@@ -19,6 +19,9 @@
  * WHAT IT CANNOT DO: a run that is killed after the «on» test, or whose restore itself fails, leaves
  * the switch on in the test organisation. That organisation has no bot token, so no poller reads
  * it, and the next run starts by removing the switch.
+ * The seeded command rows carry `settledAt` two days back and `lookedAt` now: the live poller's
+ * pass resolves an `unknown` command it has not looked at for an hour (botexecution.ts), and on
+ * 25/12 it turned the seeded «Προς έλεγχο» row into «Δεν καταχωρήθηκε» between two tests.
  * Command rows and bell rows are seeded straight into the database (the only writer of either is a
  * whole Telegram dialogue), each carrying the marker below. Invented names and amounts.
  */
@@ -87,7 +90,7 @@ function seed(): void {
         intent: 'rentPayment', personId: 'e2e-106-${i}', personName: '${name}', personConfidence: 1,
         amount: ${100 - i * 10}, amountSource: 'text', month: 12, year: 2026,
         transcript: [{ text: 'ενοίκιο', source: 'text' }], telegramFileIds: [], decodes: [],
-        corrections: 0, outcome: 'validated'${state ? `, mode: 'execute', execution: { state: '${state}' }` : ''}
+        corrections: 0, outcome: 'validated'${state ? `, mode: 'execute', execution: { state: '${state}', settledAt: new Date(Date.now() - 172800000), lookedAt: new Date() }` : ''}
       },
       createdDate: new Date(Date.now() - ${i} * 60000), updatedDate: new Date()
     }`
