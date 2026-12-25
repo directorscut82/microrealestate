@@ -1,12 +1,12 @@
 import '@/app/globals.css';
-import { cn } from '@/utils';
+import '@/fonts/fallback.css';
 import { EnvScript } from 'next-runtime-env';
 import { Locale } from '@microrealestate/types';
 import type { Metadata } from 'next';
 import { unstable_noStore as noStore } from 'next/cache';
 import Providers from '@/components/providers';
 import type { ReactNode } from 'react';
-import { Roboto } from 'next/font/google';
+import { robotoFamily } from '@/fonts';
 import { Toaster } from '@/components/ui/toaster';
 
 const APP_NAME = process.env.APP_NAME || 'MicroRealEstate';
@@ -23,12 +23,6 @@ export const metadata: Metadata = {
   keywords:
     'real estate, landlord, property, rental, property management platform, property management software, property management system'
 };
-
-const roboto = Roboto({
-  weight: ['300', '400', '500', '700'],
-  display: 'swap',
-  subsets: ['latin', 'latin-ext']
-});
 
 export default async function RootLayout({
   params: { lang },
@@ -54,7 +48,10 @@ export default async function RootLayout({
           }}
         />
       </head>
-      <body className={cn('min-h-screen', roboto.className)}>
+      <body
+        className="min-h-screen"
+        style={{ fontFamily: robotoFamily, fontStyle: 'normal' }}
+      >
         <Providers>
           {children}
           <Toaster />

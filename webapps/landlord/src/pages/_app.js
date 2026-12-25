@@ -9,6 +9,7 @@ import '@react-pdf-viewer/default-layout/lib/styles/index.css';
 import 'react-awesome-lightbox/build/style.css';
 import '../components/PdfViewer/pdfviewer.css';
 import '../components/RichTextEditor/richtexteditor.css';
+import '../fonts/fallback.css';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Application from '../components/Application';
@@ -18,7 +19,7 @@ import ErrorBoundary from '../components/ErrorBoundary';
 import Head from 'next/head';
 import { InjectStoreContext } from '../store';
 import moment from 'moment';
-import { IBM_Plex_Mono, Manrope } from 'next/font/google';
+import { fontMono, fontSans } from '../fonts';
 import { ThemeProvider } from 'next-themes';
 import { useEffect } from 'react';
 import useTranslation from 'next-translate/useTranslation';
@@ -66,27 +67,15 @@ if (config.NODE_ENV === 'development') {
 // Manrope carries everything: page titles, body, buttons, tables, labels.
 // Warm humanist sans with first-class Greek glyphs. Hierarchy comes from
 // size + weight (400 body, 500 emphasis), not from a separate display family.
-const manrope = Manrope({
-  weight: ['300', '400', '500', '600'],
-  display: 'swap',
-  subsets: ['latin', 'latin-ext', 'greek'],
-  variable: '--font-sans'
-});
-
 // IBM Plex Mono carries currency cells and any column where numbers stack.
 // Warmer / less terminal than JetBrains Mono. Tabular numerals enabled via CSS.
-const plexMono = IBM_Plex_Mono({
-  weight: ['400', '500'],
-  display: 'swap',
-  subsets: ['latin', 'latin-ext'],
-  variable: '--font-mono'
-});
+// Both are loaded from ../fonts (see there why each subset is its own family).
 
 // `--font-display` kept as an alias of the sans variable so any remaining
 // `font-display` consumers still resolve, but render in Manrope at the
 // caller's weight, not in a different family. Drop the alias once consumers
 // migrate to font-sans.
-const fontVariables = `${manrope.variable} ${plexMono.variable}`;
+const fontVariables = { '--font-sans': fontSans, '--font-mono': fontMono };
 
 function MyApp(props) {
   const { Component, pageProps } = props;
@@ -96,10 +85,8 @@ function MyApp(props) {
 
   // Apply font CSS variables to <html> so Radix portals inherit them.
   if (typeof document !== 'undefined') {
-    document.documentElement.classList.add(
-      manrope.variable,
-      plexMono.variable
-    );
+    document.documentElement.style.setProperty('--font-sans', fontSans);
+    document.documentElement.style.setProperty('--font-mono', fontMono);
   }
 
   // Reset retired theme values from localStorage to 'system'.
@@ -137,7 +124,7 @@ function MyApp(props) {
       >
         {t('Skip to content')}
       </a>
-      <main id="main-content" className={`${fontVariables} font-sans`}>
+      <main id="main-content" className="font-sans" style={fontVariables}>
         <ThemeProvider
           attribute="class"
           defaultTheme="light"

@@ -1,0 +1,23 @@
+/*
+ * The metric-adjusted Arial each family falls back to, for a character no subset has («→» in
+ * Manrope, every Greek letter in IBM Plex Mono) and while the files load. next/font/local
+ * computes these values from the font file and cannot be given them: these are the ones
+ * next/font/google wrote for the build of nas db16b727 (next 14.2.26). See README.md.
+ */
+@font-face {
+  font-family: '__Manrope_Fallback';
+  src: local("Arial");
+  ascent-override: 103.31%;
+  descent-override: 29.07%;
+  line-gap-override: 0.00%;
+  size-adjust: 103.19%;
+}
+
+@font-face {
+  font-family: '__IBM_Plex_Mono_Fallback';
+  src: local("Arial");
+  ascent-override: 76.16%;
+  descent-override: 20.43%;
+  line-gap-override: 0.00%;
+  size-adjust: 134.59%;
+}

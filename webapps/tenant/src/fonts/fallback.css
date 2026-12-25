@@ -1,0 +1,14 @@
+/*
+ * The metric-adjusted Arial Roboto falls back to, for a character no subset has and while the
+ * files load. next/font/local computes these values from the font file and cannot be given
+ * them: these are the ones next/font/google wrote for the build of nas db16b727
+ * (next 14.2.26). See README.md.
+ */
+@font-face {
+  font-family: '__Roboto_Fallback';
+  src: local("Arial");
+  ascent-override: 92.98%;
+  descent-override: 24.47%;
+  line-gap-override: 0.00%;
+  size-adjust: 99.78%;
+}
