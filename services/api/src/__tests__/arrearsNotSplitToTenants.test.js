@@ -127,18 +127,28 @@ describe('the CONSUMERS, so the value cannot be computed and dropped again', () 
     );
   });
 
-  it('an AMENDED amount drops it on both lanes', () => {
-    // Once the operator types a figure it is their answer to both questions; keeping a
-    // parse-derived second figure beside it would silently disagree with what they typed.
+  it('an AMENDED amount: the bell lane drops it, the window keeps the previous balance apart', () => {
+    // The bell lane: once a figure arrives it is the operator's answer to both questions;
+    // keeping a parse-derived second figure beside it would silently disagree with it.
     const inbox = read('../managers/inboxmanager.ts');
     expect(inbox).toMatch(
       /chargeableAmount:\s*\n?\s*totalAmount !== undefined \? undefined : p\.chargeableAmount/
     );
+    // The window lane (the owner's decision of 25/12/2026, order BILLAMOUNT): a corrected
+    // «Ποσό» on a bill with a previous balance charges the typed amount minus the part the
+    // read kept apart. ONE function decides the card's note and what the confirm sends, so
+    // the value still cannot be computed and dropped again.
     const dialog = read(
       '../../../../webapps/landlord/src/components/buildings/BillImportDialog.js'
     );
-    expect(dialog).toContain('? undefined');
-    expect(dialog).toContain('r.parsed.chargeableAmount');
+    expect(dialog).toMatch(
+      /chargeableAmount: chargeableOf\(amountOverrides\[r\._uid\], r\.parsed\)\s*\.chargeableAmount/
+    );
+    expect(dialog).toContain('chargeableOf(amountOverride, parsed).note');
+    const prefill = read(
+      '../../../../webapps/landlord/src/utils/billExpensePrefill.js'
+    );
+    expect(prefill).toContain('export function chargeableOf(');
   });
 
   it('the landlord is TOLD when the two figures differ', () => {
