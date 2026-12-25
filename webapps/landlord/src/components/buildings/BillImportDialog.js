@@ -22,8 +22,8 @@ import {
 } from '../ui/select';
 import { Badge } from '../ui/badge';
 import {
-  amountEdited,
   buildExpensePrefill,
+  chargeableOf,
   providerLabel
 } from '../../utils/billExpensePrefill';
 import {
@@ -507,10 +507,10 @@ function ResultCard({
    * derivation, in the one place that has the evidence.
    */
   const priorBalance = Number(parsed?.priorBalance) || 0;
-  // Once «Ποσό» is not the amount read, the typed figure is what is divided, so the note
-  // that only this period's amount is charged would be false (billExpensePrefill).
-  const edited = amountEdited(amountOverride, parsed.totalAmount);
-  const hasArrears = priorBalance > 0.005 && !edited;
+  // The note stays when «Ποσό» is corrected, with the figure the tenants are then charged
+  // (the typed amount minus the previous balance, D2); the confirm sends that same figure.
+  const arrearsCurrent = chargeableOf(amountOverride, parsed).note;
+  const hasArrears = priorBalance > 0.005 && arrearsCurrent !== null;
   /**
    * The parser's own observations, which reached no surface on THIS lane.
    *
@@ -706,9 +706,7 @@ function ResultCard({
                       // 205,87). Printing an equation that does not add up is the defect
                       // the owner-statement PDF already taught this repo.
                       arrears: formatNumber(priorBalance),
-                      current: formatNumber(
-                        Number(result.parsed.chargeableAmount)
-                      )
+                      current: formatNumber(arrearsCurrent)
                     }
                   )}
                 </span>
@@ -843,7 +841,10 @@ function ResultCard({
                   {t('Expense')}
                 </label>
                 <Select
-                  value={expenseId || undefined}
+                  // '' and never undefined: given undefined the Radix select keeps
+                  // «Δημιουργία νέας δαπάνης» after its form was cancelled, and does not
+                  // fire for it again (R5); '' shows the placeholder.
+                  value={expenseId || ''}
                   onValueChange={(val) => {
                     if (val === '__new__') {
                       onCreateExpense(keyOf(result), selectedBuilding);
@@ -1190,7 +1191,12 @@ export default function BillImportDialog({ open, setOpen, building }) {
     };
     const badAmount = confirmable.find(({ r }) => {
       const v = effectiveAmount(r);
-      return !Number.isFinite(v) || v <= 0.005;
+      return (
+        !Number.isFinite(v) ||
+        v <= 0.005 ||
+        // a total not above the previous balance the read kept apart
+        chargeableOf(amountOverrides[r._uid], r.parsed).refused
+      );
     });
     if (badAmount) {
       toast.error(
@@ -1220,16 +1226,11 @@ export default function BillImportDialog({ open, setOpen, building }) {
           billingId: r.parsed.billingId,
           totalAmount: effectiveAmount(r),
           // What tenants may be charged, when the document states it apart from what is
-          // OWED. Sent only while «Ποσό» is the amount read (the same rule as the card's
-          // note): once the operator types another figure it is their answer to both
-          // questions, and inventing a second one from the parse would silently disagree
-          // with what they typed. Typing the read amount back restores it.
-          chargeableAmount: amountEdited(
-            amountOverrides[r._uid],
-            r.parsed.totalAmount
-          )
-            ? undefined
-            : r.parsed.chargeableAmount,
+          // OWED: the read one while «Ποσό» is the amount read; once it is corrected, on a
+          // bill with a previous balance the typed amount minus that balance (D2), otherwise
+          // nothing (the typed figure is divided). The card's note says the same figure.
+          chargeableAmount: chargeableOf(amountOverrides[r._uid], r.parsed)
+            .chargeableAmount,
           periodStart: r.parsed.periodStart,
           periodEnd: r.parsed.periodEnd,
           issueDate: r.parsed.issueDate,

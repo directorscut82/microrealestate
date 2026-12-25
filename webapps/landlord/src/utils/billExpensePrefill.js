@@ -85,13 +85,10 @@ const PROVIDER_LABEL = {
 /**
  * Has the landlord changed «Ποσό» on an import card from the amount the app read?
  *
- * The window's ONE rule for a bill that states what is to be paid apart from what this bill
- * charges (a previous balance, ΕΥΔΑΠ and NOVA): while «Ποσό» is the amount read, this bill's
- * amount is divided and the note says so; once it is another figure, that typed figure is
- * divided and the note is not true any more. The note and the figure sent both ask this, so
- * they cannot disagree. Compared in cents, so «50», «50,00» and «50.00» typed back are the
- * amount read, and so is an emptied field (the confirm sends the read amount); an unreadable
- * one is a change (the confirm refuses it). `override` undefined = untouched.
+ * Compared in cents, so «50», «50,00» and «50.00» typed back are the amount read, and so is
+ * an emptied field (the confirm sends the read amount); an unreadable one is a change (the
+ * confirm refuses it). `override` undefined = untouched. What a change does to the tenants'
+ * part: `chargeableOf` below.
  */
 export function amountEdited(override, readAmount) {
   if (override === undefined) return false;
@@ -100,6 +97,48 @@ export function amountEdited(override, readAmount) {
   const typed = parseGreekMoney(override);
   if (!Number.isFinite(typed)) return true;
   return Math.round(typed * 100) !== Math.round(Number(readAmount) * 100);
+}
+
+/**
+ * What the tenants are charged of an import card's bill, and the figure of the note that the
+ * bill carries a previous balance — ONE function for the note and for what the confirm sends,
+ * so the two cannot disagree.
+ *
+ * The owner's rule (D2, 25/12/2026): the previous balance stays apart. While «Ποσό» is the
+ * amount read, the read chargeable amount, as before. Once it is another figure T on a bill
+ * whose read states a previous balance, the tenants pay T minus the part the read kept apart
+ * (read total − read chargeable), and the note names that figure; a T not above that part is
+ * `refused` (the confirm's bad-amount toast). With no previous balance an edited amount is
+ * charged whole, as before: then nothing is sent apart (`undefined`: the api divides the
+ * total), also when the read took the tenants' part from the itemised lines.
+ *
+ * Returns { chargeableAmount, note (null: no note), refused }. In cents, so 275,88 − 200,00
+ * is 75,88 and not 75,87999….
+ */
+export function chargeableOf(override, parsed) {
+  const prior = (Number(parsed?.priorBalance) || 0) > 0.005;
+  if (!amountEdited(override, parsed?.totalAmount)) {
+    return {
+      chargeableAmount: parsed?.chargeableAmount,
+      note: prior ? Number(parsed?.chargeableAmount) : null,
+      refused: false
+    };
+  }
+  const typed = parseGreekMoney(override);
+  // An unreadable amount: the confirm refuses the amount itself.
+  if (!prior || !Number.isFinite(typed)) {
+    return { chargeableAmount: undefined, note: null, refused: false };
+  }
+  const cents = (v) => Math.round(Number(v) * 100);
+  const read = cents(parsed.totalAmount);
+  const apart =
+    read -
+    (parsed.chargeableAmount === undefined || parsed.chargeableAmount === null
+      ? read
+      : cents(parsed.chargeableAmount));
+  const own = (cents(typed) - apart) / 100;
+  if (!(own > 0.005)) return { chargeableAmount: undefined, note: null, refused: true };
+  return { chargeableAmount: own, note: own, refused: false };
 }
 
 /** The Greek display name for a provider code, or '' when unknown. */

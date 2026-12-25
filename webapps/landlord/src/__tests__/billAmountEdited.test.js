@@ -1,16 +1,19 @@
 /**
- * WHAT IS DIVIDED IS WHAT THE CARD SAYS (order NOVA, amendment N5).
+ * WHAT IS DIVIDED IS WHAT THE CARD SAYS (order NOVA, amendment N5; order BILLAMOUNT, the
+ * owner's decision D2 of 25/12/2026).
  *
  * A bill with a previous balance (ΕΥΔΑΠ, NOVA) states what is to be PAID and what THIS
  * bill charges; the card shows the first in «Ποσό» and a note that the tenants are
  * charged only the second. The rule of the import window, one function for the note and
- * for the figure sent to the api:
+ * for the figure sent to the api (`chargeableOf`):
  *   · «Ποσό» equal to the amount the app read → this bill's amount is divided, note shown;
- *   · «Ποσό» changed → the typed amount is divided, the note is not shown (not true then);
+ *   · «Ποσό» changed → the typed amount minus the previous balance the read kept apart is
+ *     divided, and the note stays with that figure (D2; it used to disappear, and the
+ *     whole typed amount, the previous balance included, was divided);
  *   · the read amount typed back → the first state again.
  * Compared in CENTS, not as text. Invented amounts: 50,00 to pay, 40,00 this bill.
  */
-import { amountEdited } from '../utils/billExpensePrefill';
+import { amountEdited, chargeableOf } from '../utils/billExpensePrefill';
 import { parseGreekMoney } from '../utils/numberformat';
 
 const READ = 50;
@@ -49,7 +52,7 @@ describe('amountEdited — has the landlord changed «Ποσό» from the amount
   });
 });
 
-describe('the window uses it for BOTH the note and the figure it sends', () => {
+describe('the window uses ONE function for BOTH the note and the figure it sends', () => {
   const fs = require('fs');
   const path = require('path');
   const dialog = fs.readFileSync(
@@ -57,33 +60,38 @@ describe('the window uses it for BOTH the note and the figure it sends', () => {
     'utf8'
   );
 
-  it('the note: shown only while «Ποσό» is the amount read', () => {
+  it('the note: its figure is chargeableOf’s, shown while there is one (BILLAMOUNT: was «only while «Ποσό» is the amount read»)', () => {
     expect(dialog).toMatch(
-      /const edited = amountEdited\(amountOverride, parsed\.totalAmount\);\s*const hasArrears = priorBalance > 0\.005 && !edited;/
+      /const arrearsCurrent = chargeableOf\(amountOverride, parsed\)\.note;\s*const hasArrears = priorBalance > 0\.005 && arrearsCurrent !== null;/
     );
+    expect(dialog).toMatch(/current: formatNumber\(arrearsCurrent\)/);
   });
 
-  it('the figure sent: this bill’s amount only while «Ποσό» is the amount read', () => {
+  it('the figure sent: chargeableOf’s (BILLAMOUNT: was «undefined once «Ποσό» is changed»)', () => {
     expect(dialog).toMatch(
-      /chargeableAmount: amountEdited\(\s*amountOverrides\[r\._uid\],\s*r\.parsed\.totalAmount\s*\)\s*\?\s*undefined\s*:\s*r\.parsed\.chargeableAmount/
+      /chargeableAmount: chargeableOf\(amountOverrides\[r\._uid\], r\.parsed\)\s*\.chargeableAmount,/
     );
   });
 });
 
 /** The shares the api stores for the three states, on invented thousandths 400 / 350 / 250. */
 describe('the shares that follow', () => {
-  // What the confirm sends to be divided: this bill's 40 while «Ποσό» is the read 50,
-  // else the typed figure (the dialog sends no chargeableAmount, so the api divides it).
-  const sent = (typed) =>
-    amountEdited(typed, READ) ? parseGreekMoney(typed) : 40;
+  // What the confirm sends to be divided: this bill's 40 while «Ποσό» is the read 50; a
+  // changed figure minus the 10 the read kept apart (D2).
+  const READ_BILL = {
+    totalAmount: READ,
+    chargeableAmount: 40,
+    priorBalance: 10
+  };
+  const sent = (typed) => chargeableOf(typed, READ_BILL).chargeableAmount;
   const shares = (amount) =>
     [400, 350, 250].map((t) => Math.round(amount * t) / 1000);
 
   it('untouched → 16 / 14 / 10 of this bill’s 40', () => {
     expect(shares(sent(undefined))).toEqual([16, 14, 10]);
   });
-  it('changed to 45 → 18 / 15,75 / 11,25 of the typed 45', () => {
-    expect(shares(sent('45,00'))).toEqual([18, 15.75, 11.25]);
+  it('changed to 45 → 14 / 12,25 / 8,75 of the typed 45 less the 10 apart (BILLAMOUNT: was 18 / 15,75 / 11,25 of the whole 45)', () => {
+    expect(shares(sent('45,00'))).toEqual([14, 12.25, 8.75]);
   });
   it('emptied → 16 / 14 / 10, the untouched state, never 20 / 17,50 / 12,50', () => {
     expect(shares(sent(''))).toEqual([16, 14, 10]);

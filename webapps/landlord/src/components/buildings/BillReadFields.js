@@ -135,6 +135,11 @@ export default function BillReadFields({
                       : formatSeedAmount(parsed.totalAmount)
                   }
                   onChange={(e) => onAmountChange(e.target.value)}
+                  // Emptied is «as read» (the confirm sends the amount read), so on leaving
+                  // the box shows it again: what is shown is what will be sent (R4).
+                  onBlur={(e) => {
+                    if (!e.target.value.trim()) onAmountChange(undefined);
+                  }}
                   aria-label={t('Amount')}
                 />
                 <span className="text-muted-foreground">€</span>

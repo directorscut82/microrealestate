@@ -962,7 +962,10 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
               </SelectContent>
             </Select>
             <Select
-              value={expenseId || undefined}
+              // '' and never undefined: given undefined the Radix select keeps
+              // «Δημιουργία νέας δαπάνης» after its form was cancelled, and does not fire
+              // for it again (R5); '' shows the placeholder.
+              value={expenseId || ''}
               disabled={!buildingId}
               onValueChange={(val) => {
                 if (val === '__new__') {
