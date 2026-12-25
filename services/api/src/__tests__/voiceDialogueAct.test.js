@@ -689,6 +689,63 @@ describe('must-hold 3: when a yes or a press becomes the act', () => {
     expect(allPayments()).toHaveLength(1);
   });
 
+  // (B2, E) three refusals of the act, through the whole path
+  it('a command with no sender: a press with no sender is refused too, the buttons stay, nothing claimed', async () => {
+    const c = chat();
+    await c.say(COMMAND, null);
+    const conf = lastButtons();
+    expect(record().voiceCommand.senderId).toBeUndefined();
+    const calls = await c.tap(`vc:${conf.nonce}:y`, { messageId: conf.id, from: null });
+    expect(said(calls)).toEqual([['answerCallbackQuery', REFUSED]]);
+    expect(tg.messages.get(conf.id).buttons).not.toBeNull();
+    expect(record().status).toBe('awaiting_confirmation');
+    expect(record().voiceCommand.execution).toBeUndefined();
+    expect(ledger.calls).toEqual(['preview']);
+    expect(allPayments()).toEqual([]);
+  });
+
+  it('a press whose nonce is not the confirmation\'s: refused, nothing claimed; the confirmation still holds the act', async () => {
+    const c = chat();
+    await c.say(COMMAND);
+    const conf = lastButtons();
+    const other = `${conf.nonce[0] === 'A' ? 'B' : 'A'}${conf.nonce.slice(1)}`;
+    expect(answers(await c.tap(`vc:${other}:y`, { messageId: conf.id }))).toEqual([REFUSED]);
+    expect(record().status).toBe('awaiting_confirmation');
+    expect(record().voiceCommand.execution).toBeUndefined();
+    expect(store.rows.some((r) => r.status === 'executing')).toBe(false);
+    expect(ledger.calls).toEqual(['preview']);
+    expect(allPayments()).toEqual([]);
+    // the command's own yes is still the act: one payment
+    expect(sent(await c.say('ναι'))).toEqual([T3({ amount: '350,00', after: ZERO })]);
+    expect(allPayments()).toHaveLength(1);
+  });
+
+  it('a press from another chat than the command\'s: refused, nothing claimed', async () => {
+    const c = chat();
+    await c.say(COMMAND);
+    const conf = lastButtons();
+    const fromChat = (chatId) =>
+      tg.updates.push({
+        update_id: c.st.nextId++,
+        callback_query: { id: `q-chat-${chatId}`, from: { id: SENDER }, message: { message_id: conf.id, chat: { id: chatId } }, data: `vc:${conf.nonce}:y` }
+      });
+    // a chat that is not the organisation's: not even answered
+    fromChat(778);
+    let t = await c.tick();
+    expect(t.r.errors).toBe(0);
+    expect(said(t.calls)).toEqual([]);
+    // the organisation's chat changed to that one since the confirmation: the dialogue's own refuses it
+    c.st.realm.adminChatId = '778';
+    fromChat(778);
+    t = await c.tick();
+    expect(t.r.errors).toBe(0);
+    expect(answers(t.calls)).toEqual([REFUSED]);
+    expect(record().status).toBe('awaiting_confirmation');
+    expect(record().voiceCommand.execution).toBeUndefined();
+    expect(ledger.calls).toEqual(['preview']);
+    expect(allPayments()).toEqual([]);
+  });
+
   it('a spoken piece: a typed and a spoken yes show the confirmation again with T5; then the press records', async () => {
     const c = chat();
     await c.say('ενοίκιο Θήτα Δεκέμβριος μεταφορά');

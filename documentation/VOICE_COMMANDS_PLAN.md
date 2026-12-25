@@ -188,6 +188,22 @@
 > list gains `executionState` for an executed command (nothing else of the execution or the
 > quote). A failed ending of a dialogue that has no record yet keeps it in memory as it was.
 
+> **State 2026-12-25 (EXEC-1b-B2):** the switch is on the screen. Settings → «Υπηρεσίες τρίτων» →
+> «Ειδοποιήσεις Telegram», after «Chat ID διαχειριστή»: «Καταχώρηση καταβολών ενοικίου από το bot»
+> with its helper; a field of the form (it starts on only when the server's answer holds exactly true), saved with «Αποθήκευση»
+> and sent as `recordRentPayments` with the Telegram settings while the section is on; with the
+> section off the request is as before and the server keeps the stored value. The commands list
+> under it follows the switch as SAVED (the organisation as given to the form: as loaded, and again each
+> time the organisations are fetched; and each save's answer at once, even when that fetch
+> fails), never the unsaved toggle: on, its title is «Εντολές στο bot»
+> and its helper «Οι καταβολές ενοικίου που επιβεβαιώνετε καταχωρούνται στα Ενοίκια. …»; off,
+> as before. A row's pill follows `executionState`: `recorded`/`already` «Καταχωρήθηκε» (paid,
+> check), `refused` «Δεν καταχωρήθηκε» (overdue, X), `unknown` «Προς έλεγχο» (archived, warning);
+> a rehearsal row keeps its pill, and a state or an outcome that is not one of the list's own
+> (`constructor`, `toString`) gives the fallback pill; the footer's counts are unchanged. The bell shows
+> `bot-payment-unknown` with the warning glyph and `bot-payment-undeliverable` with the coins
+> glyph; a notice of the bot keeps its lines (every other notice is rendered as before). `POST /realms` checks the switch as `PATCH` does (422).
+
 ## What is shipped
 
 | Piece | Where | What it does |

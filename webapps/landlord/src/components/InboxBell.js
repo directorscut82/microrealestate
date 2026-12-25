@@ -92,8 +92,13 @@ const NOTICE_ICON = {
   'deposit-unreturned': LuWallet,
   'holdover-lease': LuCoins,
   'unit-vacant': LuHome,
-  'inbox-ttl': LuTrash2
+  'inbox-ttl': LuTrash2,
+  // (EXEC-1b-B2) the bot's payment notices: an outcome to check in Rents, an outcome not told
+  'bot-payment-unknown': LuAlertTriangle,
+  'bot-payment-undeliverable': LuCoins
 };
+// (EXEC-1b-B2) the notices whose message is the bot's chat message, written one fact a line
+const KEEPS_LINES = new Set(['bot-payment-unknown', 'bot-payment-undeliverable']);
 
 /*
  * NoticeCard — a kind:'notice' InboxItem. The message arrives server-composed
@@ -102,7 +107,7 @@ const NOTICE_ICON = {
  * notice carries a link) and dismiss. Confirm/charge belong to bills only —
  * the server 422s a confirm on a notice.
  */
-function NoticeCard({ item, onGone, onNavigate }) {
+export function NoticeCard({ item, onGone, onNavigate }) {
   const { t } = useTranslation('common');
   const router = useRouter();
   const organization = router.query?.organization;
@@ -163,8 +168,13 @@ function NoticeCard({ item, onGone, onNavigate }) {
             …») that wrapped to 7 tight lines and read as a wall of text. The
             looser line-height makes it scannable; break-words stops a long
             unspaced token (an ΑΤΑΚ, an IBAN) from overflowing the 420px
-            popover. */}
-        <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink break-words">
+            popover. A bot notice keeps its lines (the chat's message, one fact a
+            line); every other notice is rendered as it always was. */}
+        <div
+          className={`min-w-0 flex-1 text-sm leading-relaxed text-ink break-words${
+            KEEPS_LINES.has(item.notice?.code) ? ' whitespace-pre-line' : ''
+          }`}
+        >
           {message}
         </div>
       </div>

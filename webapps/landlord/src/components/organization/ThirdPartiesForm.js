@@ -1,6 +1,6 @@
 import { mergeOrganization, updateStoreOrganization } from './utils';
 import { QueryKeys, updateOrganization } from '../../utils/restcalls';
-import { useCallback, useContext, useMemo } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -59,6 +59,7 @@ const schema = z.object({
   telegramActive: z.boolean(),
   telegramBotToken: z.string().optional(),
   telegramAdminChatId: z.string().optional(),
+  telegramRecordRentPayments: z.boolean(),
   mailReadersActive: z.boolean(),
   mailReaders: z
     .array(
@@ -92,13 +93,21 @@ function SectionWithSwitch({ label, description, switchChecked, onSwitchChange, 
 // sentence would not say why, and zod's own English must not reach the page.
 const isRangeIssue = (error) => ['too_small', 'too_big'].includes(error?.type);
 
+// the bot records rent payments only when the stored switch is exactly true
+const savedRecordOf = (o) => o?.thirdParties?.telegram?.recordRentPayments === true;
+
 export default function ThirdPartiesForm({ organization }) {
   const { t } = useTranslation('common');
   const store = useContext(StoreContext);
   const queryClient = useQueryClient();
+  // (EXEC-1b-B2) the switch as last SAVED, for the commands list: from the organisation given
+  // and from each save's answer (a refetch that fails must not leave the list on the old value)
+  const [savedRecord, setSavedRecord] = useState(savedRecordOf(organization));
+  useEffect(() => setSavedRecord(savedRecordOf(organization)), [organization]);
   const { mutateAsync } = useMutation({
     mutationFn: updateOrganization,
     onSuccess: (updatedOrganization) => {
+      setSavedRecord(savedRecordOf(updatedOrganization));
       updateStoreOrganization(store, updatedOrganization);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ORGANIZATIONS] });
     },
@@ -160,6 +169,9 @@ export default function ThirdPartiesForm({ organization }) {
       telegramBotToken: organization.thirdParties?.telegram?.botToken || '',
       telegramAdminChatId:
         organization.thirdParties?.telegram?.adminChatId || '',
+      // (EXEC-1b-B2) on only when stored exactly true, as the scanner reads it
+      telegramRecordRentPayments:
+        organization.thirdParties?.telegram?.recordRentPayments === true,
       mailReadersActive: (organization.thirdParties?.mailReaders || []).length > 0,
       mailReaders: (organization.thirdParties?.mailReaders || []).map((r) => ({
         provider: r.provider || 'gmail',
@@ -271,7 +283,8 @@ export default function ThirdPartiesForm({ organization }) {
           botToken: values.telegramBotToken,
           botTokenUpdated:
             values.telegramBotToken !== initialValues.telegramBotToken,
-          adminChatId: values.telegramAdminChatId
+          adminChatId: values.telegramAdminChatId,
+          recordRentPayments: values.telegramRecordRentPayments
         };
       } else {
         // Disable, don't erase — see the note on the email providers above.
@@ -420,13 +433,25 @@ export default function ThirdPartiesForm({ organization }) {
               href="https://core.telegram.org/bots/features#botfather"
               target="_blank"
               rel="noreferrer"
-              className="my-2"
+              // whitespace-normal: the button's nowrap kept this line whole and made the
+              // page 659px wide on a 390px phone, the section's switches off the screen
+              className="my-2 whitespace-normal"
             >
               {t('How to create a Telegram bot token (message @BotFather)')}
             </Link>
             <div className="space-y-2 mt-2"><Label htmlFor="telegramBotToken">{t('Bot token')}</Label><Input id="telegramBotToken" type="password" autoComplete="off" placeholder="123456:ABC-DEF..." {...register('telegramBotToken')} /></div>
             <div className="space-y-2 mt-2"><Label htmlFor="telegramAdminChatId">{t('Admin chat ID')}</Label><Input id="telegramAdminChatId" autoComplete="off" {...register('telegramAdminChatId')} /></div>
-            <VoiceSamplesCard />
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="telegramRecordRentPayments">{t('Record rent payments from the bot')}</Label>
+                <Switch id="telegramRecordRentPayments" checked={watch('telegramRecordRentPayments')} onCheckedChange={(v) => setValue('telegramRecordRentPayments', v)} />
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('When on, a rent payment you confirm in Telegram is recorded in Rents. When off, commands are recorded only as samples.')}
+              </div>
+            </div>
+            {/* the list says what the SAVED switch does, not the unsaved toggle above */}
+            <VoiceSamplesCard recordRentPayments={savedRecord} />
           </>
         ) : null}
       </SectionWithSwitch>

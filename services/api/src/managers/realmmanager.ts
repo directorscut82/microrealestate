@@ -167,6 +167,15 @@ function _validateApplicationNames(
   });
 }
 
+// (EXEC-1b-B1b) the bot's switch for recording rent payments: a boolean or not sent (kept);
+// checked by add() as by update() (B2), before mongoose would cast a text «true» to true
+function _validateRecordRentPayments(body: AnyRecord): void {
+  const recordRentPayments = body?.thirdParties?.telegram?.recordRentPayments;
+  if (recordRentPayments !== undefined && typeof recordRentPayments !== 'boolean') {
+    throw new ServiceError('thirdParties.telegram.recordRentPayments must be a boolean', 422);
+  }
+}
+
 function _escapeSecrets(realm: AnyRecord): AnyRecord {
   if (realm.thirdParties?.gmail?.appPassword) {
     realm.thirdParties.gmail.appPassword = SECRET_PLACEHOLDER;
@@ -243,6 +252,7 @@ export async function add(req: Req, res: Res) {
   // stored applications, so every row in the payload counts as new.
   // (members needs no dedupe guard here — it is force-injected above.)
   _validateApplicationNames(req.body.applications, []);
+  _validateRecordRentPayments(req.body);
 
   const newRealm: any = new Collections.Realm(req.body);
 
@@ -443,11 +453,7 @@ export async function update(req: Req, res: Res) {
       );
     }
   }
-  // (EXEC-1b-B1b) the bot's switch for recording rent payments: a boolean or not sent (kept)
-  const recordRentPayments = req.body.thirdParties?.telegram?.recordRentPayments;
-  if (recordRentPayments !== undefined && typeof recordRentPayments !== 'boolean') {
-    throw new ServiceError('thirdParties.telegram.recordRentPayments must be a boolean', 422);
-  }
+  _validateRecordRentPayments(req.body);
 
   const smtpPasswordUpdated = !!req.body.thirdParties?.smtp?.passwordUpdated;
   const mailgunApiKeyUpdated = !!req.body.thirdParties?.mailgun?.apiKeyUpdated;

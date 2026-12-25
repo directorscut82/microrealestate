@@ -1,5 +1,5 @@
 import { fetchVoiceSamples, QueryKeys } from '../../utils/restcalls';
-import { LuCheck, LuKeyboard, LuMic, LuTimer, LuX } from 'react-icons/lu';
+import { LuAlertTriangle, LuCheck, LuKeyboard, LuMic, LuTimer, LuX } from 'react-icons/lu';
 import { Badge } from '../ui/badge';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
@@ -25,6 +25,20 @@ const OUTCOME = {
   abandoned: { variant: 'archived', Icon: LuTimer, key: 'Abandoned' }
 };
 
+// (EXEC-1b-B2) what the confirming act did, when the command was executed (the answer's
+// `executionState`); a rehearsal row has none and keeps its outcome's pill
+const EXECUTION = {
+  recorded: { variant: 'paid', Icon: LuCheck, key: 'Recorded' },
+  already: { variant: 'paid', Icon: LuCheck, key: 'Recorded' },
+  refused: { variant: 'overdue', Icon: LuX, key: 'Not recorded' },
+  unknown: { variant: 'archived', Icon: LuAlertTriangle, key: 'To check' }
+};
+
+// a map's OWN entry only: a value named like an inherited property (`constructor`,
+// `toString`) is no state of the map and must give the fallback, not a function
+const own = (map, key) =>
+  typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+
 const INTENT_KEY = {
   rentPayment: 'Rent payment',
   commonChargesPayment: 'Common charges payment',
@@ -33,7 +47,8 @@ const INTENT_KEY = {
 
 function SampleRow({ item }) {
   const { t } = useTranslation('common');
-  const outcome = OUTCOME[item.outcome] || OUTCOME.abandoned;
+  const outcome =
+    own(EXECUTION, item.executionState) || own(OUTCOME, item.outcome) || OUTCOME.abandoned;
   const SourceIcon = item.firstSource === 'voice' ? LuMic : LuKeyboard;
   const monthName =
     typeof item.month === 'number'
@@ -41,14 +56,19 @@ function SampleRow({ item }) {
       : null;
 
   return (
-    <div className="flex items-start gap-3 px-3 py-2.5" data-cy="voiceSampleRow">
+    // below `sm` the row is two lines (time and pill, then the sentence): on a phone the
+    // sentence, squeezed between the two, broke after every second letter
+    <div
+      className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2.5 sm:flex-nowrap"
+      data-cy="voiceSampleRow"
+    >
       <div className="flex shrink-0 items-center gap-1.5 pt-0.5 text-muted-foreground">
         <span className="font-mono text-[11px]">
           {moment(item.createdDate).format('DD/MM HH:mm')}
         </span>
         <SourceIcon className="size-3.5" />
       </div>
-      <div className="min-w-0 flex-1 text-sm">
+      <div className="order-last min-w-0 basis-full text-sm sm:order-none sm:flex-1">
         {item.intent ? (
           <span className="break-words">
             {t(INTENT_KEY[item.intent] || item.intent)}
@@ -81,7 +101,7 @@ function SampleRow({ item }) {
           </span>
         ) : null}
       </div>
-      <Badge variant={outcome.variant} className="shrink-0">
+      <Badge variant={outcome.variant} className="ml-auto shrink-0 sm:ml-0">
         <outcome.Icon className="size-3" />
         {t(outcome.key)}
       </Badge>
@@ -89,7 +109,7 @@ function SampleRow({ item }) {
   );
 }
 
-export default function VoiceSamplesCard() {
+export default function VoiceSamplesCard({ recordRentPayments = false }) {
   const { t } = useTranslation('common');
   const { data } = useQuery({
     queryKey: [QueryKeys.VOICE_SAMPLES],
@@ -105,12 +125,14 @@ export default function VoiceSamplesCard() {
   return (
     <div className="mt-4" data-cy="voiceSamplesCard">
       <div className="text-sm font-medium">
-        {t('Voice commands (trial mode)')}
+        {recordRentPayments ? t('Bot commands') : t('Voice commands (trial mode)')}
       </div>
       <div className="text-xs text-muted-foreground">
-        {t(
-          'Commands you send to the bot are recorded as validation samples. Nothing is booked automatically during this phase.'
-        )}
+        {recordRentPayments
+          ? t('The rent payments you confirm are recorded in Rents. Other commands are recorded as samples.')
+          : t(
+              'Commands you send to the bot are recorded as validation samples. Nothing is booked automatically during this phase.'
+            )}
       </div>
       <div className="mt-2 rounded-md border">
         {items.length === 0 ? (
