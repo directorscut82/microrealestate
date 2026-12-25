@@ -350,7 +350,7 @@ export default function ThirdPartiesForm({ organization }) {
             </div>
             {emailService === 'gmail' && (
               <>
-                <Link href={`https://support.google.com/accounts/answer/185833?hl=${organization.locale}`} target="_blank" rel="noreferrer" className="my-2">
+                <Link href={`https://support.google.com/accounts/answer/185833?hl=${organization.locale}`} target="_blank" rel="noreferrer" className="my-2 whitespace-normal">
                   {t('How to use the App password with Gmail')}
                 </Link>
                 <div className="space-y-2 mt-2"><Label htmlFor="gmail_email">{t('Email')}</Label><Input id="gmail_email" {...register('gmail_email')} /></div>
@@ -379,7 +379,7 @@ export default function ThirdPartiesForm({ organization }) {
             )}
             {emailService === 'mailgun' && (
               <>
-                <Link href={`https://help.mailgun.com/hc/${organization.locale.toLowerCase()}/articles/203380100-Where-can-I-find-my-API-key-and-SMTP-credentials-`} target="_blank" rel="noreferrer" className="my-2">
+                <Link href={`https://help.mailgun.com/hc/${organization.locale.toLowerCase()}/articles/203380100-Where-can-I-find-my-API-key-and-SMTP-credentials-`} target="_blank" rel="noreferrer" className="my-2 whitespace-normal">
                   {t('How to use the API key and domain with Mailgun')}
                 </Link>
                 <div className="space-y-2 mt-2"><Label htmlFor="mailgun_apiKey">{t('Private API key')}</Label><Input id="mailgun_apiKey" type="password" {...register('mailgun_apiKey')} /></div>
@@ -433,8 +433,8 @@ export default function ThirdPartiesForm({ organization }) {
               href="https://core.telegram.org/bots/features#botfather"
               target="_blank"
               rel="noreferrer"
-              // whitespace-normal: the button's nowrap kept this line whole and made the
-              // page 659px wide on a 390px phone, the section's switches off the screen
+              // whitespace-normal (on each help link of this form): the button's nowrap kept
+              // the line whole and made the page wider than a phone, the switches off the screen
               className="my-2 whitespace-normal"
             >
               {t('How to create a Telegram bot token (message @BotFather)')}
@@ -472,7 +472,7 @@ export default function ThirdPartiesForm({ organization }) {
               href="https://console.cloud.google.com/apis/credentials"
               target="_blank"
               rel="noreferrer"
-              className="my-2"
+              className="my-2 whitespace-normal"
             >
               {t('How to create the Client ID, Client secret and Refresh token (Google Cloud + OAuth)')}
             </Link>
