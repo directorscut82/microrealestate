@@ -56,6 +56,26 @@ export const parseGreekMoney = (raw) => {
   return Number.isFinite(n) ? n : NaN;
 };
 
+// An amount box (the expense form, the monthly panel) as the landlord typed it: what
+// parseGreekMoney reads, and money has cents, so a third decimal is not a number either.
+// An emptied box is null: what it means is the caller's (0 in the form, «no figure this
+// month» in the panel), never a refusal.
+export const readMoneyBox = (text) => {
+  if (String(text == null ? '' : text).trim() === '') return null;
+  const n = parseGreekMoney(text);
+  // The shortest decimal writing of the number: «50.55», never «50.549999…»; an amount
+  // below a cent is written «1e-7».
+  return /^\d+(\.\d{1,2})?$/.test(String(n)) ? n : NaN;
+};
+
+// What an amount box shows for a stored number: plain, no grouping, a decimal comma in
+// Greek, so that readMoneyBox reads it back as the same number.
+export const formatMoneyBox = (locale, value) => {
+  if (typeof value !== 'number') return value ?? '';
+  return /^el/i.test(locale || '')
+    ? String(value).replace('.', ',')
+    : String(value);
+};
 // The minus sign printed before a magnitude: none when the amount shows as
 // 0,00 — «−0,00 €» is a negative zero.
 export const minusUnlessZero = (value) =>

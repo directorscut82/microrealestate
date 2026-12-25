@@ -31,16 +31,49 @@ import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
 import { isVariableExpense } from '../../utils/variableExpense';
 import { StoreContext } from '../../store';
-import { formatDecimal } from '../../utils/numberformat';
+import {
+  formatDecimal,
+  formatMoneyBox,
+  readMoneyBox
+} from '../../utils/numberformat';
 import { greekReasonOf } from '../../utils/serverReason';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
+// A money box of this form («Ποσό», «Μηνιαίο ποσό ιδιοκτήτη», the per-unit euros of
+// «Σταθερό»). A typed text is read as a Greek landlord writes it (readMoneyBox: «1.234» is
+// 1234); a number is a stored figure, or one the form set itself, and passes as it is.
+// Emptied: 0.
+const moneyBox = ({ tooSmall, tooBig, invalid, max }) =>
+  z
+    .union([z.number(), z.string()])
+    .optional()
+    .transform((raw, ctx) => {
+      const n = typeof raw === 'string' ? (readMoneyBox(raw) ?? 0) : (raw ?? 0);
+      let message = null;
+      if (Number.isNaN(n)) {
+        message = /^\s*[-\u2010-\u2014\u2212]/.test(raw) ? tooSmall : invalid;
+      } else if (n < 0) {
+        message = tooSmall;
+      } else if (max != null && n > max) {
+        message = tooBig;
+      }
+      if (!message) return n;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+      return z.NEVER;
+    });
+const AMOUNT_REFUSALS = {
+  tooSmall: 'Too short',
+  tooBig: 'Too long',
+  invalid: 'Invalid format'
+};
+const OWNER_AMOUNT_REFUSAL =
+  'Owner monthly amount: from €0.00 to €10,000,000.00.';
 const expenseSchema = z
   .object({
     name: z.string().min(1).max(200),
     type: z.string().min(1),
-    amount: z.coerce.number().min(0).max(10000000).optional().default(0),
+    amount: moneyBox({ ...AMOUNT_REFUSALS, max: 10000000 }),
     allocationMethod: z.string().min(1),
     isRecurring: z.boolean(),
     // κυμαινόμενο: the amount genuinely differs every month. Explicit, because
@@ -50,12 +83,12 @@ const expenseSchema = z
     // touched would overwrite the legacy "absent" state that still governs old rows.
     isVariable: z.boolean().optional(),
     trackOwnerExpense: z.boolean().optional().default(false),
-    ownerAmount: z.coerce
-      .number()
-      .min(0, 'Owner monthly amount: from €0.00 to €10,000,000.00.')
-      .max(10000000, 'Owner monthly amount: from €0.00 to €10,000,000.00.')
-      .optional()
-      .default(0),
+    ownerAmount: moneyBox({
+      tooSmall: OWNER_AMOUNT_REFUSAL,
+      tooBig: OWNER_AMOUNT_REFUSAL,
+      invalid: OWNER_AMOUNT_REFUSAL,
+      max: 10000000
+    }),
     chargeOwnerWhenVacant: z.boolean().optional().default(false),
     startFromCurrentMonth: z.boolean().optional().default(true),
     notes: z.string().max(5000, 'Notes: up to 5,000 characters.').optional(),
@@ -64,7 +97,8 @@ const expenseSchema = z
       .array(
         z.object({
           propertyId: z.string(),
-          value: z.coerce.number().min(0).default(0)
+          // A ratio / % box sends a number (valueAsNumber); a «Σταθερό» box its text.
+          value: moneyBox(AMOUNT_REFUSALS).default(0)
         })
       )
       .optional()
@@ -399,51 +433,116 @@ const METHODS_NEEDING_ALLOCATIONS = [
   'single_unit'
 ];
 
-function UnitAllocationRow({ unit, occupant, index, register, method, t }) {
+function UnitAllocationRow({
+  unit,
+  occupant,
+  index,
+  register,
+  method,
+  error,
+  t
+}) {
   const propertyName =
     unit.property?.name || `${t('Unit')} ${unit.unitLabel || unit.floor || ''}`;
   const floorLabel = unit.floor != null ? `${t('Floor')} ${unit.floor}` : '';
+  // «Σταθερό»: the box holds euros, read as typed (the schema's moneyBox); ratio and %
+  // shares are not money and stay number boxes.
+  const money = method === 'fixed';
 
   return (
-    <div className="flex items-center gap-3 py-2 border-b last:border-b-0">
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium truncate">{propertyName}</div>
-        <div className="text-xs text-muted-foreground flex items-center gap-2">
-          {floorLabel && <span>{floorLabel}</span>}
-          {unit.surface > 0 && <span>{unit.surface} m²</span>}
+    <div className="py-2 border-b last:border-b-0" data-cy="unitAllocationRow">
+      <div className="flex items-center gap-3">
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium truncate">{propertyName}</div>
+          <div className="text-xs text-muted-foreground flex items-center gap-2">
+            {floorLabel && <span>{floorLabel}</span>}
+            {unit.surface > 0 && <span>{unit.surface} m²</span>}
+          </div>
+          <div className="text-xs mt-0.5">
+            {occupant ? (
+              <span className="text-green-600">● {occupant.name}</span>
+            ) : (
+              <span className="text-muted-foreground">○ {t('Vacant')}</span>
+            )}
+          </div>
         </div>
-        <div className="text-xs mt-0.5">
-          {occupant ? (
-            <span className="text-green-600">● {occupant.name}</span>
+        <div className="w-24">
+          {money ? (
+            <Input
+              type="text"
+              inputMode="decimal"
+              className="h-8 text-sm"
+              placeholder="€"
+              aria-invalid={!!error}
+              {...register(`customAllocations.${index}.value`, {
+                valueAsNumber: false
+              })}
+            />
           ) : (
-            <span className="text-muted-foreground">○ {t('Vacant')}</span>
+            <Input
+              type="number"
+              step="0.01"
+              min="0"
+              className="h-8 text-sm"
+              placeholder={method === 'custom_percentage' ? '%' : ''}
+              {...register(`customAllocations.${index}.value`, {
+                valueAsNumber: true
+              })}
+            />
           )}
+          <input
+            type="hidden"
+            {...register(`customAllocations.${index}.propertyId`)}
+          />
+        </div>
+        <div className="w-8 text-xs text-muted-foreground">
+          {method === 'custom_percentage' ? '%' : method === 'fixed' ? '€' : ''}
         </div>
       </div>
-      <div className="w-24">
-        <Input
-          type="number"
-          step="0.01"
-          min="0"
-          className="h-8 text-sm"
-          placeholder={
-            method === 'custom_percentage' ? '%' : method === 'fixed' ? '€' : ''
-          }
-          {...register(`customAllocations.${index}.value`, {
-            valueAsNumber: true
-          })}
-        />
-        <input
-          type="hidden"
-          {...register(`customAllocations.${index}.propertyId`)}
-        />
-      </div>
-      <div className="w-8 text-xs text-muted-foreground">
-        {method === 'custom_percentage' ? '%' : method === 'fixed' ? '€' : ''}
-      </div>
+      {money && error ? (
+        <p className="mt-1 text-right text-sm text-destructive">{t(error)}</p>
+      ) : null}
     </div>
   );
 }
+
+// The box of a stored number shows it as formatMoneyBox writes it; while its text is still
+// that one the box is UNTOUCHED and gives back the stored number itself, so opening and
+// saving changes nothing — also a legacy figure of more than two decimals, which a typed
+// text cannot carry («1,234» is refused). `shown`: { text, n } of each such box.
+function storedIfUntouched(value, shown) {
+  return shown && typeof value === 'string' && value === shown.text
+    ? shown.n
+    : value;
+}
+function storedWhereUntouched(values, shown) {
+  if (!shown) return values;
+  return {
+    ...values,
+    amount: storedIfUntouched(values.amount, shown.amount),
+    ownerAmount: storedIfUntouched(values.ownerAmount, shown.ownerAmount),
+    customAllocations:
+      values.allocationMethod === 'fixed' &&
+      Array.isArray(values.customAllocations)
+        ? values.customAllocations.map((a) =>
+            a
+              ? {
+                  ...a,
+                  value: storedIfUntouched(
+                    a.value,
+                    shown.allocations[String(a.propertyId)]
+                  )
+                }
+              : a
+          )
+        : values.customAllocations
+  };
+}
+// The number a money box holds now, for what the form decides while it is open.
+const boxNumber = (value, shown) => {
+  const v = storedIfUntouched(value, shown);
+  return typeof v === 'string' ? readMoneyBox(v) || 0 : v;
+};
 
 // `onCreated(updatedBuilding)` is optional: when the dialog is reused from the
 // bill-import flow (add mode), it fires after a successful CREATE with the
@@ -535,6 +634,36 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
     [units]
   );
 
+  // What each money box of the stored expense is shown with (storedWhereUntouched). Read by
+  // the resolver through a ref: useForm keeps the resolver of its first render.
+  const shown = useMemo(() => {
+    if (!expense) return null;
+    const box = (n) =>
+      typeof n === 'number' ? { text: formatMoneyBox(locale, n), n } : null;
+    return {
+      amount: box(expense.amount),
+      ownerAmount: box(expense.ownerAmount ?? 0),
+      allocations:
+        expense.allocationMethod === 'fixed'
+          ? Object.fromEntries(
+              (expense.customAllocations || []).map((a) => [
+                String(a?.propertyId),
+                box(a?.value)
+              ])
+            )
+          : {}
+    };
+  }, [expense, locale]);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const resolver = useMemo(() => {
+    const zod = zodResolver(expenseSchema);
+    return (values, context, options) =>
+      zod(storedWhereUntouched(values, shownRef.current), context, options);
+  }, []);
+  const shownText = (n) =>
+    typeof n === 'number' ? formatMoneyBox(locale, n) : n;
+
   const {
     register,
     handleSubmit,
@@ -543,7 +672,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
     setValue,
     formState: { errors }
   } = useForm({
-    resolver: zodResolver(expenseSchema),
+    resolver,
     defaultValues: {
       name: '',
       type: '',
@@ -561,8 +690,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
     values: expense
       ? {
           ...expense,
+          amount: shownText(expense.amount),
           trackOwnerExpense: expense.trackOwnerExpense ?? false,
-          ownerAmount: expense.ownerAmount ?? 0,
+          ownerAmount: shownText(expense.ownerAmount ?? 0),
           chargeOwnerWhenVacant: expense.chargeOwnerWhenVacant ?? false,
           isRecurring: expense.isRecurring ?? true,
           // Only derive for a row that EXISTS (has an _id): a legacy
@@ -582,7 +712,11 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
           customAllocations:
             expense.allocationMethod === 'single_unit'
               ? expense.customAllocations || []
-              : buildDefaultAllocations(expense.customAllocations)
+              : expense.allocationMethod === 'fixed'
+                ? buildDefaultAllocations(expense.customAllocations).map(
+                    (a) => ({ ...a, value: shownText(a.value) })
+                  )
+                : buildDefaultAllocations(expense.customAllocations)
         }
       : undefined
   });
@@ -590,7 +724,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
   const expenseType = watch('type');
   const allocationMethod = watch('allocationMethod');
   const isRecurring = watch('isRecurring');
-  const amount = watch('amount');
+  const amount = boxNumber(watch('amount'), shown?.amount);
   const trackOwnerExpense = watch('trackOwnerExpense');
   const ownerAmount = watch('ownerAmount');
 
@@ -993,8 +1127,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
               <Label htmlFor="amount">{t('Amount')}</Label>
               <Input
                 id="amount"
-                type="number"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
+                aria-invalid={!!errors.amount}
                 {...register('amount')}
               />
               {errors.amount && (
@@ -1151,7 +1286,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                     </span>
                   )}
                 </Label>
-                {errors.customAllocations && (
+                {/* A per-unit box's own refusal is said under its row, not here. */}
+                {(errors.customAllocations?.message ||
+                  errors.customAllocations?.root?.message) && (
                   <p className="text-sm text-destructive">
                     {allocationsErrorText(
                       t,
@@ -1171,6 +1308,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                       index={index}
                       register={register}
                       method={allocationMethod}
+                      error={errors.customAllocations?.[index]?.value?.message}
                       t={t}
                     />
                   ))}
@@ -1204,7 +1342,12 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                     // REMEMBER it, because flipping the switch back must not have
                     // silently destroyed a €300 figure the landlord came here to keep.
                     if (checked) {
-                      clearedAmountRef.current = Number(watch('amount')) || 0;
+                      // The text as it is (a box shown and untouched gives back its stored
+                      // number), only when it holds an amount.
+                      const typed = watch('amount');
+                      clearedAmountRef.current = boxNumber(typed, shown?.amount)
+                        ? typed
+                        : 0;
                       setValue('amount', 0, { shouldDirty: true });
                     } else if (clearedAmountRef.current) {
                       setValue('amount', clearedAmountRef.current, {
@@ -1288,8 +1431,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                 </Label>
                 <Input
                   id="ownerAmount"
-                  type="number"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={!!errors.ownerAmount}
                   className="w-40"
                   {...register('ownerAmount')}
                 />

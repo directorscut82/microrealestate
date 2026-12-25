@@ -28,7 +28,11 @@ import { Separator } from '../ui/separator';
 import NumberFormat from '../NumberFormat';
 import useFormatNumber from '../../hooks/useFormatNumber';
 import { StoreContext } from '../../store';
-import { formatDecimal } from '../../utils/numberformat';
+import {
+  formatDecimal,
+  formatMoneyBox,
+  readMoneyBox
+} from '../../utils/numberformat';
 import { greekReasonOf } from '../../utils/serverReason';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
@@ -97,6 +101,17 @@ function isExpenseActiveForTerm(expense, term) {
 
 // The figure stored for `expense` in the month `term`, or null when the month holds no
 // row of it.
+// A month box's draft: the stored number while the box is untouched (sent back as it is,
+// also a legacy figure of more than two decimals), the text once it is changed — read as a
+// Greek landlord writes it. Emptied: no figure this month (0, the month's rows removed).
+// A text readMoneyBox refuses (a sign, «1,234», a third decimal) is never sent.
+const isRefusedDraft = (draft) =>
+  typeof draft === 'string' && Number.isNaN(readMoneyBox(draft));
+const draftAmount = (draft) => {
+  if (typeof draft === 'number') return Number.isNaN(draft) ? 0 : draft;
+  return readMoneyBox(draft) || 0;
+};
+
 function storedAmountOfTerm(units, expense, expenses, term) {
   let persisted = 0;
   let hasPersisted = false;
@@ -504,6 +519,8 @@ function ExpenseRow({
   kept
 }) {
   const store = useContext(StoreContext);
+  const locale = store?.organization?.selected?.locale;
+  const refused = row.kind === 'variable' && isRefusedDraft(value);
   // BILLUNDO G: every bill of the month is listed under the row, one as several
   const listed = bills.length > 0;
   const line = (
@@ -526,13 +543,13 @@ function ExpenseRow({
       {row.kind === 'variable' ? (
         <div className="flex items-center gap-1.5 shrink-0">
           <Input
-            type="number"
-            step="0.01"
-            min="0"
+            type="text"
+            inputMode="decimal"
             className="w-24 h-8 text-right text-sm"
-            value={value ?? ''}
+            value={formatMoneyBox(locale, value)}
+            aria-invalid={refused}
             onChange={(e) => onChange(row.expenseId, e.target.value)}
-            placeholder={formatDecimal(store?.organization?.selected?.locale, 0)}
+            placeholder={formatDecimal(locale, 0)}
           />
           <span className="text-xs text-muted-foreground">€</span>
           <Button
@@ -557,10 +574,20 @@ function ExpenseRow({
       )}
     </div>
   );
-  return listed || kept?.length ? (
-    <div>
+  // A refused box says why under its row (the month is not saved while it is there).
+  const refusal = refused ? (
+    <p className="pb-1 text-right text-xs text-destructive" data-cy="amountRefused">
+      {t('Please enter a valid amount for {{name}}', { name: row.name })}
+    </p>
+  ) : null;
+  // A box row is always wrapped: its refusal appearing must not remount the box it is typed in.
+  return listed || kept?.length || row.kind === 'variable' ? (
+    <div data-cy="expenseRowBlock">
       {line}
-      <ExpenseBills bills={bills} onOpen={onOpenBill} onDelete={onDeleteBill} t={t} />
+      {refusal}
+      {listed || kept?.length ? (
+        <ExpenseBills bills={bills} onOpen={onOpenBill} onDelete={onDeleteBill} t={t} />
+      ) : null}
       {kept?.length ? (
         <div className="pl-4 pb-1">
           <KeptOnRents kept={kept} />
@@ -756,7 +783,8 @@ export default function BuildingExpensePanel({ building }) {
     dirtyKeys.current.add(key);
     setDrafts((prev) => ({
       ...prev,
-      [key]: value === '' ? '' : Number(value)
+      // As typed: a stored figure stays a number until its box is changed (NUMBOX R5).
+      [key]: value
     }));
   }, []);
 
@@ -766,16 +794,20 @@ export default function BuildingExpensePanel({ building }) {
   // avoid clobbering siblings.
   const handleSaveRow = useCallback(
     async () => {
+      const variableKeys = (rows, isOwner) =>
+        rows
+          .filter((r) => r.kind === 'variable')
+          .map((r) => `${isOwner ? 'owner' : 'tenant'}:${r.expenseId}`);
+      // A refused box (marked, said why under its row): the month is not saved at all.
+      const keys = [...variableKeys(tenantRows, false), ...variableKeys(ownerRows, true)];
+      if (keys.some((key) => isRefusedDraft(drafts[key]))) return;
       const buildEntries = (rows, isOwner) =>
         rows
           .filter((r) => r.kind === 'variable')
           .map((r) => {
             const key = `${isOwner ? 'owner' : 'tenant'}:${r.expenseId}`;
             const raw = drafts[key];
-            const amount =
-              raw === '' || raw == null || Number.isNaN(Number(raw))
-                ? 0
-                : Number(raw);
+            const amount = draftAmount(raw);
             return {
               expenseId: r.expenseId,
               amount,
@@ -829,7 +861,8 @@ export default function BuildingExpensePanel({ building }) {
     () =>
       tenantRows.reduce((s, r) => {
         const key = `tenant:${r.expenseId}`;
-        const v = r.kind === 'variable' ? drafts[key] : r.amount;
+        // A refused box counts nothing.
+        const v = r.kind === 'variable' ? draftAmount(drafts[key]) : r.amount;
         return s + (Number(v) || 0);
       }, 0),
     [tenantRows, drafts]
@@ -838,7 +871,8 @@ export default function BuildingExpensePanel({ building }) {
     () =>
       ownerRows.reduce((s, r) => {
         const key = `owner:${r.expenseId}`;
-        const v = r.kind === 'variable' ? drafts[key] : r.amount;
+        // A refused box counts nothing.
+        const v = r.kind === 'variable' ? draftAmount(drafts[key]) : r.amount;
         return s + (Number(v) || 0);
       }, 0),
     [ownerRows, drafts]

@@ -13,7 +13,11 @@
  * Invented amounts only.
  */
 import { amountEdited } from '../utils/billExpensePrefill';
-import { parseGreekMoney } from '../utils/numberformat';
+import {
+  formatMoneyBox,
+  parseGreekMoney,
+  readMoneyBox
+} from '../utils/numberformat';
 
 const NAN = 'NaN';
 const read = (text) => {
@@ -219,5 +223,71 @@ describe('random round-trip', () => {
       }
     }
     expect(wrong.slice(0, 10)).toEqual([]);
+  });
+});
+
+// NUMBOX: the amount boxes of the expense form and of the monthly panel. What a box reads
+// (`readMoneyBox`: parseGreekMoney, and money has cents) and what it shows for a stored
+// number (`formatMoneyBox`: read back as the same number).
+describe('readMoneyBox — what an amount box reads', () => {
+  it.each([
+    ['1.234', 1234],
+    ['1.234,56', 1234.56],
+    ['1234,56', 1234.56],
+    ['50,5', 50.5],
+    ['50.5', 50.5],
+    ['0,5', 0.5],
+    ['0,50', 0.5],
+    ['100', 100],
+    ['0', 0],
+    ['10.000.000', 10000000]
+  ])('«%s» → %p', (text, n) => {
+    expect(readMoneyBox(text)).toBe(n);
+  });
+
+  it.each([
+    '0,005',
+    '50,555',
+    '1.234,567',
+    '1,234',
+    '12,345',
+    '-50',
+    '−50',
+    '(50)',
+    'abc',
+    '0,0000001'
+  ])('«%s» → not a number', (text) => {
+    expect(readMoneyBox(text)).toBeNaN();
+  });
+
+  it.each(['', '   '])(
+    'an emptied box («%s») is the caller’s, not a refusal',
+    (text) => {
+      expect(readMoneyBox(text)).toBeNull();
+    }
+  );
+});
+
+describe('formatMoneyBox — what a box shows for a stored number', () => {
+  const STORED = [100, 50.5, 1234.56, 0.5, 0, 10000000, 1.234, 1.23456];
+  it.each(STORED)('%p: plain, a decimal comma in Greek, no grouping', (n) => {
+    expect(formatMoneyBox('el', n)).toBe(String(n).replace('.', ','));
+  });
+  it.each(STORED)('%p: a point in the other languages', (n) => {
+    for (const locale of ['en', 'fr-FR', 'de-DE', 'es-CO', 'pt-BR']) {
+      expect(formatMoneyBox(locale, n)).toBe(String(n));
+    }
+  });
+  it.each([100, 50.5, 1234.56, 0.5, 0, 10000000])(
+    '%p shown is read back as itself',
+    (n) => {
+      expect(readMoneyBox(formatMoneyBox('el', n))).toBe(n);
+      expect(readMoneyBox(formatMoneyBox('en', n))).toBe(n);
+    }
+  );
+  it('nothing stored: an empty box', () => {
+    expect(formatMoneyBox('el', undefined)).toBe('');
+    expect(formatMoneyBox('el', null)).toBe('');
+    expect(formatMoneyBox('el', '')).toBe('');
   });
 });
