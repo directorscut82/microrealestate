@@ -180,8 +180,9 @@ export async function findDuplicateBillByIdentity(
  * THE SAME BILL inside its month (TWOBILLS, 2026-12): one text made ONLY of what the
  * document prints — the supply number as `normalizeBillingId` writes it, the issue day,
  * the period's first and last day, the total in cents, the payment code it prints (its
- * amount code, else its RF; two documents alike in all else but this code are two
- * bills); an absent part is empty. Computed at the PARSE, from the document as it was
+ * amount code, else its RF; whether two codes make two bills is `sameBillDocument`'s,
+ * since one document read twice gives two); an absent part is empty. Computed at the
+ * PARSE, from the document as it was
  * read, and stored as it was computed (`identityKey`): an amount edited on the card does
  * not change it. Never a
  * value the server fills in (the month, the record's dates, the status, what was charged):
@@ -240,4 +241,70 @@ export function storedIdentityOf(stored: any): string {
   return typeof stored?.identityKey === 'string' && stored.identityKey
     ? stored.identityKey
     : billIdentityKey(stored || {});
+}
+
+/**
+ * The KIND of a payment code as it ends an identity key (upper-cased, without spaces).
+ * Only the key is read, so a bill stored before this function is judged by its stored key.
+ * Decided from what the three parsers write, each of a shape the others never write:
+ *  - 'rf': an ISO-11649 RF (ΔΕΗ's, NOVA's; deh.ts / nova.ts `rfCode`);
+ *  - 'eydapPayment': ΕΥΔΑΠ's 41-digit payment string (eydap.ts PAYMENT_STRING);
+ *  - 'eydapDocument': ΕΥΔΑΠ's 18-digit ΑΡ. ΠΑΡΑΣΤΑΤΙΚΟΥ (eydap.ts DOCUMENT_NUMBER);
+ *  - 'dehAmount': ΔΕΗ's amount code, 6-12 digits + 2 cents + 1 check (deh.ts paymentCode);
+ *  - 'other': any other text (a code sent by a client), compared with its own kind.
+ */
+function paymentCodeKind(code: string): string {
+  if (/^RF/.test(code)) return 'rf';
+  if (/^\d{41}$/.test(code)) return 'eydapPayment';
+  if (/^\d{18}$/.test(code)) return 'eydapDocument';
+  if (/^\d{9,15}$/.test(code)) return 'dehAmount';
+  return 'other';
+}
+
+/**
+ * BILLCOPY (25/12/2026): are two identity keys (`billIdentityKey`, `storedIdentityOf`) the
+ * SAME document? The one test of «a copy» inside a month: never compare keys with `===`.
+ * The two readers give one document different codes (a ΕΥΔΑΠ PDF's text the document
+ * number, its photo the 41-digit string; a ΔΕΗ photo may lose its RF), so the code is
+ * evidence of ANOTHER bill only when both keys carry one, of the same kind, and they
+ * differ; an absent code, or codes of two kinds, say nothing — except ΕΥΔΑΠ's two, which
+ * hold one number: the 41-digit string begins with the document number without its
+ * 2-digit tail (eydap.ts PAYMENT_STRING), so those two are compared by their first 16
+ * digits (two ΕΥΔΑΠ documents of one day and total are told apart). Everything else in
+ * the key (supply, issue day, period's first and last day, total in cents) must be equal.
+ * No key ('') is never a copy; a text that is not a six-part key is equal only to itself.
+ */
+export function sameBillDocument(
+  a: string | undefined | null,
+  b: string | undefined | null
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  if (a === b) return true;
+  const pa = a.split('|');
+  const pb = b.split('|');
+  if (pa.length !== 6 || pb.length !== 6) return false;
+  for (let i = 0; i < 5; i++) if (pa[i] !== pb[i]) return false;
+  const [ca, cb] = [pa[5], pb[5]];
+  if (!ca || !cb) return true;
+  const kinds = [paymentCodeKind(ca), paymentCodeKind(cb)].sort().join(',');
+  if (kinds === 'eydapDocument,eydapPayment') return ca.slice(0, 16) === cb.slice(0, 16);
+  return paymentCodeKind(ca) !== paymentCodeKind(cb);
+}
+
+/**
+ * BILLCOPY R2: the stored bill of a month that a parsed key is a copy of — never «the
+ * first» that matches, which may be another bill (and «charge later» would charge it): the
+ * bill stored with EXACTLY this key if there is one; else the ONE bill `sameBillDocument`
+ * matches; when two or more match and none exactly, no copy (the landlord decides, as for
+ * another bill of the month).
+ */
+export function storedCopyOf<T>(
+  key: string | undefined | null,
+  stored: T[]
+): T | undefined {
+  if (!key) return undefined;
+  const exact = stored.find((b) => storedIdentityOf(b) === key);
+  if (exact) return exact;
+  const same = stored.filter((b) => sameBillDocument(key, storedIdentityOf(b)));
+  return same.length === 1 ? same[0] : undefined;
 }

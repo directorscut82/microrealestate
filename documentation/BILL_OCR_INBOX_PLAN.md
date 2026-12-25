@@ -1041,6 +1041,19 @@ and its 409 carries the amounts that stand there; the bridge sends the sum of th
 for one expense and month; the bell closes an item on a copy, and asks the choice before
 «Καταχώρηση» or after a 409. See MONEY_SURFACE_MATRIX and DEFERRED_DECISIONS D-14.
 
+One bill in two forms (BILLCOPY, 2026-12-25): the PDF reader and the photo reader give one
+document two payment codes (ΕΥΔΑΠ: the 18-digit document number against the 41-digit
+string; ΔΕΗ: an RF against none), so whether a reading is a bill of its month is decided by
+`storedCopyOf` / `sameBillDocument` (`billidentity.ts`): supply, issue day, period and total
+equal, two codes contradicting only when both are present, of one kind, and differ (ΕΥΔΑΠ's
+two are compared by the document number the 41-digit string begins with), and among several
+matching bills the exact key, else the one match, else no copy. The parse probe, the
+confirm, the bell's card and confirm, and the window's check between two cards of ONE upload
+(`monthBills.js`, the same rule) all ask it; the stored key, the unique index and stored
+bills are unchanged, so a bill stored before is judged by its stored key. Not covered: a
+corrected re-issue with the same supply, days and total and no comparable code (NOVA without
+its RF) is taken as a copy.
+
 ## 17. Slice 3 — the samples were never missing (correcting a 5-day-old false blocker)
 
 ### 17.1 What actually happened

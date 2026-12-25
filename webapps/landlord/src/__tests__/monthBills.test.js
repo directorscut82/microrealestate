@@ -13,7 +13,8 @@ import {
   heldShares,
   monthOf,
   monthTotalOf,
-  paidStateKey
+  paidStateKey,
+  sameBillDocument
 } from '../utils/monthBills';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ConfirmedBillCard from '../components/ConfirmedBillCard';
@@ -719,5 +720,114 @@ describe('FIX-5 — no file for a bill that existed before the request', () => {
     expect(sendsSource({ _id: 'x1', existed: true, chargeError: 'write refused' })).toBe(false);
     expect(sendsSource({ _id: 'x2' })).toBe(true);
     expect(sendsSource({ saveFailed: true, status: 409 })).toBe(false);
+  });
+});
+
+// ═══════════════════════════ BILLCOPY (25/12/2026): one bill in two forms, ONE upload
+describe('BILLCOPY — the same document in another form, the server’s rule', () => {
+  const key = (code = '', over = {}) =>
+    [
+      over.supply ?? '999900047',
+      over.issue ?? '2026-12-04',
+      '2026-09-02',
+      '2026-11-30',
+      over.cents ?? '30000',
+      code
+    ].join('|');
+  const DOC_A = '202699900001000203';
+  const DOC_B = '202699900001000304';
+  const PAY_A = '2026999000010002' + '000030000' + '20261228' + '99900001';
+  const PAY_B = '2026999000010003' + '000030000' + '20261228' + '99900001';
+  const KINDS = {
+    rf: ['RF18999000000000000001', 'RF18999000000000000002'],
+    dehAmount: ['0000003007', '0000003009'],
+    eydapDocument: [DOC_A, DOC_B],
+    eydapPayment: [PAY_A, PAY_B],
+    other: ['ΑΒ-1', 'ΑΒ-2']
+  };
+
+  it('equal keys; no key never; an absent code says nothing', () => {
+    expect(sameBillDocument(key(), key())).toBe(true);
+    expect(sameBillDocument('', '')).toBe(false);
+    expect(sameBillDocument(undefined, key())).toBe(false);
+    for (const [a] of Object.values(KINDS)) {
+      expect(sameBillDocument(key(a), key())).toBe(true);
+      expect(sameBillDocument(key(), key(a))).toBe(true);
+    }
+  });
+
+  it('one kind: equal the same, differing another bill', () => {
+    for (const [name, [a, b]] of Object.entries(KINDS)) {
+      expect([name, sameBillDocument(key(a), key(b))]).toEqual([name, false]);
+      expect([name, sameBillDocument(key(a), key(a))]).toEqual([name, true]);
+    }
+  });
+
+  it('two kinds say nothing, but ΕΥΔΑΠ’s two are compared by their first 16 digits', () => {
+    const names = Object.keys(KINDS);
+    const eydap = ['eydapDocument', 'eydapPayment'];
+    for (const x of names) {
+      for (const y of names) {
+        if (x === y || (eydap.includes(x) && eydap.includes(y))) continue;
+        expect([x, y, sameBillDocument(key(KINDS[x][0]), key(KINDS[y][1]))]).toEqual([x, y, true]);
+      }
+    }
+    expect(sameBillDocument(key(PAY_A), key(DOC_A))).toBe(true);
+    expect(sameBillDocument(key(DOC_B), key(PAY_B))).toBe(true);
+    expect(sameBillDocument(key(PAY_A), key(DOC_B))).toBe(false);
+    expect(sameBillDocument(key(DOC_A), key(PAY_B))).toBe(false);
+  });
+
+  it('the rest of the key must be equal; a text of another shape only equals itself', () => {
+    expect(sameBillDocument(key(DOC_A), key(PAY_A, { cents: '30001' }))).toBe(false);
+    expect(sameBillDocument(key(), key('', { issue: '' }))).toBe(false);
+    expect(sameBillDocument(key(), key('', { supply: '999900048' }))).toBe(false);
+    expect(sameBillDocument('kA', 'kA')).toBe(true);
+    expect(sameBillDocument('kA', key())).toBe(false);
+  });
+
+  const at = () => ({ buildingId: 'b1', expenseId: 'e1' });
+  const card = (uid, k) => ({
+    _uid: uid,
+    success: true,
+    identityKey: k,
+    parsed: { totalAmount: 300, proposedTerm: DEC }
+  });
+
+  it('a bill’s PDF and its photo in ONE upload: the second card is the copy, no «Προσθήκη»', () => {
+    for (const [first, second] of [
+      [key(DOC_A), key(PAY_A)],
+      [key(PAY_A), key(DOC_A)],
+      [key('RF18999000000000000001'), key()],
+      [key(), key('RF18999000000000000001')]
+    ]) {
+      const A = card('0:A.pdf', first);
+      const again = card('1:A.jpg', second);
+      const earlier = earlierInBatch([A, again], at).get(again._uid);
+      expect(earlier).toEqual({ amounts: [300], copy: true });
+      expect(cardState(again, undefined, { earlier })).toMatchObject({ choices: [], confirmable: false });
+    }
+  });
+
+  it('two documents (two ΕΥΔΑΠ numbers, each form): not a copy, «Προσθήκη» offered', () => {
+    for (const [first, second] of [
+      [key(DOC_A), key(PAY_B)],
+      [key(PAY_A), key(DOC_B)]
+    ]) {
+      const B = card('1:B', second);
+      const earlier = earlierInBatch([card('0:A', first), B], at).get(B._uid);
+      expect(earlier.copy).toBe(false);
+      expect(cardState(B, undefined, { earlier }).choices).toEqual(['add']);
+    }
+  });
+
+  it('two earlier cards that match and neither exactly: not a copy; the exact one: a copy', () => {
+    const r1 = card('0:R1', key('RF18999000000000000001'));
+    const r2 = card('1:R2', key('RF18999000000000000002'));
+    const photo = card('2:P', key());
+    expect(earlierInBatch([r1, r2, photo], at).get(photo._uid).copy).toBe(false);
+    const exact = card('2:E', key('RF18999000000000000002'));
+    // (it and the code-less card both match it; the exact one decides)
+    expect(earlierInBatch([r2, card('1:N', key()), exact], at).get(exact._uid).copy).toBe(true);
   });
 });

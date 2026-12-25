@@ -17,7 +17,7 @@ import { paymentBarcodeOf } from './billparser/nova.js';
 import * as billStorage from './billstorage.js';
 import {
   billIdentityKey,
-  storedIdentityOf,
+  storedCopyOf,
   findDuplicateBillByIdentity,
   type DuplicateBillMatch
 } from './billidentity.js';
@@ -1038,7 +1038,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         existingAmount = stored[0].totalAmount;
         existingAmounts = stored.map((b) => b.totalAmount);
         const key = billIdentityKey(bill);
-        const same = key ? stored.find((b) => storedIdentityOf(b) === key) : undefined;
+        const same = storedCopyOf(key, stored);
         if (same) {
           copy = true;
           // V3: a copy of a bill that was not charged can still be charged from the card
@@ -1503,14 +1503,9 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // key finds another one. The fields' key alone (an edited card, a request with no
       // key) may only refuse.
       const parseKey = isIdentityKey(sentIdentityKey) ? sentIdentityKey : '';
-      const byParse = parseKey
-        ? monthBills.find((b) => storedIdentityOf(b) === parseKey)
-        : undefined;
+      const byParse = storedCopyOf(parseKey, monthBills);
       const sameBill =
-        byParse ||
-        (keys.length
-          ? monthBills.find((b) => keys.includes(storedIdentityOf(b)))
-          : undefined);
+        byParse || keys.map((k) => storedCopyOf(k, monthBills)).find(Boolean);
       // V3 «charge later» (as `nas` allows it): the same DOCUMENT again (found by its
       // parse key), sent with the charge ON, while the stored bill has not been charged —
       // the STORED bill is charged with its own amount, no second bill, its values

@@ -1625,7 +1625,9 @@ describe('W1 — «charge later» only for the bill the document is', () => {
   });
 
   it('only A stored uncharged; another document edited to A’s values, switch on → refused as a copy, nothing charged', async () => {
-    const [a] = await confirm(A1());
+    // (BILLCOPY: A prints a code of the kind the request's reading contradicts; an A with
+    // no code would be this very document read with its RF, charged once by «charge later»)
+    const [a] = await confirm(A1({ rfCode: 'RF33' }));
     const [r] = await confirm(
       A({ identityKey: billIdentityKey(A({ rfCode: 'RF77' })), onOccupied: 'add' })
     );

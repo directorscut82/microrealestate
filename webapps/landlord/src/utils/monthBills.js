@@ -46,10 +46,47 @@ export function monthOf(result, earlier) {
 }
 
 /**
+ * BILLCOPY: the server's rule for «the same document» (services/api/src/managers/
+ * billidentity.ts `sameBillDocument`, kept to the same cases): one document read twice
+ * (its PDF, its photo) may give two payment codes or one and none. Supply, issue day,
+ * period and total equal; codes contradict only when both are present, of one kind, and
+ * differ — ΕΥΔΑΠ's 41-digit string and 18-digit document number are compared by their
+ * first 16 digits. A text that is not a six-part key is equal only to itself.
+ */
+function paymentCodeKind(code) {
+  if (/^RF/.test(code)) return 'rf';
+  if (/^\d{41}$/.test(code)) return 'eydapPayment';
+  if (/^\d{18}$/.test(code)) return 'eydapDocument';
+  if (/^\d{9,15}$/.test(code)) return 'dehAmount';
+  return 'other';
+}
+export function sameBillDocument(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  if (a === b) return true;
+  const pa = a.split('|');
+  const pb = b.split('|');
+  if (pa.length !== 6 || pb.length !== 6) return false;
+  for (let i = 0; i < 5; i++) if (pa[i] !== pb[i]) return false;
+  const [ca, cb] = [pa[5], pb[5]];
+  if (!ca || !cb) return true;
+  const kinds = [paymentCodeKind(ca), paymentCodeKind(cb)].sort().join(',');
+  if (kinds === 'eydapDocument,eydapPayment') return ca.slice(0, 16) === cb.slice(0, 16);
+  return paymentCodeKind(ca) !== paymentCodeKind(cb);
+}
+
+/** As the server's `storedCopyOf`: the exact key, else the ONE that matches, else none. */
+function copyAmong(key, cards) {
+  if (!key) return false;
+  if (cards.some((x) => x.identityKey === key)) return true;
+  return cards.filter((x) => sameBillDocument(key, x.identityKey)).length === 1;
+}
+
+/**
  * For each card of one import, the earlier cards of the same import that land on the same
  * expense and month (T5: the landlord's two bills of one supply and month, uploaded
- * together): their amounts, and whether this card is a COPY of one of them (the same key
- * the parse computed). `resolve(result)` → {buildingId, expenseId} or null.
+ * together): their amounts, and whether this card is a COPY of one of them (the same
+ * document by `sameBillDocument`, the rule `copyAmong` applies). `resolve(result)` →
+ * {buildingId, expenseId} or null.
  */
 export function earlierInBatch(results, resolve) {
   const seen = new Map();
@@ -63,7 +100,7 @@ export function earlierInBatch(results, resolve) {
     if (before.length) {
       out.set(r._uid, {
         amounts: before.map((x) => x?.parsed?.totalAmount),
-        copy: !!r.identityKey && before.some((x) => x.identityKey === r.identityKey)
+        copy: copyAmong(r.identityKey, before)
       });
     }
     seen.set(key, [...before, r]);

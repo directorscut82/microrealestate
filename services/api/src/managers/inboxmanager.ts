@@ -23,7 +23,8 @@ import { classifyAgainstExisting } from './pdfimportmanager.js';
 import { confirmBills } from './billmanager.js';
 import {
   billIdentityKey,
-  findDuplicateBillByIdentity
+  findDuplicateBillByIdentity,
+  storedCopyOf
 } from './billidentity.js';
 import { refusal } from '../utils/refusal.js';
 import {
@@ -100,24 +101,19 @@ export async function list(req: Req, res: Res): Promise<void> {
         term: Number(p.proposedTerm)
       }).lean();
       const key = billIdentityKey(p);
+      // the stored bill this document is a copy of (BILLCOPY R2: never «the first» match)
+      const same: any = storedCopyOf(key, stored);
       const month = stored.length
         ? {
             existingAmounts: stored.map((b) => b.totalAmount),
             // a stored bill by the key it was written with, else by its fields
-            ...(key &&
-            stored.some((b) => (b.identityKey || billIdentityKey(b)) === key)
+            ...(same
               ? {
                   copy: true,
                   // V3: the stored bill was not charged (it says it put 0): the card can
                   // still charge it. (A bill from before the change says nothing here;
                   // the confirm decides it by the legacy rule.)
-                  ...(stored.some(
-                    (b) =>
-                      (b.identityKey || billIdentityKey(b)) === key &&
-                      b.chargedAmount === 0
-                  )
-                    ? { copyUncharged: true }
-                    : {})
+                  ...(same.chargedAmount === 0 ? { copyUncharged: true } : {})
                 }
               : {})
           }

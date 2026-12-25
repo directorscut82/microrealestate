@@ -42,9 +42,8 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
   logger: { error() {}, warn() {}, info() {}, debug() {} }
 }));
 
-const { findDuplicateBillByIdentity } = await import(
-  '../managers/billidentity.js'
-);
+const { billIdentityKey, findDuplicateBillByIdentity, sameBillDocument, storedCopyOf } =
+  await import('../managers/billidentity.js');
 
 const REALM = 'realm-1';
 const BUILDING = 'building-1';
@@ -276,5 +275,154 @@ describe('findDuplicateBillByIdentity — no match', () => {
       q.rfCode ? storedBill({ totalAmount: undefined }) : null;
     const out = await call();
     expect(out.totalAmount).toBe(0);
+  });
+});
+
+// BILLCOPY (25/12/2026): one document read by two readers (its PDF's text, its photo's OCR)
+// gets two payment codes, or one and none. The same document is the same supply, issue day,
+// period and total, with codes that do not CONTRADICT: only two codes of the same kind that
+// differ are another bill. Synthetic codes only.
+describe('sameBillDocument — the same document in another form', () => {
+  const base = {
+    billingId: '9 99977103-016',
+    issueDate: '2026-12-05T00:00:00.000Z',
+    periodStart: '2026-10-05T00:00:00.000Z',
+    periodEnd: '2026-11-04T00:00:00.000Z',
+    totalAmount: 300
+  };
+  const key = (codes = {}) => billIdentityKey({ ...base, ...codes });
+  // one code of each kind, and another of the same kind
+  const KINDS = {
+    rf: ['RF18999000000000000001', 'RF18999000000000000002'],
+    dehAmount: ['0000003007', '0000003009'],
+    eydapDocument: ['202699900001000203', '202699900001000304'],
+    eydapPayment: [
+      '2026999000010002' + '000030000' + '20261228' + '99900001',
+      '2026999000010003' + '000030000' + '20261228' + '99900001'
+    ],
+    other: ['ΑΒ-1', 'ΑΒ-2']
+  };
+  const codeKey = (c) => key(/^RF/.test(c) ? { rfCode: c } : { paymentCode: c });
+
+  it('the same key: the same document; no key: never', () => {
+    expect(sameBillDocument(key(), key())).toBe(true);
+    expect(sameBillDocument(codeKey(KINDS.rf[0]), codeKey(KINDS.rf[0]))).toBe(true);
+    expect(sameBillDocument('', '')).toBe(false);
+    expect(sameBillDocument(key(), '')).toBe(false);
+    expect(sameBillDocument(undefined, key())).toBe(false);
+  });
+
+  it('an absent code on either side or both is no evidence of another bill', () => {
+    for (const [a] of Object.values(KINDS)) {
+      expect(sameBillDocument(codeKey(a), key())).toBe(true);
+      expect(sameBillDocument(key(), codeKey(a))).toBe(true);
+    }
+  });
+
+  it('two codes of one kind that differ are another bill; equal ones the same', () => {
+    for (const [name, [a, b]] of Object.entries(KINDS)) {
+      expect([name, sameBillDocument(codeKey(a), codeKey(b))]).toEqual([name, false]);
+      expect([name, sameBillDocument(codeKey(b), codeKey(a))]).toEqual([name, false]);
+      expect([name, sameBillDocument(codeKey(a), codeKey(a))]).toEqual([name, true]);
+    }
+  });
+
+  const EYDAP_PAIR = ['eydapDocument', 'eydapPayment'];
+  it('codes of two kinds are no evidence of another bill (every pair but ΕΥΔΑΠ’s two)', () => {
+    const names = Object.keys(KINDS);
+    for (const x of names) {
+      for (const y of names) {
+        if (x === y || (EYDAP_PAIR.includes(x) && EYDAP_PAIR.includes(y))) continue;
+        expect([x, y, sameBillDocument(codeKey(KINDS[x][0]), codeKey(KINDS[y][1]))]).toEqual([
+          x,
+          y,
+          true
+        ]);
+      }
+    }
+  });
+
+  // R1: the 41-digit string begins with the document number without its 2-digit tail
+  it('ΕΥΔΑΠ: the 41-digit string against the document number, by its first 16 digits', () => {
+    const [doc1, doc2] = KINDS.eydapDocument; // prefixes …0002 / …0003
+    const [pay1, pay2] = KINDS.eydapPayment; // prefixes …0002 / …0003
+    expect(sameBillDocument(codeKey(pay1), codeKey(doc1))).toBe(true);
+    expect(sameBillDocument(codeKey(doc1), codeKey(pay1))).toBe(true);
+    expect(sameBillDocument(codeKey(pay2), codeKey(doc2))).toBe(true);
+    expect(sameBillDocument(codeKey(pay1), codeKey(doc2))).toBe(false);
+    expect(sameBillDocument(codeKey(doc2), codeKey(pay1))).toBe(false);
+    expect(sameBillDocument(codeKey(pay2), codeKey(doc1))).toBe(false);
+  });
+
+  it('the rest of the identity must be equal whatever the codes', () => {
+    const rf = { rfCode: KINDS.rf[0] };
+    for (const other of [
+      { billingId: '999977103017' },
+      { issueDate: '2026-12-06T00:00:00.000Z' },
+      { issueDate: undefined },
+      { periodStart: '2026-10-06T00:00:00.000Z' },
+      { periodEnd: '2026-11-05T00:00:00.000Z' },
+      { totalAmount: 300.01 }
+    ]) {
+      expect(sameBillDocument(key(rf), key({ ...other }))).toBe(false);
+      expect(sameBillDocument(key(), key(other))).toBe(false);
+    }
+  });
+
+  it('a key stored by the code live before this change is compared as it stands', () => {
+    // ΕΥΔΑΠ: the PDF stored the document number, the photo read the 41-digit string
+    const storedPdf = '999977103016|2026-12-05|2026-10-05|2026-11-04|30000|202699900001000203';
+    expect(sameBillDocument(codeKey(KINDS.eydapPayment[0]), storedPdf)).toBe(true);
+    // ΔΕΗ: the PDF stored its RF, the photo read none
+    const storedDeh = '999977103016|2026-12-05|2026-10-05|2026-11-04|30000|RF18999000000000000001';
+    expect(sameBillDocument(key(), storedDeh)).toBe(true);
+    expect(sameBillDocument(codeKey(KINDS.rf[1]), storedDeh)).toBe(false);
+    // a text of another shape is only equal to itself
+    expect(sameBillDocument('garbage', 'garbage')).toBe(true);
+    expect(sameBillDocument('garbage', key())).toBe(false);
+  });
+});
+
+// R2 (after the review): when several stored bills of the month match, never «the first».
+describe('storedCopyOf — which stored bill a reading is a copy of', () => {
+  const base = {
+    billingId: '999900047',
+    issueDate: '2026-12-04T00:00:00.000Z',
+    periodStart: '2026-09-02T00:00:00.000Z',
+    periodEnd: '2026-11-30T00:00:00.000Z',
+    totalAmount: 300
+  };
+  const key = (paymentCode, rfCode) => billIdentityKey({ ...base, paymentCode, rfCode });
+  const bill = (id, k) => ({ _id: id, identityKey: k });
+  const A = bill('A', key('202699900001000203')); // ΕΥΔΑΠ document A (PDF)
+  const B = bill('B', key('202699900001000304')); // ΕΥΔΑΠ document B (PDF)
+  const photoOfB = key('2026999000010003' + '000030000' + '20261228' + '99900001');
+
+  it('the exact key first, even when another bill matches too', () => {
+    const noCode = bill('N', key());
+    expect(storedCopyOf(A.identityKey, [noCode, A])).toBe(A);
+  });
+
+  it('else the ONE bill that matches: B’s photo is B’s copy, not A’s', () => {
+    expect(storedCopyOf(photoOfB, [A, B])).toBe(B);
+    expect(storedCopyOf(photoOfB, [B, A])).toBe(B);
+  });
+
+  it('two that match and none exactly: no copy', () => {
+    const r1 = bill('R1', key(undefined, 'RF18999000000000000001'));
+    const r2 = bill('R2', key(undefined, 'RF18999000000000000002'));
+    expect(storedCopyOf(key(), [r1, r2])).toBeUndefined();
+    expect(storedCopyOf(key(), [r1])).toBe(r1);
+  });
+
+  it('no key, or nothing that matches: no copy', () => {
+    expect(storedCopyOf('', [A])).toBeUndefined();
+    expect(storedCopyOf(undefined, [A])).toBeUndefined();
+    expect(storedCopyOf(key('202699900001000405'), [A, B])).toBeUndefined();
+  });
+
+  it('a stored bill without a stored key is read from its fields', () => {
+    const legacy = { _id: 'L', ...base, paymentCode: '202699900001000203' };
+    expect(storedCopyOf(key('2026999000010002' + '000030000' + '20261228' + '99900001'), [legacy])).toBe(legacy);
   });
 });
