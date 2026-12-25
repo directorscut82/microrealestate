@@ -127,7 +127,7 @@ beforeAll(async () => {
   }));
   // the shared library's own logger, which its http interceptors write to
   jest.unstable_mockModule('../../../common/src/utils/logger.js', () => ({ default: logger }));
-  jest.unstable_mockModule('../managers/billmanager.js', () => ({ confirmBills: async () => ({}) }));
+  jest.unstable_mockModule('../managers/billmanager.js', () => ({ confirmBills: async () => ({}), takeChargeBack: async () => null }));
   jest.unstable_mockModule('../managers/billidentity.js', () => ({ findDuplicateBillByIdentity: async () => null, billIdentityKey: () => '', storedCopyOf: (key, stored) => (key ? stored.find((b) => b.identityKey === key) : undefined) }));
   jest.unstable_mockModule('../managers/buildingmanager.js', () => ({ buildE9Preview: async () => ({}) }));
   jest.unstable_mockModule('../managers/pdfimportmanager.js', () => ({ classifyAgainstExisting: async () => ({}), extractTextFromPdf: async () => '' }));

@@ -382,12 +382,13 @@ describe('the building page shows every bill of an expense and month', () => {
     ]);
   });
 
-  it('one bill: the row keeps its pills as before, no list', () => {
+  it('one bill: listed as two are (BILLUNDO G), its amount, its paid state and its file', () => {
+    const t = (k) => require('../../locales/el/common.json')[k] || k; // eslint-disable-line global-require
     expect(
-      renderToStaticMarkup(
-        <ExpenseBills bills={[bills[0]]} onOpen={() => {}} t={(k) => k} />
+      lines(
+        renderToStaticMarkup(<ExpenseBills bills={[bills[0]]} onOpen={() => {}} t={t} />)
       )
-    ).toBe('');
+    ).toEqual(['60,00 €', '·', 'Απλήρωτο', 'PDF']);
   });
 
   it('the paid state in the words the app already has', () => {

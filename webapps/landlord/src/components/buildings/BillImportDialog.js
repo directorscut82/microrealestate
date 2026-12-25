@@ -1452,6 +1452,14 @@ export default function BillImportDialog({ open, setOpen, building }) {
       // The batch is non-atomic: the server returns an index-aligned row per
       // bill, flagging per-bill save failures (saveFailed) and per-bill charge
       // failures (chargeError) rather than aborting. Report the real outcome.
+      // BILLUNDO B: a charge taken back changes the rents as a charge does
+      if (!anyCharged && rows.some((b) => b && b.chargeTakenBack)) {
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.RENTS] });
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.TENANTS] });
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTING] });
+        queryClient.invalidateQueries({ queryKey: ['expense-breakdown'] });
+      }
       const saveFailures = rows.filter((b) => b && b.saveFailed);
       // H2: a bill can be SAVED yet fail to charge (bridge error).
       const chargeFailures = rows.filter((b) => b && b.chargeError);
@@ -1531,9 +1539,12 @@ export default function BillImportDialog({ open, setOpen, building }) {
           // the month's sum for the expense and the number of bills in it (TWOBILLS)
           monthSum: row.monthSum,
           monthBills: row.monthBills,
-          monthStored: row.monthStored
+          monthStored: row.monthStored,
+          // BILLUNDO H: a replace with the charge off took the old bill's charge back
+          chargeTakenBack: row.chargeTakenBack === true,
+          keptOnRents: Array.isArray(row.keptOnRents) ? row.keptOnRents : []
         }));
-      if (finished.some((b) => b.chargeRequested)) {
+      if (finished.some((b) => b.chargeRequested || b.chargeTakenBack)) {
         // T4a: every card of one expense and month says what stands at the end
         setDone(atTheEnd(finished));
         setState('done');

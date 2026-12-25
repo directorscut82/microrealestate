@@ -1,5 +1,6 @@
 import {
   QueryKeys,
+  deleteBill,
   fetchBills,
   fetchExpenseBreakdown,
   saveMonthlyStatement
@@ -43,8 +44,10 @@ import {
   LuFileText,
   LuReceipt,
   LuScanLine,
-  LuAlertTriangle
+  LuAlertTriangle,
+  LuTrash2
 } from 'react-icons/lu';
+import { KeptOnRents } from './ImportedBillCard';
 
 /*
  * BuildingExpensePanel — the single, calendar-driven expense surface.
@@ -384,33 +387,125 @@ function BillPills({ bill, onOpen, t }) {
 }
 
 /**
- * EVERY bill of an expense and month, when the month holds more than one (TWOBILLS): its
- * amount, its paid state and its pills — so no bill of the month is out of reach. A month
- * with one bill keeps its pills on the row, as before.
+ * EVERY bill of an expense and month: its amount, its paid state and its pills — so no bill
+ * of the month is out of reach (TWOBILLS) — and, with `onDelete`, its «Διαγραφή» (BILLUNDO
+ * G). A month with ONE bill lists it the same way.
  */
-export function ExpenseBills({ bills, onOpen, t }) {
-  if (!Array.isArray(bills) || bills.length < 2) return null;
+export function ExpenseBills({ bills, onOpen, onDelete, t }) {
+  if (!Array.isArray(bills) || bills.length < 1) return null;
   return (
     <ul className="pl-4 pb-1 space-y-0.5" data-cy="expenseRowBills">
       {bills.map((bill) => (
-        <li
+        <ExpenseBill
           key={String(bill._id)}
-          className="flex items-center gap-2 text-xs text-ink-muted"
-          data-cy="expenseRowBill"
-        >
-          <NumberFormat value={Number(bill.totalAmount) || 0} />
-          <span>·</span>
-          <span>{t(paidStateKey(bill))}</span>
-          <BillPills bill={bill} onOpen={onOpen} t={t} />
-        </li>
+          bill={bill}
+          onOpen={onOpen}
+          onDelete={onDelete}
+          t={t}
+        />
       ))}
     </ul>
   );
 }
 
-function ExpenseRow({ row, value, onChange, onSave, saving, t, bills = [], onOpenBill }) {
+// One bill of the list. «Διαγραφή» asks in place first; the server's refusal (a bill that
+// holds a payment receipt) is shown under it.
+function ExpenseBill({ bill, onOpen, onDelete, t }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const amount = Number(bill.totalAmount) || 0;
+  const AT = '\u0001';
+  const [before, after = ''] = String(
+    t('Delete the bill of {{amount}}? Its charge is removed from the rents.', { amount: AT })
+  ).split(AT);
+  const handleDelete = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onDelete(bill);
+    } catch (err) {
+      setError(greekReasonOf(err, { statuses: [404, 409, 422, 503] }) || t('Something went wrong'));
+      setBusy(false);
+      setAsking(false);
+    }
+  };
+  return (
+    <li className="text-xs text-ink-muted" data-cy="expenseRowBill">
+      <div className="flex items-center gap-2">
+        <NumberFormat value={amount} />
+        <span>·</span>
+        <span>{t(paidStateKey(bill))}</span>
+        <BillPills bill={bill} onOpen={onOpen} t={t} />
+        {typeof onDelete === 'function' && !asking ? (
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setAsking(true);
+            }}
+            className="ml-auto inline-flex items-center gap-1 rounded px-1 text-ink-muted hover:text-oxide transition-colors"
+            data-cy="billDelete"
+          >
+            <LuTrash2 className="size-3" />
+            {t('Delete')}
+          </button>
+        ) : null}
+      </div>
+      {asking ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-ink" data-cy="billDeleteAsk">
+          <span className="min-w-0">
+            {before}
+            <NumberFormat value={amount} />
+            {after}
+          </span>
+          <span className="ml-auto flex gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => setAsking(false)}
+              data-cy="billDeleteCancel"
+            >
+              {t('Never mind')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={handleDelete}
+              className="text-oxide border-oxide"
+              data-cy="billDeleteConfirm"
+            >
+              {t('Delete')}
+            </Button>
+          </span>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mt-0.5 text-oxide" data-cy="billDeleteError">
+          ⚠ {error}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function ExpenseRow({
+  row,
+  value,
+  onChange,
+  onSave,
+  saving,
+  t,
+  bills = [],
+  onOpenBill,
+  onDeleteBill,
+  kept
+}) {
   const store = useContext(StoreContext);
-  const several = bills.length > 1;
+  // BILLUNDO G: every bill of the month is listed under the row, one as several
+  const listed = bills.length > 0;
   const line = (
     // The tenant and owner lists render the SAME expense name, so a test (or a
     // screenshot reviewer) cannot tell the two rows apart from their text. The side
@@ -428,9 +523,6 @@ function ExpenseRow({ row, value, onChange, onSave, saving, t, bills = [], onOpe
             landlord doesn't need to see HOW it's split on the statement line). */}
         {expenseDisplayLabel(t, row.name, row.type)}
       </span>
-      {several ? null : (
-        <BillPills bill={bills[0]} onOpen={onOpenBill} t={t} />
-      )}
       {row.kind === 'variable' ? (
         <div className="flex items-center gap-1.5 shrink-0">
           <Input
@@ -465,10 +557,15 @@ function ExpenseRow({ row, value, onChange, onSave, saving, t, bills = [], onOpe
       )}
     </div>
   );
-  return several ? (
+  return listed || kept?.length ? (
     <div>
       {line}
-      <ExpenseBills bills={bills} onOpen={onOpenBill} t={t} />
+      <ExpenseBills bills={bills} onOpen={onOpenBill} onDelete={onDeleteBill} t={t} />
+      {kept?.length ? (
+        <div className="pl-4 pb-1">
+          <KeptOnRents kept={kept} />
+        </div>
+      ) : null}
     </div>
   ) : (
     line
@@ -534,6 +631,40 @@ export default function BuildingExpensePanel({ building }) {
     (bill, kind) => setSourceDialog({ bill, kind }),
     []
   );
+  // BILLUNDO G: a bill deleted from its month, its charge taken back by the server first.
+  // The panel then shows the month as the server answers it; what a closed rent kept of
+  // that bill is said under its row (`takenBack`) until another month is chosen.
+  const [takenBack, setTakenBack] = useState(null);
+  const handleDeleteBill = useCallback(
+    async (bill) => {
+      const answer = await deleteBill(bill._id);
+      setTakenBack({
+        expenseId: String(bill.expenseId),
+        term: String(bill.term),
+        kept: Array.isArray(answer?.keptOnRents) ? answer.keptOnRents : []
+      });
+      for (const key of [
+        QueryKeys.BILLS,
+        QueryKeys.BUILDINGS,
+        QueryKeys.RENTS,
+        QueryKeys.DASHBOARD,
+        QueryKeys.TENANTS,
+        QueryKeys.OWNERS,
+        QueryKeys.ACCOUNTING,
+        'expense-breakdown',
+        'property-expenses'
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+    [queryClient]
+  );
+  const keptOf = (expenseId) =>
+    takenBack &&
+    takenBack.expenseId === String(expenseId) &&
+    takenBack.term === String(selectedTerm)
+      ? takenBack.kept
+      : undefined;
   const isPastTerm = Number(selectedTerm) < Number(currentTerm);
   const [visibleYear, setVisibleYear] = useState(() =>
     moment().format('YYYY')
@@ -888,6 +1019,8 @@ export default function BuildingExpensePanel({ building }) {
                     value={drafts[`tenant:${row.expenseId}`]}
                     bills={billsOfMonth(bills, row.expenseId, selectedTerm)}
                     onOpenBill={handleOpenBill}
+                    onDeleteBill={handleDeleteBill}
+                    kept={keptOf(row.expenseId)}
                     onChange={(id, v) => handleDraftChange(id, v, false)}
                     onSave={handleSaveRow}
                     saving={saving}
@@ -920,6 +1053,8 @@ export default function BuildingExpensePanel({ building }) {
                     value={drafts[`owner:${row.expenseId}`]}
                     bills={billsOfMonth(bills, row.expenseId, selectedTerm)}
                     onOpenBill={handleOpenBill}
+                    onDeleteBill={handleDeleteBill}
+                    kept={keptOf(row.expenseId)}
                     onChange={(id, v) => handleDraftChange(id, v, true)}
                     onSave={handleSaveRow}
                     saving={saving}

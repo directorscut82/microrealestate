@@ -20,7 +20,7 @@ import axios from 'axios';
 import * as billStorage from './billstorage.js';
 import { buildE9Preview } from './buildingmanager.js';
 import { classifyAgainstExisting } from './pdfimportmanager.js';
-import { confirmBills } from './billmanager.js';
+import { confirmBills, takeChargeBack } from './billmanager.js';
 import {
   billIdentityKey,
   findDuplicateBillByIdentity,
@@ -363,11 +363,13 @@ export async function confirm(req: Req, res: Res): Promise<void> {
         expenseId
       }).lean();
       if (existing) {
-        await Collections.InboxItem.updateOne(
-          { _id: id, realmId },
-          { $set: { status: 'confirmed', updatedDate: new Date() } }
-        );
-        res.json({ ...existing, copy: true });
+        const confirmedAs = await recordConfirm(realmId, id, {
+          billId: String(existing._id),
+          as: 'copy',
+          identityKey: existing.identityKey,
+          totalAmount: existing.totalAmount
+        });
+        res.json({ ...existing, copy: true, confirmedAs });
         return;
       }
     }
@@ -393,16 +395,107 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     throw refusal(row?.error || 'Η αποθήκευση του λογαριασμού απέτυχε', status);
   }
 
-  await Collections.InboxItem.updateOne(
-    { _id: id, realmId },
-    { $set: { status: 'confirmed', updatedDate: new Date() } }
-  );
+  // BILLUNDO D: what an undo takes back (a stored bill it charged, a bill it overwrote, or the
+  // bill it wrote), and the bill as it was written
+  const confirmedAs = await recordConfirm(realmId, id, {
+    billId: String(row._id),
+    as: row.existed === true ? 'charged' : row.replaced === true ? 'replaced' : 'created',
+    identityKey: row.identityKey,
+    totalAmount: row.totalAmount
+  });
 
   // Same response shape as confirmBills' rows — the client reads chargeError
   // the same way the import dialog does.
-  res.json(row);
+  res.json({ ...row, confirmedAs });
 }
 
+/**
+ * The item confirmed, and what its confirm did (BILLUNDO D), written ONCE: of two confirms of
+ * one card at the same moment the first one's record stays (the second finds the bill it
+ * wrote, a copy). Answers the record as it stands, so the card asks what the undo will do.
+ */
+async function recordConfirm(
+  realmId: unknown,
+  id: string,
+  confirmed: { billId: string; as: string; identityKey?: string; totalAmount?: number }
+): Promise<string | undefined> {
+  await Collections.InboxItem.updateOne(
+    { _id: id, realmId, confirmed: { $exists: false } },
+    { $set: { status: 'confirmed', confirmed, updatedDate: new Date() } }
+  );
+  const item: any = await Collections.InboxItem.findOne({ _id: id, realmId }).lean();
+  return item?.confirmed?.as;
+}
+
+/**
+ * POST /inbox/:id/undo-confirm — BILLUNDO D: a «Καταχώρηση» in the bell undone. The bill it
+ * wrote is deleted with its charge taken back (billmanager `takeChargeBack`, refused for a
+ * bill that holds a payment); a stored bill it charged keeps its place, charging nothing;
+ * a copy-close only reopens. The item is `pending` again with its parsed data, so its card
+ * comes back. A replace cannot be undone (the replaced bill's data is gone). Answered for an
+ * item already pending again: what the first call did.
+ */
+export async function undoConfirm(req: Req, res: Res): Promise<void> {
+  const realmId = req.realm?._id;
+  if (!realmId) {
+    throw new ServiceError('Unauthorized', 401);
+  }
+  const { id } = req.params;
+  validateObjectId(id, 'inbox item id');
+
+  const gone = () =>
+    refusal('Η ειδοποίηση δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.', 404);
+  const item: any = await Collections.InboxItem.findOne({
+    _id: id,
+    realmId,
+    kind: { $ne: 'voiceCommand' }
+  }).lean();
+  if (!item) throw gone();
+  if (item.status === 'pending') {
+    res.json({ ok: true, already: true, item });
+    return;
+  }
+  const how = item.confirmed?.as;
+  const billId = item.confirmed?.billId;
+  if (item.status !== 'confirmed' || !how || !billId) throw gone();
+  if (how === 'replaced') {
+    throw refusal(
+      'Η αντικατάσταση δεν αναιρείται. Διαγράψτε τον λογαριασμό από τη Μηνιαία Καταχώρηση του κτιρίου.',
+      422
+    );
+  }
+  // (a bill deleted meanwhile from the building's panel took its charge with it: only the
+  // item is left to reopen)
+  // R1: the bill as this confirm wrote it — one that is another bill since (a replace keeps
+  // the bill's id) is refused, nothing written
+  const asConfirmed = {
+    identityKey: item.confirmed.identityKey,
+    totalAmount: item.confirmed.totalAmount
+  };
+  const done =
+    how === 'created'
+      ? await takeChargeBack(String(realmId), String(billId), 'delete', asConfirmed)
+      : how === 'charged'
+        ? await takeChargeBack(String(realmId), String(billId), 'zero', asConfirmed)
+        : null;
+  await Collections.InboxItem.updateOne(
+    { _id: id, realmId, status: 'confirmed' },
+    { $set: { status: 'pending', updatedDate: new Date() }, $unset: { confirmed: '' } }
+  );
+  const reopened: any = await Collections.InboxItem.findOne({ _id: id, realmId }).lean();
+  res.json({
+    ok: true,
+    item: reopened || { ...item, status: 'pending', confirmed: undefined },
+    chargeOutcome: done?.chargeOutcome || [],
+    keptOnRents: done?.keptOnRents || [],
+    ...(done?.statementError
+      ? {
+          statementError: done.statementError,
+          ...(done.statementErrorEl ? { statementErrorEl: true } : {})
+        }
+      : {})
+  });
+}
 /** POST /inbox/:id/dismiss — the item disappears from the bell. */
 export async function dismiss(req: Req, res: Res): Promise<void> {
   const realmId = req.realm?._id;

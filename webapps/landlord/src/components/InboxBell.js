@@ -1,6 +1,7 @@
 import {
   confirmInboxItem,
   dismissInboxItem,
+  undoConfirmInboxItem,
   fetchBuildings,
   fetchInbox,
   QueryKeys
@@ -31,13 +32,14 @@ import {
   SelectTrigger,
   SelectValue
 } from './ui/select';
-import { useCallback, useContext, useMemo, useState } from 'react';
+import { Fragment, useCallback, useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
 import { bellMonthOf, cardState } from '../utils/monthBills';
 import { MonthChoice } from './buildings/BillImportDialog';
 import { Button } from './ui/button';
-import ConfirmedBillCard from './ConfirmedBillCard';
+import ConfirmedBillCard, { recordedAs, UNDONE } from './ConfirmedBillCard';
+import { KeptOnRents } from './buildings/ImportedBillCard';
 import { ExpenseFormDialog } from './buildings/ExpenseFormDialog';
 import { greekReasonOf } from '../utils/serverReason';
 import { Label } from './ui/label';
@@ -430,6 +432,30 @@ function unreadableText(parseError, t) {
   );
 }
 
+/**
+ * What the bell refetches after it recorded a bill, or undid one: `charged` when tenants'
+ * rents changed (a charge, a charge taken back).
+ */
+export function refreshAfterBill(queryClient, charged) {
+  queryClient.invalidateQueries({ queryKey: [QueryKeys.INBOX] });
+  queryClient.invalidateQueries({ queryKey: [QueryKeys.BILLS] });
+  queryClient.invalidateQueries({ queryKey: [QueryKeys.BUILDINGS] });
+  queryClient.invalidateQueries({ queryKey: [QueryKeys.DASHBOARD] });
+  if (charged) {
+    // Same set the import dialog invalidates after a tenant charge.
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.RENTS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.TENANTS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTING] });
+    queryClient.invalidateQueries({ queryKey: ['expense-breakdown'] });
+    // C1 (destructive-write audit 2026-07): the bell is mounted on every
+    // page, so a PropertyExpensesCard can be visible when a bill charge
+    // lands. Its useFetchPropertyExpenses key was never invalidated, so it
+    // kept pre-charge figures until navigation. Invalidate it here.
+    queryClient.invalidateQueries({ queryKey: ['property-expenses'] });
+  }
+}
+
 export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const { t, lang } = useTranslation('common');
   const queryClient = useQueryClient();
@@ -476,25 +502,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   );
 
   const invalidateAfterConfirm = useCallback(
-    (charged) => {
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.INBOX] });
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.BILLS] });
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.BUILDINGS] });
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.DASHBOARD] });
-      if (charged) {
-        // Same set the import dialog invalidates after a tenant charge.
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.RENTS] });
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.TENANTS] });
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.OWNERS] });
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTING] });
-        queryClient.invalidateQueries({ queryKey: ['expense-breakdown'] });
-        // C1 (destructive-write audit 2026-07): the bell is mounted on every
-        // page, so a PropertyExpensesCard can be visible when a bill charge
-        // lands. Its useFetchPropertyExpenses key was never invalidated, so it
-        // kept pre-charge figures until navigation. Invalidate it here.
-        queryClient.invalidateQueries({ queryKey: ['property-expenses'] });
-      }
-    },
+    (charged) => refreshAfterBill(queryClient, charged),
     [queryClient]
   );
 
@@ -517,7 +525,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       queryClient.setQueryData([QueryKeys.INBOX], (old) =>
         Array.isArray(old) ? old.filter((i) => i._id !== item._id) : old
       );
-      invalidateAfterConfirm(charge);
+      // (BILLUNDO R4: a replace with the charge off changed the rents as a charge does)
+      invalidateAfterConfirm(charge || row?.chargeTakenBack === true);
       // The card turns into what was recorded (ConfirmedBillCard). A failed charge
       // used to be set as this card's error one line before the card was dropped,
       // so it was never seen.
@@ -534,7 +543,15 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         statementError: row?.statementError,
         statementErrorEl: row?.statementErrorEl === true,
         monthSum: row?.monthSum,
-        monthBills: row?.monthBills
+        monthBills: row?.monthBills,
+        // BILLUNDO: a replace offers no undo; a replace with the charge off says what it took back
+        replaced: row?.replaced === true,
+        chargeTakenBack: row?.chargeTakenBack === true,
+        keptOnRents: Array.isArray(row?.keptOnRents) ? row.keptOnRents : [],
+        // what the undo of this card will do (BILLUNDO R5): the item's record, as the server
+        // answered it
+        confirmedAs: row?.confirmedAs,
+        existed: row?.existed === true
       });
     },
     onError: (err) => {
@@ -1020,6 +1037,31 @@ export default function InboxBell() {
   // Bill cards that were just recorded: each stays, as what was recorded, until
   // «Εντάξει» — in the place its card had (`index`).
   const [confirmed, setConfirmed] = useState([]);
+  // BILLUNDO F: items whose recording was undone in this visit, with what closed rents kept:
+  // their card is back, a line above it says so
+  const [undone, setUndone] = useState([]);
+  const queryClient = useQueryClient();
+  const handleUndo = useCallback(
+    async (entry) => {
+      const answer = await undoConfirmInboxItem(entry.id);
+      // the card comes back NOW, where it was, not when the list has been fetched again
+      queryClient.setQueryData([QueryKeys.INBOX], (old) => {
+        if (!Array.isArray(old) || !answer?.item || old.some((i) => i._id === entry.id)) {
+          return old;
+        }
+        const next = [...old];
+        next.splice(Math.min(Math.max(entry.index, 0), next.length), 0, answer.item);
+        return next;
+      });
+      setUndone((prev) => [
+        ...prev.filter((u) => u.id !== entry.id),
+        { id: entry.id, how: recordedAs(entry), kept: answer?.keptOnRents || [] }
+      ]);
+      setConfirmed((prev) => prev.filter((c) => c.id !== entry.id));
+      refreshAfterBill(queryClient, true);
+    },
+    [queryClient]
+  );
 
   // (a recorded item is taken out of the list when its confirm answers — InboxCard —
   // and a list that names it all the same does not bring its card back while it is
@@ -1086,6 +1128,7 @@ export default function InboxBell() {
                 <ConfirmedBillCard
                   key={`recorded-${entry.id}`}
                   entry={entry}
+                  onUndo={handleUndo}
                   onOk={() => {
                     setConfirmed((prev) =>
                       prev.filter((c) => c.id !== entry.id)
@@ -1112,20 +1155,28 @@ export default function InboxBell() {
                   onNavigate={() => setOpen(false)}
                 />
               ) : (
-                <InboxCard
-                  key={item._id}
-                  item={item}
-                  buildings={buildings}
-                  onGone={() => {
-                    if (cards.length <= 1) setOpen(false);
-                  }}
-                  onConfirmed={(recorded) =>
-                    setConfirmed((prev) => [
-                      ...prev.filter((c) => c.id !== recorded.id),
-                      { ...recorded, index: at }
-                    ])
-                  }
-                />
+                <Fragment key={item._id}>
+                  {undone.some((u) => u.id === item._id) ? (
+                    <div className="space-y-1 px-4 pt-3 text-xs" data-cy="inboxUndone">
+                      <div>↩ {t(UNDONE[undone.find((u) => u.id === item._id)?.how] || UNDONE.created)}</div>
+                      <KeptOnRents kept={undone.find((u) => u.id === item._id)?.kept} />
+                    </div>
+                  ) : null}
+                  <InboxCard
+                    item={item}
+                    buildings={buildings}
+                    onGone={() => {
+                      if (cards.length <= 1) setOpen(false);
+                    }}
+                    onConfirmed={(recorded) => {
+                      setUndone((prev) => prev.filter((u) => u.id !== recorded.id));
+                      setConfirmed((prev) => [
+                        ...prev.filter((c) => c.id !== recorded.id),
+                        { ...recorded, index: at }
+                      ]);
+                    }}
+                  />
+                </Fragment>
               )
             )
           )}

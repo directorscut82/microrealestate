@@ -1,7 +1,9 @@
+import { KeptOnRents, MonthLines } from './buildings/ImportedBillCard';
 import { Button } from './ui/button';
+import { greekReasonOf } from '../utils/serverReason';
+import { useState } from 'react';
 import { heldShares, monthTotalOf } from '../utils/monthBills';
 import ChargeOutcomeList from './buildings/ChargeOutcomeList';
-import { MonthLines } from './buildings/ImportedBillCard';
 import { providerLabel } from '../utils/billExpensePrefill';
 import useTranslation from 'next-translate/useTranslation';
 
@@ -14,12 +16,51 @@ import useTranslation from 'next-translate/useTranslation';
  * The bell keeps the entry (InboxBell `confirmed`): the item itself leaves the
  * pending list when its confirm answers.
  */
-export default function ConfirmedBillCard({ entry, onOk }) {
+/**
+ * BILLUNDO R5: how the card was recorded, so its undo asks what the undo will do — the item's
+ * record as the server answered it (`confirmedAs`), else what the answer said of the bill.
+ */
+export function recordedAs(entry) {
+  if (entry?.confirmedAs) return entry.confirmedAs;
+  if (entry?.copy) return 'copy';
+  if (entry?.existed || entry?.chargedStored) return 'charged';
+  return entry?.replaced ? 'replaced' : 'created';
+}
+const ASK = {
+  created: 'Undo the recording? The bill is deleted and its charge is removed from the rents.',
+  charged: 'Undo the charge? The charge is removed from the rents and the bill stays recorded.',
+  copy: 'Bring the notification back? The bill already recorded does not change.'
+};
+/** The line above the card that came back, by how it had been recorded. */
+export const UNDONE = {
+  created: 'The recording was undone.',
+  charged: 'The charge was undone.',
+  copy: 'The notification is back.'
+};
+
+export default function ConfirmedBillCard({ entry, onOk, onUndo }) {
   const { t } = useTranslation('common');
   // TWOBILLS B5: what each tenant's rent holds, what a closed month did not take, and the
   // month's total when it holds more than one bill (utils/monthBills decides).
   const { list, notCharged } = heldShares(entry.chargeOutcome);
   const total = monthTotalOf(entry);
+  // BILLUNDO F: «Αναίρεση» asks in place first; a replace cannot be undone (the replaced
+  // bill's data is gone), so it offers only «Εντάξει»
+  const [asking, setAsking] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState(null);
+  const how = recordedAs(entry);
+  const canUndo = typeof onUndo === 'function' && how !== 'replaced';
+  const handleUndo = async () => {
+    setUndoing(true);
+    setUndoError(null);
+    try {
+      await onUndo(entry);
+    } catch (err) {
+      setUndoError(greekReasonOf(err, { statuses: [404, 409, 422, 503] }) || t('Something went wrong'));
+      setUndoing(false);
+    }
+  };
   return (
     <div
       className="p-4 space-y-3 border-b last:border-b-0"
@@ -62,9 +103,62 @@ export default function ConfirmedBillCard({ entry, onOk }) {
           />
         </>
       )}
+      {/* BILLUNDO H: a replace with the charge off took the old bill's charge back */}
+      {entry.chargeTakenBack ? (
+        <div className="space-y-1 text-xs" data-cy="chargeTakenBack">
+          <div>{t('The charge of the previous bill was removed.')}</div>
+          <KeptOnRents kept={entry.keptOnRents} />
+        </div>
+      ) : null}
       {/* U5: the month's total, whatever became of this bill's charge */}
       <MonthLines notCharged={[]} total={total} building={entry.building} />
-      <div className="flex justify-end">
+      {undoError ? (
+        <div className="text-xs text-oxide" data-cy="inboxUndoError">
+          ⚠ {undoError}
+        </div>
+      ) : null}
+      {asking ? (
+        <div className="space-y-2 border-t pt-3" data-cy="inboxUndoAsk">
+          <div className="text-sm">
+            {t(ASK[how] || ASK.created)}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={undoing}
+              onClick={() => {
+                setAsking(false);
+                setUndoError(null);
+              }}
+              data-cy="inboxUndoCancel"
+            >
+              {t('Never mind')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={undoing}
+              onClick={handleUndo}
+              className="text-oxide border-oxide"
+              data-cy="inboxUndoConfirm"
+            >
+              {t('Undo')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      <div className={asking ? 'hidden' : 'flex justify-end gap-2'}>
+        {canUndo ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setAsking(true)}
+            data-cy="inboxConfirmedUndo"
+          >
+            {t('Undo')}
+          </Button>
+        ) : null}
         <Button size="sm" onClick={onOk} data-cy="inboxConfirmedOk">
           {t('Ok')}
         </Button>

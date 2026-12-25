@@ -41,7 +41,8 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
 jest.unstable_mockModule('../managers/billmanager.js', () => ({
   confirmBills: async (_req, res) => {
     res.json([row]);
-  }
+  },
+  takeChargeBack: async () => null
 }));
 jest.unstable_mockModule('../managers/billidentity.js', () => ({
   findDuplicateBillByIdentity: async () => null,

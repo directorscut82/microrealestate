@@ -1030,6 +1030,14 @@ export namespace CollectionTypes {
       // nothing is proposed and the UI must say so explicitly.
       ambiguous?: string;
     } | null;
+    /** The bill its «Καταχώρηση» wrote or found, and how: what an undo takes back (BILLUNDO D). */
+    confirmed?: {
+      billId?: string;
+      as?: 'created' | 'charged' | 'replaced' | 'copy';
+      // the bill as it was confirmed: a replace keeps the bill's id
+      identityKey?: string;
+      totalAmount?: number;
+    } | null;
     warnings: InboxItemWarning[] | [];
     sourceFileName?: string;
     /** Mime type as Telegram reported it — see the schema comment. */

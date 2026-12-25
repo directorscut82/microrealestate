@@ -710,6 +710,12 @@ export async function fetchBills({ buildingId, status } = {}) {
   return response.data;
 }
 
+// BILLUNDO C: a bill deleted, its charge taken back first (refused, 422, for a bill that holds
+// a payment receipt). The answer: what each closed rent keeps (`keptOnClosedRents`).
+export async function deleteBill(id) {
+  const response = await apiFetcher().delete(`/bills/${id}`);
+  return response.data;
+}
 // Inbox — bills that arrived via the Telegram bot, pending confirm/dismiss
 // from the notification bell (Slice 4).
 export async function fetchInbox() {
@@ -722,6 +728,12 @@ export async function confirmInboxItem(id, payload) {
   return response.data;
 }
 
+// BILLUNDO D: the «Καταχώρηση» of a bell item undone (its bill deleted with its charge taken
+// back; a copy-close only reopens): the item is pending again
+export async function undoConfirmInboxItem(id) {
+  const response = await apiFetcher().post(`/inbox/${id}/undo-confirm`);
+  return response.data;
+}
 export async function dismissInboxItem(id) {
   const response = await apiFetcher().post(`/inbox/${id}/dismiss`);
   return response.data;

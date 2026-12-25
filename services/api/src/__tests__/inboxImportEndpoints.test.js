@@ -82,7 +82,8 @@ beforeAll(async () => {
     confirmBills: async (...args) => {
       confirmBillsCalls.push(args);
       return { status: 200 };
-    }
+    },
+    takeChargeBack: async () => null
   }));
   jest.unstable_mockModule('../managers/billidentity.js', () => ({
     findDuplicateBillByIdentity: async () => null,

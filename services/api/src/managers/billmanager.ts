@@ -12,6 +12,7 @@ import {
   generatePaymentBarcode,
   normalizeBillingId
 } from './billparser/index.js';
+import { heldLinesOf } from '../businesslogic/carriedshares.js';
 // Not from index.js: suites that mock index.js list its exports one by one.
 import { paymentBarcodeOf } from './billparser/nova.js';
 import * as billStorage from './billstorage.js';
@@ -1674,6 +1675,18 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         );
       }
 
+      // BILLUNDO B: «Αντικατάσταση» with the charge OFF takes the replaced bill's charge back
+      // FIRST (the month without it, read back, the bill charging 0); the replacement is
+      // written only then, so a take-back that fails refuses the replace with nothing written.
+      let takenBack: TakeBack | null = null;
+      if (replacing && !chargeThisMonth) {
+        const legacy = legacyFound.find((l) => String(l._id) === String(replacing._id));
+        const put = legacy ? legacy.found : Number(replacing.chargedAmount) || 0;
+        if (put > 0) {
+          takenBack = await takeChargeBackInTurn(String(realmId), String(replacing._id), 'zero');
+        }
+      }
+
       let bill: any;
       if (chargeStored) {
         // V3: the stored bill itself, as it stands (its legacy mark, if any, just written)
@@ -1732,7 +1745,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
                 ocrText: ocrText || null,
                 // B4: the new bill's chargeable amount and identity — the old ones are
                 // another document's. What it charged changes only with the charge on
-                // (with it off the old charge stays, and so does its `chargedAmount`).
+                // (with it off the old charge was taken back before this write: BILLUNDO B).
                 chargeableAmount:
                   chargeableAmount === undefined || chargeableAmount === null
                     ? '$$REMOVE'
@@ -1999,12 +2012,33 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // the statement's own error when it answered one after saving); stored and not
       // charged (why); not stored (the catch below). H2: flags are added after
       // toObject(), which strips what is not a schema path.
+      // (a replace says so: the bell's undo cannot give the replaced bill back)
+      const replaced = replacing ? { replaced: true } : {};
       saved.push(
         !chargeThisMonth
-          ? { ...bill.toObject(), ...month }
+          ? {
+              ...bill.toObject(),
+              ...replaced,
+              ...month,
+              // BILLUNDO B: the replaced bill's charge taken back, and where the month stands
+              ...(takenBack && takenBack.takenBack > 0
+                ? {
+                    chargeTakenBack: true,
+                    chargeOutcome: takenBack.chargeOutcome,
+                    keptOnRents: takenBack.keptOnRents,
+                    ...(takenBack.statementError
+                      ? {
+                          statementError: takenBack.statementError,
+                          ...(takenBack.statementErrorEl ? { statementErrorEl: true } : {})
+                        }
+                      : {})
+                  }
+                : {})
+            }
           : charged
             ? {
                 ...bill.toObject(),
+                ...replaced,
                 ...(chargeStored ? { chargedStored: true, existed: true } : {}),
                 chargeRequested: true,
                 charged: true,
@@ -2019,6 +2053,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
               }
             : {
                 ...bill.toObject(),
+                ...replaced,
                 ...(chargeStored ? { chargedStored: true, existed: true } : {}),
                 chargeRequested: true,
                 chargeError,
@@ -2095,6 +2130,317 @@ export async function buildingTurn(buildingId: string): Promise<() => void> {
   return () => {
     release();
     if (buildingTurns.get(buildingId) === tail) buildingTurns.delete(buildingId);
+  };
+}
+
+/** A recorded payment of the bill (as the expense's hard delete reads it, buildingmanager). */
+function holdsPayment(bill: any): boolean {
+  return (
+    (Array.isArray(bill?.receipts) && bill.receipts.length > 0) ||
+    (bill?.paymentDate !== undefined && bill?.paymentDate !== null) ||
+    (typeof bill?.paymentProofUrl === 'string' && bill.paymentProofUrl !== '') ||
+    bill?.status === 'partial' ||
+    bill?.status === 'paid'
+  );
+}
+
+const HOLDS_PAYMENT = 'Ο λογαριασμός έχει απόδειξη πληρωμής και δεν διαγράφεται.';
+
+/**
+ * BILLUNDO E: a rent that still holds the bill's charge after it was taken back, read back
+ * from the rents: a CLOSED one keeps it (the engine re-prices open rents only); an OPEN one
+ * was not recomputed (the statement save gave up on it without a word).
+ */
+export type KeptOnRent = {
+  tenantId: string;
+  tenantName: string;
+  propertyId: string;
+  // what the rent holds for the expense and month beyond the share the month holds now
+  amount: number;
+  // the rent that holds it
+  term: number;
+  closed: boolean;
+};
+
+/** What `takeChargeBack` did: what the bill had charged and where the month stands now. */
+export type TakeBack = {
+  billId: string;
+  takenBack: number;
+  chargeOutcome: unknown[];
+  keptOnRents: KeptOnRent[];
+  statementError?: string;
+  statementErrorEl?: true;
+};
+
+// The lines the tenants' rents hold for the expense and month (on the month itself, or carried
+// onto a later one), per tenant and unit, and whether the rent that holds them is closed.
+async function rentLinesHolding(
+  realmId: string,
+  building: any,
+  expenseId: string,
+  term: number
+): Promise<(KeptOnRent & { held: number })[]> {
+  const units = new Set<string>(
+    ((building?.units || []) as any[])
+      .filter((u) => u && u.propertyId)
+      .map((u) => String(u.propertyId))
+  );
+  if (!units.size) return [];
+  const tenants: any[] = await Collections.Tenant.find(
+    { realmId, 'properties.propertyId': { $in: [...units] } },
+    { name: 1, rents: 1 }
+  ).lean();
+  const found = (tenants || [])
+    .map((tenant) => ({
+      tenant,
+      lines: heldLinesOf(tenant?.rents).filter(
+        (line) =>
+          line.expenseId === expenseId &&
+          line.month === term &&
+          units.has(line.propertyId) &&
+          line.amount > 0
+      )
+    }))
+    .filter(({ lines }) => lines.length > 0);
+  if (!found.length) return [];
+  // (not imported at the top: the engine behind it loads the whole shared library, which the
+  // suites that stand in for that library do not provide)
+  const { isClosedRent } = await import('./contract.js');
+  const currentTerm = Number(orgNow().startOf('month').format('YYYYMMDDHH'));
+  const held: (KeptOnRent & { held: number })[] = [];
+  for (const { tenant, lines } of found) {
+    for (const line of lines) {
+      const rent = (tenant.rents as any[]).find((r) => Number(r?.term) === line.rentTerm);
+      if (!rent) continue;
+      const closed = isClosedRent(rent, currentTerm);
+      const same = held.find(
+        (h) =>
+          h.tenantId === String(tenant._id) &&
+          h.propertyId === line.propertyId &&
+          h.closed === closed
+      );
+      if (same) {
+        same.held += line.amount;
+        continue;
+      }
+      held.push({
+        tenantId: String(tenant._id),
+        tenantName: String(tenant.name ?? ''),
+        propertyId: line.propertyId,
+        term: line.rentTerm,
+        amount: 0,
+        held: line.amount,
+        closed
+      });
+    }
+  }
+  return held;
+}
+
+/**
+ * BILLUNDO A — take this bill's charge back. Inside the building's turn (the caller holds
+ * it). The month's figure of the expense becomes the sum the OTHER bills of the month
+ * charged, sent through the statement save as the charge block sends a figure; the building
+ * is read back, and only when the figure holds that sum is the bill written as charging 0
+ * (`finish: 'zero'`) or deleted (`'delete'`). The statement save failing leaves the bill AND
+ * its charge as they were: the error is thrown. A bill that charged nothing writes nothing
+ * to the statement. The rents are read back before the bill is written: a rent that still
+ * holds the charge is named (`keptOnRents`) — a closed one keeps its line (the engine
+ * re-prices open rents only), an open one was not recomputed.
+ * `asConfirmed` (the bell's undo): the bill as its confirm wrote it — a bill that is another
+ * one since (a replace keeps the bill's id) is refused, nothing written.
+ * Null: the bill is not there (any more).
+ */
+async function takeChargeBackInTurn(
+  realmId: string,
+  billId: string,
+  finish: 'zero' | 'delete',
+  asConfirmed?: { identityKey?: string; totalAmount?: number }
+): Promise<TakeBack | null> {
+  const bill: any = await Collections.Bill.findOne({ _id: billId, realmId }).lean();
+  if (!bill) return null;
+  if (
+    asConfirmed &&
+    (String(bill.identityKey ?? '') !== String(asConfirmed.identityKey ?? '') ||
+      !(Math.abs(Number(bill.totalAmount) - Number(asConfirmed.totalAmount)) < 0.005))
+  ) {
+    throw refusal(
+      'Ο λογαριασμός άλλαξε μετά την καταχώρηση. Διαγράψτε τον από τη Μηνιαία Καταχώρηση του κτιρίου.',
+      409
+    );
+  }
+  if (finish === 'delete' && holdsPayment(bill)) throw refusal(HOLDS_PAYMENT, 422);
+  const buildingId = String(bill.buildingId);
+  const expenseId = String(bill.expenseId);
+  const term = Number(bill.term);
+  const monthKey = { realmId, buildingId: bill.buildingId, expenseId: bill.expenseId, term };
+  const building: any = await Collections.Building.findOne({
+    _id: buildingId,
+    realmId
+  }).lean();
+  if (!building) {
+    throw refusal('Το κτίριο δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.', 404);
+  }
+  const monthBills: any[] = await Collections.Bill.find(monthKey).lean();
+  // B3: a bill stored before `chargedAmount` existed is read by the legacy rule first,
+  // against the figure as it stands, and what was found is written (as a confirm does)
+  const figureBefore = monthFigureOf(building, expenseId, term);
+  for (const b of monthBills) {
+    if (b.chargedAmount !== undefined && b.chargedAmount !== null) continue;
+    b.chargedAmount = legacyChargedOf(b, figureBefore);
+    await Collections.Bill.updateOne(
+      { _id: b._id, realmId, chargedAmount: { $exists: false } },
+      { $set: { chargedAmount: b.chargedAmount } }
+    );
+  }
+  const self = monthBills.find((b) => String(b._id) === String(bill._id)) || bill;
+  const own = Number(self.chargedAmount) || 0;
+  const done: TakeBack = {
+    billId: String(bill._id),
+    takenBack: 0,
+    chargeOutcome: [],
+    keptOnRents: []
+  };
+  const finishBill = async () => {
+    if (finish === 'zero') {
+      await Collections.Bill.updateOne(
+        { _id: bill._id, realmId },
+        { $set: { chargedAmount: 0 } }
+      );
+      return;
+    }
+    const gone = await Collections.Bill.deleteOne({
+      _id: bill._id,
+      realmId,
+      'receipts.0': { $exists: false },
+      paymentDate: null,
+      paymentProofUrl: { $in: [null, ''] },
+      status: { $nin: ['partial', 'paid'] }
+    });
+    if (gone.deletedCount === 0) {
+      // a payment recorded meanwhile: the bill stays, charging nothing (its charge is back)
+      await Collections.Bill.updateOne(
+        { _id: bill._id, realmId },
+        { $set: { chargedAmount: 0 } }
+      );
+      throw refusal(HOLDS_PAYMENT, 422);
+    }
+  };
+  if (own <= 0) {
+    await finishBill();
+    return done;
+  }
+
+  const others = monthBills.filter((b) => String(b._id) !== String(bill._id));
+  const target = monthChargeOf(others).sum;
+  const entry = monthStatementEntries(building, term).find((e) => e.expenseId === expenseId);
+  const description =
+    entry?.description ||
+    (building.expenses || []).find((e: any) => String(e._id) === expenseId)?.name ||
+    bill.provider ||
+    'Bill';
+  let bridgeErr: any;
+  // (T1c: a hand save of the month panel can race the statement's write: tried again)
+  for (let attempt = 1; ; attempt++) {
+    try {
+      done.chargeOutcome = await bridgeChargeToStatement(
+        realmId,
+        buildingId,
+        expenseId,
+        term,
+        target,
+        description
+      );
+      bridgeErr = undefined;
+      break;
+    } catch (err: any) {
+      bridgeErr = err;
+      if (err?.response?.status !== 409 || attempt >= 3) break;
+    }
+  }
+  const after: any = await Collections.Building.findOne({
+    _id: buildingId,
+    realmId
+  }).lean();
+  const figureAfter = after ? (monthFigureOf(after, expenseId, term) ?? 0) : null;
+  const reason = bridgeErr
+    ? bridgeErr?.response?.data?.message || bridgeErr?.message || String(bridgeErr)
+    : undefined;
+  const reasonEl = bridgeErr?.response?.data?.el === true;
+  if (figureAfter === null || Math.abs(figureAfter - target) > 0.005 + 1e-9) {
+    logger.error(
+      `bill ${bill._id}: its charge could not be taken back (the month's figure is ${figureAfter}, not ${target}): ${reason || ''}`
+    );
+    const status = Number(bridgeErr?.response?.status) || 502;
+    throw reason && reasonEl
+      ? refusal(String(reason), status)
+      : new ServiceError(reason || 'the month’s figure does not hold the other bills', status);
+  }
+  // The rents read back BEFORE the bill is written (a failure to read them leaves the bill
+  // as it was: tried again, the take-back completes): what each still holds of THIS bill —
+  // beyond the share its unit holds now, and no more than this take-back lowered that share
+  // by (what a rent kept of a bill taken back before is that bill's, said then).
+  const held = await rentLinesHolding(realmId, after, expenseId, term);
+  const shareOf = (b: any, propertyId: string) =>
+    ((b?.units || []) as any[])
+      .filter((u) => String(u.propertyId) === propertyId)
+      .flatMap((u) => (u.monthlyCharges || []) as any[])
+      .filter((c) => Number(c.term) === term && String(c.expenseId ?? '') === expenseId)
+      .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const kept = held
+    .map(({ held: amount, ...rest }) => {
+      const now = shareOf(after, rest.propertyId);
+      const lowered = shareOf(building, rest.propertyId) - now;
+      return {
+        ...rest,
+        amount: Math.round(Math.min(amount - now, lowered) * 100) / 100
+      };
+    })
+    .filter((k) => k.amount >= 0.005);
+  await finishBill();
+  done.takenBack = own;
+  done.keptOnRents = kept;
+  if (bridgeErr) {
+    done.statementError = String(reason);
+    if (reasonEl) done.statementErrorEl = true;
+  }
+  return done;
+}
+
+/**
+ * BILLUNDO A for one bill, by its id: the building's turn is taken (the same as a confirm's:
+ * TWOBILLS U2, the building's id as text), then `takeChargeBackInTurn`.
+ */
+export async function takeChargeBack(
+  realmId: string,
+  billId: string,
+  finish: 'zero' | 'delete',
+  asConfirmed?: { identityKey?: string; totalAmount?: number }
+): Promise<TakeBack | null> {
+  const bill: any = await Collections.Bill.findOne({ _id: billId, realmId }).lean();
+  if (!bill) return null;
+  const release = await buildingTurn(String(bill.buildingId).toLowerCase());
+  try {
+    return await takeChargeBackInTurn(realmId, String(bill._id), finish, asConfirmed);
+  } finally {
+    release();
+  }
+}
+
+/** The month's numbers of a bill's expense and month, read from its bills (B5). */
+async function monthNumbersOf(realmId: string, bill: any) {
+  const monthCharge = monthChargeOf(
+    await Collections.Bill.find({
+      realmId,
+      buildingId: bill.buildingId,
+      expenseId: bill.expenseId,
+      term: Number(bill.term)
+    }).lean()
+  );
+  return {
+    monthSum: monthCharge.sum,
+    monthBills: monthCharge.count,
+    monthStored: monthCharge.stored
   };
 }
 
@@ -3019,7 +3365,9 @@ export async function one(req: Req, res: Res): Promise<void> {
 
 /**
  * DELETE /bills/:id
- * Delete a bill scoped to the caller's realm.
+ * BILLUNDO C: the bill's charge is taken back (`takeChargeBack`), then the bill is deleted.
+ * A bill that holds a recorded payment is refused (422): it is the record of money paid.
+ * The answer: what became of the month, tenant by tenant.
  */
 export async function remove(req: Req, res: Res): Promise<void> {
   const realmId = req.realm?._id;
@@ -3028,12 +3376,19 @@ export async function remove(req: Req, res: Res): Promise<void> {
   }
 
   validateObjectId(req.params.id, 'bill id');
-  const result = await Collections.Bill.deleteOne({
+  const bill: any = await Collections.Bill.findOne({
     _id: req.params.id,
     realmId
-  });
-  if (result.deletedCount === 0) {
-    throw new ServiceError('Bill not found', 404);
+  }).lean();
+  const done = bill ? await takeChargeBack(String(realmId), String(bill._id), 'delete') : null;
+  if (!done) {
+    throw refusal('Ο λογαριασμός δεν βρέθηκε', 404);
   }
-  res.sendStatus(200);
+  let month = {};
+  try {
+    month = await monthNumbersOf(String(realmId), bill);
+  } catch (err: any) {
+    logger.error(`bills: the month's numbers could not be read after a delete: ${err?.message || err}`);
+  }
+  res.json({ ...done, deleted: true, ...month });
 }

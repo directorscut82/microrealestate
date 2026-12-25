@@ -32,7 +32,8 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
   logger: { info() {}, warn() {}, error() {}, debug() {} }
 }));
 jest.unstable_mockModule('../managers/billmanager.js', () => ({
-  confirmBills: async () => {}
+  confirmBills: async () => {},
+  takeChargeBack: async () => null
 }));
 jest.unstable_mockModule('../managers/billidentity.js', () => ({
   findDuplicateBillByIdentity: async () => null,
@@ -100,7 +101,8 @@ describe('a notification that is no longer there', () => {
     const count = (text) =>
       (source.match(new RegExp(`refusal\\(\\s*'${text}',\\s*404\\s*\\)`, 'g')) || []).length;
     expect(count('Το στοιχείο εισερχομένων δεν βρέθηκε')).toBe(2);
-    expect(count('Η ειδοποίηση δεν υπάρχει πια\\. Φορτώστε ξανά τη σελίδα\\.')).toBe(2);
+    // (confirm, dismiss and, since BILLUNDO, the undo of a confirm: the bell's three buttons)
+    expect(count('Η ειδοποίηση δεν υπάρχει πια\\. Φορτώστε ξανά τη σελίδα\\.')).toBe(3);
   });
 
   it('the import payload still answers its own sentence', async () => {

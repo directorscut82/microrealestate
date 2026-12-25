@@ -317,6 +317,14 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
     },
     default: null
   },
+  // BILLUNDO D: the bill this item's «Καταχώρηση» wrote or found, and how — 'created' (a new
+  // bill), 'charged' (a stored bill it charged), 'replaced' (a bill it overwrote), 'copy' (closed
+  // on a bill already recorded) — and the bill as it was then (its identity key and total: a
+  // replace keeps the bill's id). What «Αναίρεση» in the bell takes back; unset on an undo.
+  confirmed: {
+    type: { billId: String, as: String, identityKey: String, totalAmount: Number },
+    default: undefined
+  },
   warnings: [
     {
       level: { type: String, enum: ['block', 'warn'] },

@@ -1,5 +1,6 @@
 import {
   termMonthYearAccusative,
+  termMonthYearGenitive,
   termMonthYearNominative
 } from '../../utils/greekMonths';
 import { buildingLabel } from '../../utils/entityLabels';
@@ -97,6 +98,13 @@ export default function ImportedBillCard({ bill, building }) {
             )}
           </div>
         )}
+        {/* BILLUNDO H: a replace with the charge off took the old bill's charge back */}
+        {bill.chargeTakenBack ? (
+          <div className="space-y-1" data-cy="chargeTakenBack">
+            <div className="text-sm">{t('The charge of the previous bill was removed.')}</div>
+            <KeptOnRents kept={bill.keptOnRents} />
+          </div>
+        ) : null}
         {/* U5: the month's total stands under every card of the month, charged or not */}
         <MonthLines notCharged={[]} total={total} building={building} />
       </div>
@@ -161,6 +169,49 @@ export function MonthLines({ notCharged, total, building }) {
           )}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * BILLUNDO E: a bill's charge taken back, and a tenant whose rent still holds a share of it,
+ * as the server read the rents back: a CLOSED rent (paid in full, or a month that is over)
+ * keeps it; an OPEN one was not recomputed — said with its amount and its month, never as
+ * taken back. The same in the window, the bell and the panel.
+ */
+export function KeptOnRents({ kept }) {
+  const { t, lang } = useTranslation('common');
+  const list = (Array.isArray(kept) ? kept : []).filter(Boolean);
+  if (!list.length) return null;
+  const AT = '\u0001';
+  return (
+    <div className="space-y-0.5 text-xs" data-cy="keptOnRents">
+      {list.map((k, i) => {
+        const [before, after = ''] = String(
+          t(
+            k.closed === false
+              ? "The charge of {{amount}} for {{name}} was not removed from the rent of {{month}}. Save the building's Monthly entry again."
+              : 'The charge of {{amount}} for {{name}} stayed on the rent of {{month}}: the month is closed.',
+            {
+              amount: AT,
+              name: String(k.tenantName ?? '').trim(),
+              month: termMonthYearGenitive(k.term, lang)
+            }
+          )
+        ).split(AT);
+        return (
+          <div
+            key={`${k.propertyId}:${k.tenantId}:${i}`}
+            className="text-pretty text-oxide"
+            data-cy="keptOnRent"
+          >
+            {'⚠ '}
+            {before}
+            <NumberFormat value={amountOf(k.amount)} showZero />
+            {after}
+          </div>
+        );
+      })}
     </div>
   );
 }

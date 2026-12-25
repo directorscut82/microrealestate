@@ -237,6 +237,8 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
         return { matchedCount: 1 };
       }
     },
+    // BILLUNDO: a take-back reads the tenants' closed rents (none here)
+    Tenant: { find: () => query([]) },
     Realm: { findOne: () => query(null) }
   },
   Service: {
@@ -934,12 +936,12 @@ describe('B4 — a replace writes the new bill’s values and its chargeable amo
     expect(figure()).toBe(40);
   });
 
-  it('charge off: the old charge and the old charged amount stay (another order repairs that)', async () => {
+  it('charge off: the old charge is taken back (BILLUNDO B), the bill charges nothing', async () => {
     await confirm(A());
     await confirm(B({ onOccupied: 'replace', chargeThisMonth: false, chargeableAmount: 40 }));
     const [only] = monthBills();
-    expect(only).toMatchObject({ totalAmount: 60, chargeableAmount: 40, chargedAmount: 120 });
-    expect(figure()).toBe(120);
+    expect(only).toMatchObject({ totalAmount: 60, chargeableAmount: 40, chargedAmount: 0 });
+    expect(figure()).toBeUndefined();
   });
 });
 

@@ -627,6 +627,10 @@ export default function routes(): express.Router {
     Middlewares.asyncWrapper(inboxManager.confirm as any)
   );
   inboxRouter.post(
+    '/:id/undo-confirm',
+    Middlewares.asyncWrapper(inboxManager.undoConfirm as any)
+  );
+  inboxRouter.post(
     '/:id/dismiss',
     Middlewares.asyncWrapper(inboxManager.dismiss as any)
   );

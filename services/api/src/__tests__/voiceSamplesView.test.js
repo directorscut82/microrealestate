@@ -57,6 +57,8 @@ beforeAll(async () => {
       confirmBills: () => {
         throw new Error('a voiceCommand row reached the bill pipeline');
       },
+      // BILLUNDO: inboxmanager imports it too
+      takeChargeBack: async () => null,
       buildE9Preview: () => {},
       classifyAgainstExisting: () => {},
       findDuplicateBillByIdentity: async () => null,
