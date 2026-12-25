@@ -4,7 +4,7 @@ import type { BillParseResult, PartialBillFields } from './types.js';
 import { isValidRF } from './matching.js';
 import { parseDehBill } from './deh.js';
 import { parseEydapBill } from './eydap.js';
-import { looksLikeNovaBill, parseNovaBill } from './nova.js';
+import { looksLikeNovaBill, parseNovaBill, paymentBarcodeOf } from './nova.js';
 
 export { normalizeBillingId } from './types.js';
 export type {
@@ -200,6 +200,44 @@ export async function generateIrisQr(
   }
 }
 
+
+/**
+ * The payment-code PICTURE of a bill as read, and which kind it is — 'qr' for the IRIS QR
+ * (ΔΕΗ), 'barcode' for a provider that prints a barcode instead (ΕΥΔΑΠ, NOVA). The UI needs
+ * to know which: a QR is square and a Code 128 is wide, so rendering one in the other's box
+ * squashes it unreadably — and an unreadable payment code is worse than none. `{}` when the
+ * bill has none. ONE function for both doors (BOTCARD F): the upload window's parse
+ * (billmanager parseBills) and the bot's (telegramInboxScanner) draw the same code from the
+ * same read fields.
+ */
+export async function paymentCodeOf(bill: {
+  provider?: string;
+  rfCode?: string;
+  paymentCode?: string;
+}): Promise<{ irisCodeBase64?: string; paymentCodeKind?: 'qr' | 'barcode' }> {
+  // Never the IRIS QR for NOVA: that QR is ΔΕΗ's RF + amount code, and NOVA prints a
+  // barcode of its RF instead (paymentBarcodeOf).
+  const qrBuffer =
+    bill.provider === 'nova'
+      ? null
+      : await generateIrisQr(bill.rfCode, bill.paymentCode);
+  if (qrBuffer) {
+    return { irisCodeBase64: qrBuffer.toString('base64'), paymentCodeKind: 'qr' };
+  }
+  // No rfCode — ΕΥΔΑΠ prints none, so the IRIS generator declines and the card
+  // used to show nothing at all. Its payable code is the ΑΠΟΚΟΜΜΑ barcode.
+  // ONLY its 41-digit payment string (eydap.ts PAYMENT_STRING): the 18-digit ΑΡ.
+  // ΠΑΡΑΣΤΑΤΙΚΟΥ a PDF's text gives instead is a reference, not a payable code, and a
+  // barcode of it invited the landlord to pay with it (review of BOTCARD).
+  if (bill.provider === 'eydap' && !/^\d{41}$/.test(String(bill.paymentCode ?? ''))) {
+    return {};
+  }
+  const { text: barcodeText, symbology } = paymentBarcodeOf(bill);
+  const barcode = await generatePaymentBarcode(barcodeText, symbology);
+  return barcode
+    ? { irisCodeBase64: barcode.toString('base64'), paymentCodeKind: 'barcode' }
+    : {};
+}
 /**
  * Provider-agnostic best-effort field recovery for a document that could NOT be
  * parsed (unknown provider, or a known-but-unimplemented one like ΕΥΔΑΠ).

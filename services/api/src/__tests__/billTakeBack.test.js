@@ -259,6 +259,8 @@ jest.unstable_mockModule('../managers/billparser/index.js', () => ({
   parseBillPdf: async () => ({}),
   generateIrisQr: async () => undefined,
   generatePaymentBarcode: async () => undefined,
+  // BOTCARD F: billmanager draws the payment code through it (a stand-in names every export)
+  paymentCodeOf: async () => ({}),
   normalizeBillingId: (v) => String(v).replace(/[\s\-.]/g, '')
 }));
 jest.unstable_mockModule('../managers/buildingmanager.js', () => ({

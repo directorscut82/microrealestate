@@ -16,7 +16,9 @@
  * Every seeded item is removed in afterEach REGARDLESS of outcome. A leaked pending
  * item shows on the landlord's real bell, and this realm is their live data.
  */
-import { test, expect } from '@playwright/test';
+import { expect, request, test } from '@playwright/test';
+import { ensureSeedLease, LeaseSeed } from './lib/api';
+import { monthRef, signIn as signInTestAccount } from './lib/ledger';
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -123,7 +125,11 @@ async function openBell(page: import('@playwright/test').Page) {
   return page;
 }
 
-test.beforeEach(async () => {
+// The TEST-organisation test at the end makes its own fixtures, signs in with the test
+// account and runs anywhere (the lab too): these hooks are the landlord's realm's.
+const OWN_FIXTURES = 'TEST-ORG';
+test.beforeEach(async ({}, testInfo) => {
+  if (testInfo.title.startsWith(OWN_FIXTURES)) return;
   test.skip(!EMAIL, 'no landlord credentials');
   fs.mkdirSync(OUT, { recursive: true });
   // Belt and braces: clear any leftover from a panicked previous run BEFORE seeding,
@@ -131,7 +137,8 @@ test.beforeEach(async () => {
   cleanup();
 });
 
-test.afterEach(async () => {
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.title.startsWith(OWN_FIXTURES)) return;
   cleanup();
 });
 
@@ -418,4 +425,110 @@ test('a PROCESSING item shows that the bill is being read, and is dismissible', 
   // The server-side refusal (409 «διαβάζεται ακόμα» rather than 404) is asserted in
   // services/api telegramAckProtocol.test.js — checking it here would mean plumbing an API
   // token into a spec that otherwise only drives the screen.
+});
+
+// ───────────────────────────────── BOTCARD: a partly read bill, shown and not recorded
+//
+// A ΔΕΗ photo the reader refused over ONE unread part (here the period) keeps what it read;
+// its card names the part, shows what was read (read-only) and its match, and sends the
+// landlord to the building's «Εισαγωγή λογαριασμών»: «Απόρριψη» is its only button (REPAIR-1
+// R1). Seeded as the scanner stores it (telegramInboxScanner `_partialParsed`), on the TEST
+// organisation (synthetic values: a 9990000xx supply, ΟΔΟΣ ΒΗΤΑ), removed before and after.
+test.describe('the partly read card', () => {
+  const CURRENT = monthRef(0);
+  const N = {
+    building: 'TB-BOTCARD-ΟΔΟΣ ΒΗΤΑ 5',
+    expense: 'TB-BOTCARD-Ρεύμα',
+    supply: '9 99910801-016',
+    file: 'TB-BOTCARD-photo.jpg'
+  };
+  let seed: LeaseSeed;
+  const mongo = (js: string) => String(mongoExec(js) ?? '');
+  const last = (out: string) => out.trim().split('\n').pop() || '';
+  const remove = () =>
+    mongo(
+      `var r = db.inboxitems.remove({ sourceFileName: '${N.file}' }); print(r.nRemoved);`
+    );
+
+  test.describe.configure({ mode: 'serial', timeout: 4 * 60_000 });
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+
+  test.beforeAll(async () => {
+    const api = await request.newContext();
+    seed = await ensureSeedLease(api);
+    await api.dispose();
+    remove();
+  });
+  test.afterAll(() => {
+    if (seed) remove();
+  });
+
+  test(`${OWN_FIXTURES}: what was read is shown, the part not read named, and it is sent to the building`, async ({
+    page
+  }) => {
+    const [d, m, y] = CURRENT.day(3).split('/').map(Number);
+    const issue = new Date(Date.UTC(y, m - 1, d)).toISOString();
+    const id = last(
+      mongo(`
+        var d = {
+          _id: ObjectId(), realmId: '${seed.realmId}', source: 'telegram', status: 'pending', kind: 'bill',
+          sourceFileName: '${N.file}', telegramMessageId: NumberInt(Math.floor(70000 + Math.random() * 9000)),
+          readReason: 'partial', parseError: 'Δεν βρέθηκε περίοδος κατανάλωσης',
+          parsed: { provider: 'deh', billingId: '${N.supply}', billingIdNormalized: '${N.supply.replace(/\D/g, '')}',
+            totalAmount: 100, issueDate: ISODate('${issue}'), proposedTerm: NumberInt(${CURRENT.term}),
+            textSource: 'image-ocr', missingFields: ['period'] },
+          suggestedMatch: { buildingId: '000000000000000000000001', buildingName: '${N.building}', expenseId: '000000000000000000000002', expenseName: '${N.expense}' },
+          warnings: [], createdDate: new Date(), updatedDate: new Date()
+        };
+        db.inboxitems.insert(d);
+        print(d._id.valueOf());
+      `)
+    );
+    expect(id).toMatch(/^[a-f0-9]{24}$/);
+    await signInTestAccount(page);
+    await page.goto(`el/${encodeURIComponent(seed.realmName)}/dashboard`);
+    const bell = page.getByRole('button', { name: 'Ειδοποιήσεις' });
+    await expect(bell).toBeVisible({ timeout: 60_000 });
+    await bell.click();
+    const card = page
+      .locator('[data-cy=inboxPartialCard]')
+      .filter({ hasText: N.supply });
+    await expect(card).toHaveCount(1, { timeout: 60_000 });
+    await expect(card.locator('[data-cy=inboxPartialReason]')).toHaveText(
+      'Δεν διαβάστηκε: η περίοδος κατανάλωσης.'
+    );
+    await expect(card).toContainText('100,00');
+    await expect(card).toContainText(
+      `Αντιστοιχεί: ${N.building} · ${N.expense}`
+    );
+    await expect(card.locator('[data-cy=inboxPartialWhere]')).toHaveText(
+      'Καταχωρήστε τον λογαριασμό από το κτίριο: Εισαγωγή λογαριασμών.'
+    );
+    await page.screenshot({
+      path: test.info().outputPath('partly-read-card.png')
+    });
+    // nothing to type in or to record: «Απόρριψη» only
+    await expect(card.locator('input')).toHaveCount(0);
+    await expect(card.getByRole('button')).toHaveText(['Απόρριψη']);
+    await card.getByRole('button', { name: 'Απόρριψη' }).click();
+    await expect
+      .poll(
+        () =>
+          last(
+            mongo(
+              `var i = db.inboxitems.findOne({_id: ObjectId('${id}')}); print(i ? i.status : 'gone');`
+            )
+          ),
+        { timeout: 20_000 }
+      )
+      .toBe('dismissed');
+    expect(
+      last(
+        mongo(
+          `print(db.bills.count({ realmId: '${seed.realmId}', billingId: '${N.supply}' }));`
+        )
+      ),
+      'no bill recorded'
+    ).toBe('0');
+  });
 });

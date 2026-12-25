@@ -266,7 +266,8 @@ describe('telegramInboxScanner — scanTelegramInbox', () => {
     expect(state.replies[0].text).toContain('Ελήφθη');
     expect(state.edits).toHaveLength(1);
     expect(state.edits[0].messageId).toBe(5001); // the ack's own id
-    expect(state.edits[0].text).toContain('δεν διαβάστηκε');
+    // BOTCARD C: a file with no provider recognised is told so, and what to send instead
+    expect(state.edits[0].text).toContain('δεν αναγνωρίστηκε ως λογαριασμός ΔΕΗ, ΕΥΔΑΠ ή NOVA');
   });
 
   it('a parse THROW is contained: item created with the approved parseError, no crash', async () => {

@@ -304,9 +304,18 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
     rfCode: String,
     paymentCode: String,
     proposedTerm: Number,
-    ocrText: String
+    ocrText: String,
+    // BOTCARD F: which route read it ('pdf-text' | 'pdf-ocr' | 'image-ocr'): the card's label
+    textSource: String,
+    // BOTCARD A: a partly read ΔΕΗ bill — the parts the card asks for ('billingId',
+    // 'totalAmount', 'period'); absent on a bill read in full
+    missingFields: { type: [String], default: undefined }
   },
   parseError: String,
+  // BOTCARD C: why a refused bill was refused — 'notSupported' | 'notRecognised' |
+  // 'partial' | 'partialNotCompletable' — one code that the chat and the bell both say.
+  // Absent on a row from before it (the bell then says what it said) and on a full read.
+  readReason: String,
   suggestedMatch: {
     type: {
       buildingId: String,
@@ -371,6 +380,8 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
   telegramMessageId: Number,
   telegramFileId: String,
   irisCodeBase64: String,
+  // BOTCARD F: 'qr' (IRIS) | 'barcode' (ΕΥΔΑΠ, NOVA) — which box the card draws the picture in
+  paymentCodeKind: String,
   // B2 object key of the archived source file (set at ingest — Slice 5).
   sourcePdfUrl: String,
   createdDate: Date,

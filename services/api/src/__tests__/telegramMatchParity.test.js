@@ -562,7 +562,9 @@ describe('the Telegram IMAGE path', () => {
     const badFraming = mentioningPhotos.filter(
       (r) =>
         /(Στείλτε|στείλτε|στέλνετε)/.test(r) &&
-        !/ως ΑΡΧΕΙΟ/i.test(r) &&
+        // BOTCARD C: «ως αρχείο PDF» offers the file route too — the accented lower case
+        // is not the upper case's case-insensitive twin (Ί ≠ Ι) in a JS regex
+        !/ως (ΑΡΧΕΙΟ|αρχείο)/i.test(r) &&
         !/δεν θα βοηθήσει/.test(r)
     );
     expect(badFraming).toEqual([]);

@@ -3,6 +3,8 @@ import { Button } from './ui/button';
 import { greekReasonOf } from '../utils/serverReason';
 import { useState } from 'react';
 import { heldShares, monthTotalOf } from '../utils/monthBills';
+import { monthClosedForAll } from '../utils/chargeOutcome';
+import { termMonthYearNominative } from '../utils/greekMonths';
 import ChargeOutcomeList from './buildings/ChargeOutcomeList';
 import { providerLabel } from '../utils/billExpensePrefill';
 import useTranslation from 'next-translate/useTranslation';
@@ -39,11 +41,13 @@ export const UNDONE = {
 };
 
 export default function ConfirmedBillCard({ entry, onOk, onUndo }) {
-  const { t } = useTranslation('common');
+  const { t, lang } = useTranslation('common');
   // TWOBILLS B5: what each tenant's rent holds, what a closed month did not take, and the
   // month's total when it holds more than one bill (utils/monthBills decides).
   const { list, notCharged } = heldShares(entry.chargeOutcome);
   const total = monthTotalOf(entry);
+  // ('' for a term that names no month: then the month is not said)
+  const closedMonth = termMonthYearNominative(entry.term, lang);
   // BILLUNDO F: «Αναίρεση» asks in place first; a replace cannot be undone (the replaced
   // bill's data is gone), so it offers only «Εντάξει»
   const [asking, setAsking] = useState(false);
@@ -73,13 +77,26 @@ export default function ConfirmedBillCard({ entry, onOk, onUndo }) {
         <span className="text-[11px] border rounded px-1.5 text-muted-foreground">
           Telegram
         </span>
-        <span className="text-xs text-olive">✓ {t('Recorded')}</span>
+        {/* BOTCARD D: a copy recorded nothing: it says so where «✓ Καταχωρήθηκε» stands */}
+        {entry.copy ? (
+          <span className="text-xs text-muted-foreground" data-cy="billAlreadyRecorded">
+            {t('Already recorded')}
+          </span>
+        ) : (
+          <span className="text-xs text-olive">✓ {t('Recorded')}</span>
+        )}
       </div>
       {/* A copy (TWOBILLS A2): the item is closed on the bill already recorded, and
           nothing was charged a second time. */}
       {entry.copy ? (
         <div className="text-xs text-muted-foreground" data-cy="billCopy">
           {t('This bill appears to be already imported')}
+        </div>
+      ) : null}
+      {/* BOTCARD D: the switch was off — the bill is recorded and nobody was charged */}
+      {entry.chargeRequested === false && !entry.copy ? (
+        <div className="text-xs text-muted-foreground" data-cy="billNotCharged">
+          {t('The bill was recorded with no charge to the tenants.')}
         </div>
       ) : null}
       {entry.chargeError ? (
@@ -94,6 +111,15 @@ export default function ConfirmedBillCard({ entry, onOk, onUndo }) {
             <div className="text-xs text-oxide" data-cy="statementError">
               ⚠ {entry.statementError}
             </div>
+          ) : null}
+          {/* BOTCARD D: a closed month, in the upload window's sentence (ImportedBillCard) */}
+          {closedMonth && monthClosedForAll(list) ? (
+            <p className="text-pretty text-xs text-muted-foreground" data-cy="billMonthClosed">
+              {t(
+                "{{month}} is closed for the tenants. Each tenant's share went on their next open rent.",
+                { month: closedMonth }
+              )}
+            </p>
           ) : null}
           <ChargeOutcomeList outcomes={list} building={entry.building} compact />
           <MonthLines

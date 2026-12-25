@@ -275,6 +275,13 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     res.json({ ok: true });
     return;
   }
+  // BOTCARD: a bill the bot read only in part is SHOWN, never recorded from the bell — its
+  // stored reading lacks a part the bill needs, and completing it here opened money holes
+  // (review of BOTCARD). The landlord records it from the building, in «Εισαγωγή
+  // λογαριασμών»; its card says so. The reader's own reason is the refusal.
+  if (item.readReason === 'partial') {
+    throw refusal(item.parseError || 'Αποτυχία ανάλυσης λογαριασμού', 422);
+  }
 
   const {
     buildingId,

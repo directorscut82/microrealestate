@@ -131,7 +131,8 @@ describe('the scanner writes that shape', () => {
     // Codes are what a future surface will branch on; a sentence as a code cannot be
     // matched, and a reworded sentence would silently change the branch. Read the
     // TERM-FIT site specifically — it is the one that writes literal codes.
-    const at = src.indexOf('code:\n                  fit.reason');
+    // (whitespace-free: the block moved one level out in BOTCARD, shared by a partly read bill)
+    const at = src.search(/code:\n\s+fit\.reason/);
     expect(at).toBeGreaterThan(-1);
     const block = src.slice(at, src.indexOf('message:', at));
     const codes = [...block.matchAll(/'([a-z][a-z-]+)'/g)].map((m) => m[1]);

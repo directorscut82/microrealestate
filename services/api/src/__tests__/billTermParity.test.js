@@ -167,14 +167,14 @@ describe('advice must match the FAILURE KIND, and the provider messages must not
 
   it('the bot recognises every one of them as "a better file will not help"', () => {
     const scanner = read('../jobs/telegramInboxScanner.ts');
-    // The predicate exists and covers all three shapes.
-    expect(scanner).toContain('_providerNotCovered');
-    // The .test(...) call wraps across lines, so anchor only on the literal itself.
-    const m = scanner.match(/return \/([^/]+)\/i\.test\(/);
+    // BOTCARD C: the predicate is the refusal code's `notSupported` (`_refusalOf`). «Δεν
+    // αναγνωρίστηκε ο πάροχος» is no longer among them: a letter, a receipt or a blurred
+    // photo is told to send the bill as a PDF or a clearer photo (`notRecognised`).
+    expect(scanner).toContain('_refusalOf');
+    const m = scanner.match(/\/(δεν υποστηρίζεται[^/]+)\/i\.test\(/);
     expect({ found: !!m }).toEqual({ found: true });
     const re = new RegExp(m[1], 'i');
     for (const msg of [
-      'Δεν αναγνωρίστηκε ο πάροχος',
       'Ο πάροχος ΕΠΑ δεν υποστηρίζεται ακόμα',
       'Ο πάροχος ΕΥΔΑΠ δεν υποστηρίζεται ακόμα',
       'Μη υποστηριζόμενος πάροχος'
@@ -184,6 +184,7 @@ describe('advice must match the FAILURE KIND, and the provider messages must not
     // …and does NOT swallow a legibility failure, which is the case where re-sending
     // the file genuinely helps.
     for (const msg of [
+      'Δεν αναγνωρίστηκε ο πάροχος',
       'Δεν βρέθηκε αριθμός παροχής',
       'Αποτυχία ανάλυσης λογαριασμού',
       'Ο λογαριασμός ΕΥΔΑΠ διαβάστηκε μερικώς (λείπει: period)'
@@ -203,12 +204,17 @@ describe('advice must match the FAILURE KIND, and the provider messages must not
         set: true
       });
     }
+    // (the window's block of what was read lives in BillReadFields since BOTCARD F, and
+    // the bell's card renders the same block)
+    expect(
+      read('../../../../webapps/landlord/src/components/buildings/BillImportDialog.js')
+    ).toContain('<BillReadFields');
     const dialog = read(
-      '../../../../webapps/landlord/src/components/buildings/BillImportDialog.js'
+      '../../../../webapps/landlord/src/components/buildings/BillReadFields.js'
     );
     // The card must branch on textSource, and must NOT be back to testing ocrText.
-    expect(dialog).toContain("result.parsed?.textSource === 'pdf-text'");
-    expect(dialog).toContain("result.parsed?.textSource === 'pdf-ocr'");
+    expect(dialog).toContain("parsed?.textSource === 'pdf-text'");
+    expect(dialog).toContain("parsed?.textSource === 'pdf-ocr'");
     expect(dialog).not.toMatch(/result\.parsed\?\.ocrText \|\| result\.ocrText/);
   });
 

@@ -35,6 +35,8 @@ import {
 import { Fragment, useCallback, useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
+import { missingPartsOf, refusalText } from '../utils/inboxReason';
+import BillReadFields from './buildings/BillReadFields';
 import { bellMonthOf, cardState } from '../utils/monthBills';
 import { MonthChoice } from './buildings/BillImportDialog';
 import { Button } from './ui/button';
@@ -467,6 +469,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const [createOpen, setCreateOpen] = useState(false);
 
   const parsed = useMemo(() => item.parsed || {}, [item.parsed]);
+  // BOTCARD: a ΔΕΗ bill read only in part (shown, not recorded here)
+  const partial = missingPartsOf(item).length > 0;
 
   // A suggestion is only a MATCH when it names an expense. A κοινόχρηστος
   // shared-meter hit identifies the BUILDING but has no δαπάνη yet (the poller
@@ -534,6 +538,10 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         id: item._id,
         provider: parsed.provider,
         building: selectedBuilding,
+        // BOTCARD D: the switch as it was pressed (off: nobody was charged) and the bill's
+        // month (a closed month is said)
+        chargeRequested: charge,
+        term: row?.term ?? parsed.proposedTerm,
         chargeError: row?.chargeError || null,
         chargeOutcome: Array.isArray(row?.chargeOutcome)
           ? row.chargeOutcome
@@ -705,8 +713,9 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     );
   }
 
-  // Unreadable card: parse failed server-side — explain + dismiss only.
-  if (item.parseError) {
+  // Unreadable card: parse failed server-side — explain + dismiss only. (A partly read ΔΕΗ
+  // bill shows what was read, below.)
+  if (item.parseError && !partial) {
     return (
       <div className="p-4 space-y-2 border-b last:border-b-0">
         <div className="flex items-baseline gap-2">
@@ -720,8 +729,12 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
             {moment(item.createdDate).fromNow()}
           </span>
         </div>
-        <div className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive">
-          {unreadableText(item.parseError, t)}
+        <div
+          className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive"
+          data-cy="inboxRefusal"
+        >
+          {/* BOTCARD C: the reason the chat was told; a row from before it, as it was */}
+          {refusalText(item, t) || unreadableText(item.parseError, t)}
         </div>
         {item.sourceFileName && (
           <div className="text-xs text-muted-foreground font-mono">
@@ -742,6 +755,66 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     );
   }
 
+  // BOTCARD: a ΔΕΗ bill read only in part. What was read is SHOWN (read-only, with its match)
+  // and the part not read is named; it is recorded from the building, in «Εισαγωγή
+  // λογαριασμών», never from here (the server refuses its confirm).
+  if (partial) {
+    return (
+      <div
+        className="p-4 space-y-3 border-b last:border-b-0"
+        data-cy="inboxPartialCard"
+      >
+        <div className="flex items-baseline gap-2">
+          <span className="text-sm font-semibold uppercase">
+            {PROVIDER_LABEL[parsed.provider] || parsed.provider || t('Bill')}
+          </span>
+          <span className="text-[11px] border rounded px-1.5 text-muted-foreground">
+            Telegram
+          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            {moment(item.createdDate).fromNow()}
+          </span>
+        </div>
+        <div
+          className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200"
+          data-cy="inboxPartialReason"
+        >
+          <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
+          <span>{refusalText(item, t)}</span>
+        </div>
+        <BillReadFields
+          parsed={parsed}
+          filename={item.sourceFileName}
+          readOnlyAmount
+          stacked
+        />
+        {match ? (
+          <div className="flex items-center gap-1.5 rounded-md bg-success/10 text-success text-xs px-2.5 py-1.5">
+            <LuCheck className="size-3.5 shrink-0" />
+            <span>
+              {t('Matches')}:{' '}
+              <span className="font-semibold">
+                {match.buildingName} · {match.expenseName}
+              </span>
+            </span>
+          </div>
+        ) : null}
+        <div className="text-xs text-muted-foreground" data-cy="inboxPartialWhere">
+          {t('Record the bill from the building: Import Bills.')}
+        </div>
+        <div className="flex justify-end">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => dismissMutation.mutate()}
+          >
+            {t('Dismiss')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       className="p-4 space-y-3 border-b last:border-b-0"
@@ -759,33 +832,18 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-        <div className="text-muted-foreground">{t('Amount')}</div>
-        <div className="font-medium">
-          <NumberFormat value={parsed.totalAmount} />
-        </div>
-        {parsed.billingId && (
-          <>
-            <div className="text-muted-foreground">{t('Billing ID')}</div>
-            <div className="font-mono text-xs">{parsed.billingId}</div>
-          </>
-        )}
-        {parsed.periodStart && parsed.periodEnd && (
-          <>
-            <div className="text-muted-foreground">{t('Period')}</div>
-            <div>
-              {moment(parsed.periodStart).format('L')} –{' '}
-              {moment(parsed.periodEnd).format('L')}
-            </div>
-          </>
-        )}
-        {parsed.dueDate && (
-          <>
-            <div className="text-muted-foreground">{t('Due Date')}</div>
-            <div>{moment(parsed.dueDate).format('L')}</div>
-          </>
-        )}
-      </div>
+      {/* BOTCARD F: what was read and its payment code, the upload window's own block —
+          the picture above the fields at the bell's width; «Ποσό» read-only, as before. */}
+      <BillReadFields
+        parsed={{
+          ...parsed,
+          irisCodeBase64: item.irisCodeBase64,
+          paymentCodeKind: item.paymentCodeKind
+        }}
+        filename={item.sourceFileName}
+        readOnlyAmount
+        stacked
+      />
 
       {/* BILL-IDENTITY (bill-OCR audit 2026-07): this same physical bill is
           already stored under a DIFFERENT term. Confirming from the bell would

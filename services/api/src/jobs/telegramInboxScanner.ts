@@ -24,7 +24,11 @@ import { BillTerm, Collections, Crypto, logger } from '@microrealestate/common';
 import axios from 'axios';
 import * as billStorage from '../managers/billstorage.js';
 import { classifyDocumentText, DocClass } from '../utils/docclassify.js';
-import { euro } from '../utils/greektext.js';
+import { euro, monthYear } from '../utils/greektext.js';
+import {
+  billIdentityKey,
+  storedCopyOf
+} from '../managers/billidentity.js';
 import {
   redactTelegramToken,
   telegramApiBase,
@@ -35,6 +39,7 @@ import {
 import * as recapture from '../managers/recapturesession.js';
 import {
   parseBillPdf,
+  paymentCodeOf,
   looksLikeFullBillText
 } from '../managers/billparser/index.js';
 import { handleVoiceCommand as _routeVoiceCommand } from './voicecommandhandler.js';
@@ -281,6 +286,16 @@ export interface InboxScanDeps {
     parsed: any,
     realmId: string
   ) => Promise<{ kind: string; matchedTenantId: string | null }>;
+  /**
+   * BOTCARD C: the bill already RECORDED that a bill read in full is a copy of — in its
+   * month (`storedCopyOf`, the rule of the confirm) or under another month — so the chat does not
+   * tell the landlord «εκκρεμεί επιβεβαίωση» about a bill he has recorded. Null: none.
+   */
+  findRecordedCopy?: (
+    realmId: string,
+    match: { buildingId: string; expenseId: string },
+    parsed: any
+  ) => Promise<{ totalAmount: number; term: number } | null>;
 }
 
 export interface TgUpdate {
@@ -761,6 +776,26 @@ async function _b2ConfigForRealm(
 }
 
 /**
+ * BOTCARD E: no tax number in a text sent to Telegram. A 9-digit run, and «ΑΦΜ» / «Α.Φ.Μ»
+ * with what follows it, are taken out of every text the bot sends — also out of a name a
+ * reader got wrong (a lease with two tenants read the first one's «Α.Φ.Μ: …» into his name:
+ * review of BOTCARD). RF codes and supply numbers hold no run of exactly nine digits.
+ */
+export function _withoutTaxNumbers(text: string): string {
+  const raw = String(text ?? '');
+  const out = raw
+    .replace(/\(?[ \t]*Α\.?[ \t]?Φ\.?[ \t]?Μ\.?[^\d()\n]{0,24}\d*[ \t]*\)?/gi, ' ')
+    .replace(/(?<!\d)\d{9}(?!\d)/g, '');
+  return out === raw
+    ? raw
+    : out
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/ ([).,])/g, '$1')
+        .replace(/\( /g, '(')
+        .replace(/[ \t]+(\n|$)/g, '$1');
+}
+
+/**
  * Send a reply and return the sent message's id.
  *
  * The id is what lets the immediate ACK later become the RESULT — one message that
@@ -780,7 +815,7 @@ async function _sendReply(
       telegramBotUrl(botToken, 'sendMessage'),
       {
         chat_id: chatId,
-        text,
+        text: _withoutTaxNumbers(text),
         disable_web_page_preview: true,
         ...(buttons?.length
           ? { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }
@@ -815,7 +850,7 @@ async function _editReply(
         {
           chat_id: chatId,
           message_id: messageId,
-          text,
+          text: _withoutTaxNumbers(text),
           disable_web_page_preview: true
         },
         { timeout: 15_000, ...telegramAxiosOptions() }
@@ -905,7 +940,7 @@ async function _editOutcome(
         {
           chat_id: vc.chatId,
           message_id: messageId,
-          text,
+          text: _withoutTaxNumbers(text),
           disable_web_page_preview: true,
           ...(buttons
             ? { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }
@@ -1009,18 +1044,6 @@ async function _executionPass(now: Date = new Date(), { resume = true }: { resum
  * for weeks without a single test going red.
  */
 /**
- * Is this failure about provider COVERAGE rather than legibility?
- *
- * The parser's coverage refusals are «Δεν αναγνωρίστηκε ο πάροχος», «Ο πάροχος X δεν
- * υποστηρίζεται ακόμα» and «Μη υποστηριζόμενος πάροχος» (billparser/index.ts). For
- * those, re-sending the same bill at full resolution yields the identical error — the
- * document was read fine and the app simply has no parser for it. Matching on the
- * MESSAGE is unlovely, but it is what crosses the boundary: the poller receives a
- * string, and inventing a machine-readable code would mean changing every parser
- * return. If those strings are ever reworded, `providerCoverageMessages` in the parity
- * suite goes red.
- */
-/**
  * A parser warning CODE → the Greek sentence the bell shows.
  *
  * The parser emits codes, not prose, so the wording lives with the surface that
@@ -1078,11 +1101,158 @@ export function _parserWarningMessage(
   }
 }
 
-function _providerNotCovered(message: string | undefined): boolean {
-  if (!message) return false;
-  return /δεν υποστηρίζεται|Μη υποστηριζόμενος|Δεν αναγνωρίστηκε ο πάροχος/i.test(
-    message
-  );
+/**
+ * BOTCARD C: why a bill was refused, as ONE code that the chat (here) and the bell
+ * (InboxBell, through its locale keys) both turn into a sentence, so the two cannot give
+ * opposite advice. Read from what crosses the boundary of the parser: its provider, its error
+ * text (the coverage refusal is a sentence, billparser/index.ts) and its `partial`.
+ *  - notSupported: a provider the app does not read (gas): a better file will not help;
+ *  - partial: the text of a ΔΕΗ BILL (it prints its consumption period: a payment receipt
+ *    never does) with only amount / period / supply unread, and the supply read or else the
+ *    amount and the period: what was read is shown, and the landlord records it from the
+ *    building (ΔΕΗ only — a ΕΥΔΑΠ / NOVA partial holds only what is OWED, a previous balance
+ *    included);
+ *  - partialNotCompletable: a ΕΥΔΑΠ / NOVA bill read in part;
+ *  - notRecognised: anything else (a letter, a receipt, a blurred photo).
+ */
+export type BillRefusal =
+  | { reason: 'notSupported' | 'notRecognised' }
+  | { reason: 'partialNotCompletable'; provider: 'eydap' | 'nova' }
+  | { reason: 'partial'; missing: string[] };
+
+// the parts a partly read bill may lack, in the order they are named
+const COMPLETABLE = ['billingId', 'totalAmount', 'period'];
+
+export function _refusalOf(parseResult: any): BillRefusal {
+  const provider = parseResult?.detectedProvider;
+  if (
+    provider === 'epa' ||
+    /δεν υποστηρίζεται|Μη υποστηριζόμενος/i.test(String(parseResult?.error || ''))
+  ) {
+    return { reason: 'notSupported' };
+  }
+  const p = parseResult?.partial;
+  if (!p || !looksLikeFullBillText(parseResult?.rawText)) return { reason: 'notRecognised' };
+  if (provider === 'eydap' || provider === 'nova') {
+    return { reason: 'partialNotCompletable', provider };
+  }
+  if (provider !== 'deh') return { reason: 'notRecognised' };
+  // a BILL, not a receipt that names a supply and an amount: the label of the consumption
+  // period, as the ΔΕΗ reader looks for it (deh.ts), is on every ΔΕΗ bill and on no receipt
+  if (!/Περ[ίι]οδος[ \t]+Καταν[άα]λωσης/i.test(parseResult?.rawText || '')) {
+    return { reason: 'notRecognised' };
+  }
+  const codes = new Set<string>(p.missingFields || []);
+  const read = {
+    billingId: !codes.has('billingId') && !!p.billingIdNormalized,
+    totalAmount: !codes.has('totalAmount') && Number(p.totalAmount) > 0,
+    // ΔΕΗ refuses an inverted period without naming it among the missing fields
+    period:
+      !codes.has('period') &&
+      !!p.periodStart &&
+      !!p.periodEnd &&
+      new Date(p.periodEnd).getTime() >= new Date(p.periodStart).getTime()
+  } as Record<string, boolean>;
+  const missing = COMPLETABLE.filter((f) => !read[f]);
+  if (
+    !missing.length ||
+    [...codes].some((c) => !COMPLETABLE.includes(c)) ||
+    !(read.billingId || (read.totalAmount && read.period))
+  ) {
+    return { reason: 'notRecognised' };
+  }
+  return { reason: 'partial', missing };
+}
+
+/** What a partly read ΔΕΗ bill stores: what was read, never a part it did not read. */
+function _partialParsed(parseResult: any, missing: string[]): Record<string, unknown> {
+  const p = parseResult.partial;
+  const parsed: Record<string, unknown> = {
+    provider: 'deh',
+    ocrText: (parseResult.rawText || '').slice(0, 4000),
+    textSource: parseResult.textSource,
+    missingFields: missing
+  };
+  if (!missing.includes('billingId')) {
+    parsed.billingId = p.billingId;
+    parsed.billingIdNormalized = p.billingIdNormalized;
+  }
+  if (!missing.includes('totalAmount')) parsed.totalAmount = p.totalAmount;
+  if (!missing.includes('period')) {
+    parsed.periodStart = p.periodStart;
+    parsed.periodEnd = p.periodEnd;
+  }
+  for (const k of ['issueDate', 'dueDate', 'rfCode', 'paymentCode']) {
+    if (p[k]) parsed[k] = p[k];
+  }
+  // the month as a full read anchors it (the issue month, else the end of the period)
+  parsed.proposedTerm = BillTerm.computeChargeTerm(parsed as any);
+  return parsed;
+}
+
+const PART_NAME: Record<string, string> = {
+  billingId: 'ο αριθμός παροχής',
+  totalAmount: 'το ποσό',
+  period: 'η περίοδος κατανάλωσης'
+};
+const PROVIDER_NAME: Record<string, string> = { eydap: 'ΕΥΔΑΠ', nova: 'NOVA' };
+const PHOTO_HINT =
+  ' Το Telegram συμπιέζει τις φωτογραφίες — στείλτε το ίδιο αρχείο ως ΑΡΧΕΙΟ (συνημμένο) για πλήρη ανάλυση.';
+
+const NOT_READ = { one: 'δεν διαβάστηκε', many: 'δεν διαβάστηκαν' };
+const NOT_SUPPORTED =
+  'Ελήφθη, αλλά ο πάροχος δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.';
+const NOT_RECOGNISED =
+  'Ελήφθη, αλλά δεν αναγνωρίστηκε ως λογαριασμός ΔΕΗ, ΕΥΔΑΠ ή NOVA. Αν είναι λογαριασμός, στείλτε τον ως αρχείο PDF ή καθαρότερη φωτογραφία.';
+
+/** The sentence of the chat for a refused bill: the bell says the same reason (BOTCARD C). */
+export function _refusalChatText(
+  refusal: BillRefusal,
+  { amount, photo }: { amount?: number; photo?: boolean }
+): string {
+  // the sentence about Telegram compressing photos follows advice to send a better file
+  const forPhoto = (text: string) => (photo ? text + PHOTO_HINT : text);
+  switch (refusal.reason) {
+    case 'notSupported':
+      return NOT_SUPPORTED;
+    case 'partialNotCompletable':
+      return forPhoto(
+        `Ελήφθη ο λογαριασμός ${PROVIDER_NAME[refusal.provider]}, αλλά διαβάστηκε μόνο εν μέρει. Στείλτε τον ως αρχείο PDF ή καθαρότερη φωτογραφία, ή καταχωρήστε τον χειροκίνητα στη δαπάνη.`
+      );
+    case 'partial': {
+      const names = refusal.missing.map((f) => PART_NAME[f]);
+      const parts =
+        names.length > 1
+          ? `${names.slice(0, -1).join(', ')} και ${names[names.length - 1]}`
+          : names[0];
+      const figure =
+        amount && !refusal.missing.includes('totalAmount') ? ` (${euro(amount)})` : '';
+      const verb = names.length > 1 ? NOT_READ.many : NOT_READ.one;
+      return `Ελήφθη ο λογαριασμός${figure}, αλλά ${verb} ${parts}. Καταχωρήστε τον από το κτίριο, στην Εισαγωγή λογαριασμών.`;
+    }
+    default:
+      return forPhoto(NOT_RECOGNISED);
+  }
+}
+
+/**
+ * BOTCARD C: the bill of its own month this one is a copy of, by the rule of the copy line of
+ * the card (`storedCopyOf`). Only that is a proof: the cross-month look (findDuplicateBillByIdentity)
+ * is an advisory, and a distinct bill a day apart matched it (review of BOTCARD).
+ */
+async function _findRecordedCopy(
+  realmId: string,
+  match: { buildingId: string; expenseId: string },
+  parsed: any
+): Promise<{ totalAmount: number; term: number } | null> {
+  const stored: any[] = await Collections.Bill.find({
+    realmId,
+    buildingId: String(match.buildingId),
+    expenseId: String(match.expenseId),
+    term: Number(parsed.proposedTerm)
+  }).lean();
+  const same: any = storedCopyOf(billIdentityKey(parsed), stored);
+  return same ? { totalAmount: same.totalAmount, term: Number(same.term) } : null;
 }
 
 const _GREEK_MONTHS = [
@@ -1118,6 +1288,7 @@ export function _defaultDeps(): InboxScanDeps {
     getUpdates: _getUpdates,
     downloadFile: _downloadFile,
     parseBill: parseBillPdf,
+    findRecordedCopy: _findRecordedCopy,
     findMatch: _findMatch,
     hasInboxItem: _hasInboxItem,
     createInboxItem: _createInboxItem,
@@ -1391,7 +1562,18 @@ export async function scanTelegramInbox(
   // organisation after it is polled.
   signal?: AbortSignal
 ): Promise<InboxScanResult> {
-  const deps: InboxScanDeps = { ..._defaultDeps(), ...overrides };
+  const given: InboxScanDeps = { ..._defaultDeps(), ...overrides };
+  // (BOTCARD E: an injected sender, a test's, is held to the transport's rule too)
+  const deps: InboxScanDeps = {
+    ...given,
+    sendReply:
+      given.sendReply &&
+      ((token, chat, text, ...rest: any[]) =>
+        (given.sendReply as any)(token, chat, _withoutTaxNumbers(text), ...rest)),
+    editReply:
+      given.editReply &&
+      ((token, chat, id, text) => given.editReply!(token, chat, id, _withoutTaxNumbers(text)))
+  };
   const result: InboxScanResult = {
     realms: 0,
     updates: 0,
@@ -2096,13 +2278,17 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
   }
 
   const docLabel = docKind === 'lease' ? 'το μισθωτήριο' : 'το Ε9';
+  // BOTCARD E: a message to Telegram names the tenant, never his tax number (the title of
+  // the bell keeps it: it is not sent anywhere)
+  const chatTitle =
+    docKind === 'lease' ? parsed?.tenants?.[0]?.name || '' : summary.title;
   await deps.editReply?.(
     realm.botToken,
     msg.chat.id,
     ackMessageId,
     parseError
       ? `Ελήφθη ${docLabel}, αλλά δεν διαβάστηκε: ${parseError} Θα το βρείτε στις ειδοποιήσεις.`
-      : `Ελήφθη ${docLabel}${summary.title ? ` (${summary.title})` : ''} — ανοίξτε τις ειδοποιήσεις της εφαρμογής για έλεγχο και εισαγωγή. Δεν καταχωρήθηκε τίποτα αυτόματα.`
+      : `Ελήφθη ${docLabel}${chatTitle ? ` (${chatTitle})` : ''} — ανοίξτε τις ειδοποιήσεις της εφαρμογής για έλεγχο και εισαγωγή. Δεν καταχωρήθηκε τίποτα αυτόματα.`
   );
 }
 
@@ -2131,6 +2317,10 @@ async function _parseAndFinish(
     message: string;
   }[] = [];
   let suggestedMatch: Awaited<ReturnType<InboxScanDeps['findMatch']>> = null;
+  // BOTCARD: why a refused bill was refused, and the recorded bill a full read is a copy of
+  let refusal: BillRefusal | null = null;
+  let recordedCopy: { totalAmount: number; term: number } | null = null;
+  let paymentCode: { irisCodeBase64?: string; paymentCodeKind?: 'qr' | 'barcode' } = {};
   try {
     const parseResult = await deps.parseBill(file.buffer);
     if (parseResult?.success && parseResult.bill) {
@@ -2152,6 +2342,8 @@ async function _parseAndFinish(
         dueDate: bill.dueDate,
         rfCode: bill.rfCode,
         paymentCode: bill.paymentCode,
+        // BOTCARD F: which route read it — the provenance label of the card, as in the window
+        textSource: parseResult.textSource,
         // Same anchor as the upload lane: issue month, period end as the fallback.
         proposedTerm: BillTerm.computeChargeTerm(bill),
         // Carry the OCR text so the confirmed Bill stores it (capped, matching
@@ -2195,50 +2387,84 @@ async function _parseAndFinish(
           const message = _parserWarningMessage(code, bill);
           if (message) termWarnings.push({ level: 'warn', code, message });
         }
-        const expenseId = (suggestedMatch as any)?.expenseId;
-        const buildingId = (suggestedMatch as any)?.buildingId;
-        if (expenseId && buildingId && parsed.proposedTerm) {
-          const b: any = await Collections.Building.findOne(
-            { _id: buildingId, realmId: realm.realmId },
-            { expenses: 1 }
-          ).lean();
-          const exp = (b?.expenses || []).find(
-            (e: any) => String(e._id) === String(expenseId)
-          );
-          if (exp) {
-            const fit = BillTerm.billTermFitsExpense(exp, parsed.proposedTerm);
-            if (!fit.fits) {
-              // THE SCHEMA SHAPE, not a bare string. `InboxItem.warnings` is
-              // `[{level, code, message}]` (collections/inboxItem.ts:85-91), and
-              // pushing a string made mongoose throw «Cast to embedded failed» —
-              // which rejects the WHOLE document, so every Telegram bill that earned
-              // a warning was DESTROYED instead of merely un-warned. Strictly worse
-              // than the defect the warning was added to fix.
-              //
-              // It survived my own e2e test because a direct mongo insert bypasses
-              // mongoose validation, so the spec was green against a shape the
-              // application can never produce.
-              termWarnings.push({
-                level: 'warn',
-                code:
-                  fit.reason === 'before-start'
-                    ? 'bill-term-before-expense-start'
-                    : fit.reason === 'after-end'
-                      ? 'bill-term-after-expense-end'
-                      : 'expense-has-no-start-term',
-                message:
-                  fit.reason === 'before-start'
-                    ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
-                    : fit.reason === 'after-end'
-                      ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
-                      : `Η δαπάνη «${exp.name}» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.`
-              });
-            }
-          }
-        }
       }
     } else {
       parseError = parseResult?.error || 'Αποτυχία ανάλυσης λογαριασμού';
+      // BOTCARD A: what a partly read bill DID read is kept, and matched as a full read is
+      refusal = _refusalOf(parseResult);
+      if (refusal.reason === 'partial') {
+        parsed = _partialParsed(parseResult, refusal.missing);
+        if (parsed.billingIdNormalized) {
+          suggestedMatch = await deps.findMatch(
+            realm.realmId,
+            parsed.billingIdNormalized
+          );
+        }
+      } else if (refusal.reason === 'partialNotCompletable') {
+        parsed = { provider: refusal.provider };
+      }
+    }
+    const expenseId = (suggestedMatch as any)?.expenseId;
+    const buildingId = (suggestedMatch as any)?.buildingId;
+    if (expenseId && buildingId && parsed.proposedTerm) {
+      const b: any = await Collections.Building.findOne(
+        { _id: buildingId, realmId: realm.realmId },
+        { expenses: 1 }
+      ).lean();
+      const exp = (b?.expenses || []).find(
+        (e: any) => String(e._id) === String(expenseId)
+      );
+      if (exp) {
+        const fit = BillTerm.billTermFitsExpense(exp, parsed.proposedTerm);
+        if (!fit.fits) {
+          // THE SCHEMA SHAPE, not a bare string. `InboxItem.warnings` is
+          // `[{level, code, message}]` (collections/inboxItem.ts:85-91), and
+          // pushing a string made mongoose throw «Cast to embedded failed» —
+          // which rejects the WHOLE document, so every Telegram bill that earned
+          // a warning was DESTROYED instead of merely un-warned. Strictly worse
+          // than the defect the warning was added to fix.
+          //
+          // It survived my own e2e test because a direct mongo insert bypasses
+          // mongoose validation, so the spec was green against a shape the
+          // application can never produce.
+          termWarnings.push({
+            level: 'warn',
+            code:
+              fit.reason === 'before-start'
+                ? 'bill-term-before-expense-start'
+                : fit.reason === 'after-end'
+                  ? 'bill-term-after-expense-end'
+                  : 'expense-has-no-start-term',
+            message:
+              fit.reason === 'before-start'
+                ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
+                : fit.reason === 'after-end'
+                  ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
+                  : `Η δαπάνη «${exp.name}» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.`
+          });
+        }
+      }
+      // BOTCARD C: a bill read in full that is already recorded is not «pending». A failed
+      // look says nothing rather than losing the bill.
+      if (!parseError && deps.findRecordedCopy) {
+        recordedCopy = await deps
+          .findRecordedCopy(realm.realmId, { buildingId, expenseId }, parsed)
+          .catch((err: any) => {
+            logger.warn(
+              `telegram-inbox: copy lookup for item ${itemId} failed (${err?.constructor?.name ?? typeof err})`
+            );
+            return null;
+          });
+      }
+    }
+    // BOTCARD F: the payment code's picture, drawn by the own function of the upload window from
+    // the same read fields — for a bill read in full only (the window draws none for a
+    // refused one). A failure draws none; it never loses the bill (as the window).
+    if (!parseError) {
+      paymentCode = await paymentCodeOf(parsed).catch((e: any) => {
+        logger.debug(`telegram-inbox: payment code of item ${itemId} not drawn: ${e}`);
+        return {};
+      });
     }
   } catch (err: any) {
     // As in the document lane: the class in the log, the api's own sentence in the row.
@@ -2270,6 +2496,10 @@ async function _parseAndFinish(
     status: 'pending',
     parsed,
     parseError,
+    // BOTCARD C: one reason, said by the chat below and by the bell's card
+    ...(refusal ? { readReason: refusal.reason } : {}),
+    // BOTCARD F: the payment code's picture; confirm carries it onto the bill (as the window)
+    ...paymentCode,
     suggestedMatch,
     warnings: termWarnings,
     sourcePdfUrl: sourcePdfUrl || undefined
@@ -2297,23 +2527,16 @@ async function _parseAndFinish(
     realm.botToken,
     msg.chat.id,
     ackMessageId,
-    parseError
-      ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${
-          // GATE THE HINT ON THE FAILURE KIND. «Send it at full resolution» is only
-          // useful when legibility is the problem. When the parser refuses because it
-          // does not COVER the provider — «Ο πάροχος ΕΠΑ δεν υποστηρίζεται ακόμα»,
-          // «Δεν αναγνωρίστηκε ο πάροχος» — a bit-perfect file produces the
-          // byte-identical refusal, so the sentence sent the landlord to Files, made
-          // them wait a poll cycle, minted another pending item to dismiss, and
-          // returned the same error. Asking for a better file when the file was never
-          // the problem is the same unachievable-advice defect as «try a closer photo».
-          _providerNotCovered(parseError)
-            ? ' Καλύτερη φωτογραφία δεν θα βοηθήσει — καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.'
-            : msg.photo?.length
-              ? ' Το Telegram συμπιέζει τις φωτογραφίες — στείλτε το ίδιο αρχείο ως ΑΡΧΕΙΟ (συνημμένο) για πλήρη ανάλυση.'
-              : ''
-        } Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
-      : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
+    refusal
+      ? _refusalChatText(refusal, {
+          amount: parsed.totalAmount,
+          photo: !!msg.photo?.length
+        })
+      : parseError
+        ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${msg.photo?.length ? PHOTO_HINT : ''} Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
+        : recordedCopy
+          ? `Ελήφθη. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί (${euro(recordedCopy.totalAmount)}, ${monthYear(recordedCopy.term)}).`
+          : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
   );
 }
 

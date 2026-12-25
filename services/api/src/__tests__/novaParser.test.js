@@ -541,9 +541,8 @@ describe('through the upload route (parseBillPdf), as the card and the bot recei
 
   it('the bot’s coverage check is still the one that sentence is tested against', () => {
     const scanner = read('../jobs/telegramInboxScanner.ts');
-    expect(scanner).toContain(
-      '/δεν υποστηρίζεται|Μη υποστηριζόμενος|Δεν αναγνωρίστηκε ο πάροχος/i'
-    );
+    // (BOTCARD C: the coverage check is `notSupported` of `_refusalOf`)
+    expect(scanner).toContain('/δεν υποστηρίζεται|Μη υποστηριζόμενος/i');
   });
 });
 
@@ -580,8 +579,11 @@ describe('the payment image of a NOVA bill', () => {
   });
 
   it('the upload route draws the card’s barcode from paymentBarcodeOf, and never the IRIS QR for NOVA', () => {
-    // Read from the source: parseBills needs a database. The two lines that decide it.
-    const billmanager = read('../managers/billmanager.ts');
+    // Read from the source: parseBills needs a database. The two lines that decide it —
+    // in billparser `paymentCodeOf` since BOTCARD F (the bot draws the code with it too),
+    // which the upload route calls.
+    expect(read('../managers/billmanager.ts')).toContain('await paymentCodeOf(bill)');
+    const billmanager = read('../managers/billparser/index.ts');
     expect(billmanager).toMatch(
       /bill\.provider === 'nova'\s*\?\s*null\s*:\s*await generateIrisQr\(bill\.rfCode, bill\.paymentCode\)/
     );

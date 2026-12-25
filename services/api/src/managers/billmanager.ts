@@ -8,13 +8,10 @@ import {
 import type { ServiceRequest, ServiceResponse } from '@microrealestate/types';
 import {
   parseBillPdf,
-  generateIrisQr,
-  generatePaymentBarcode,
+  paymentCodeOf,
   normalizeBillingId
 } from './billparser/index.js';
 import { heldLinesOf } from '../businesslogic/carriedshares.js';
-// Not from index.js: suites that mock index.js list its exports one by one.
-import { paymentBarcodeOf } from './billparser/nova.js';
 import * as billStorage from './billstorage.js';
 import {
   billIdentityKey,
@@ -990,25 +987,8 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     // unreadable payment code is worse than none.
     let paymentCodeKind: 'qr' | 'barcode' | undefined;
     try {
-      // Never the IRIS QR for NOVA: that QR is ΔΕΗ's RF + amount code, and NOVA prints a
-      // barcode of its RF instead (paymentBarcodeOf).
-      const qrBuffer =
-        bill.provider === 'nova'
-          ? null
-          : await generateIrisQr(bill.rfCode, bill.paymentCode);
-      if (qrBuffer) {
-        irisCodeBase64 = qrBuffer.toString('base64');
-        paymentCodeKind = 'qr';
-      } else {
-        // No rfCode — ΕΥΔΑΠ prints none, so the IRIS generator declines and the card
-        // used to show nothing at all. Its payable code is the ΑΠΟΚΟΜΜΑ barcode.
-        const { text: barcodeText, symbology } = paymentBarcodeOf(bill);
-        const barcode = await generatePaymentBarcode(barcodeText, symbology);
-        if (barcode) {
-          irisCodeBase64 = barcode.toString('base64');
-          paymentCodeKind = 'barcode';
-        }
-      }
+      // the three-way decision lives in billparser `paymentCodeOf` (the bot draws the same)
+      ({ irisCodeBase64, paymentCodeKind } = await paymentCodeOf(bill));
     } catch (e) {
       logger.debug(`payment code generation failed for ${file.originalname}: ${e}`);
     }

@@ -336,7 +336,8 @@ describe('what each tenant’s rent holds', () => {
     expect(bellCard(entry({ copy: true, chargeOutcome: [], monthSum: undefined }))).toEqual([
       'ΔΕΗ',
       'Telegram',
-      '✓ Καταχωρήθηκε',
+      // BOTCARD D: a copy recorded nothing — «Ήδη καταχωρημένος», not «✓ Καταχωρήθηκε»
+      'Ήδη καταχωρημένος',
       COPY,
       'Εντάξει'
     ]);

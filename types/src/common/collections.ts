@@ -1026,8 +1026,14 @@ export namespace CollectionTypes {
       paymentCode?: string;
       proposedTerm?: number;
       ocrText?: string;
+      /** BOTCARD F: which route read it: the card's provenance label. */
+      textSource?: 'pdf-text' | 'pdf-ocr' | 'image-ocr';
+      /** BOTCARD A: a partly read ΔΕΗ bill — the parts the card asks for. */
+      missingFields?: ('billingId' | 'totalAmount' | 'period')[];
     };
     parseError?: string;
+    /** BOTCARD C: why a refused bill was refused; absent on a full read and on older rows. */
+    readReason?: 'notSupported' | 'notRecognised' | 'partial' | 'partialNotCompletable';
     suggestedMatch?: {
       // All optional: an `ambiguous` suggestion names no target at all, and a
       // meter-only hit has expenseId '' with no expenseName.
@@ -1068,6 +1074,8 @@ export namespace CollectionTypes {
     telegramMessageId?: number;
     telegramFileId?: string;
     irisCodeBase64?: string;
+    /** BOTCARD F: which box the card draws the payment code in. */
+    paymentCodeKind?: 'qr' | 'barcode';
     // B2 object key of the archived source file (photo/PDF), set at ingest when
     // B2 is configured. Carried onto the Bill's pdfUrl on confirm (no re-upload).
     sourcePdfUrl?: string;
