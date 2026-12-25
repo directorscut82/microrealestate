@@ -26,6 +26,7 @@ import {
   readsTheSame,
   readsTheSameWithPeriod
 } from '../../utils/monthBills';
+import { termMonthYearNominative } from '../../utils/greekMonths';
 import {
   amountSent,
   amountShown,
@@ -197,10 +198,11 @@ function ReceiptMatchCard({
   onEditLongKey,
   onRecoverLongKey
 }) {
-  const { t } = useTranslation('common');
+  const { t, lang } = useTranslation('common');
   const rec = result.recognized || {};
   const candidates = result.candidates || [];
   const invalid = rec.invalidLongKeys || [];
+  const held = result.alreadyOn;
 
   return (
     <div
@@ -302,15 +304,37 @@ function ReceiptMatchCard({
             {t('No open bill or repair matched this receipt.')}
           </div>
         )}
-        {candidates.length > 0 && !proposedCandidate(result) && !selectedId && (
+        {/* RECEIPT2: a receipt a bill already holds — that bill named, in this line's place
+            and colours; it stays after a pick (one payment can cover two bills). */}
+        {candidates.length > 0 && held && (
           <div
             className="flex items-center gap-2 rounded-md bg-warning/10 text-warning text-xs px-2.5 py-2"
-            data-cy="receiptNoProposal"
+            data-cy="receiptAlreadyOn"
           >
             <LuAlertTriangle className="size-3.5 shrink-0" />
-            {t('No certain match was found. Choose a bill or a repair.')}
+            {t(
+              'This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.',
+              {
+                bill: `${held.buildingName} · ${held.expenseName}`,
+                month: termMonthYearNominative(held.term, lang),
+                amount: formatMoney(held.amount),
+                date: dayText(held.date)
+              }
+            )}
           </div>
         )}
+        {candidates.length > 0 &&
+          !held &&
+          !proposedCandidate(result) &&
+          !selectedId && (
+            <div
+              className="flex items-center gap-2 rounded-md bg-warning/10 text-warning text-xs px-2.5 py-2"
+              data-cy="receiptNoProposal"
+            >
+              <LuAlertTriangle className="size-3.5 shrink-0" />
+              {t('No certain match was found. Choose a bill or a repair.')}
+            </div>
+          )}
         {candidates.map((c) => {
           const cid = c.kind === 'repair' ? c.repairId : c.billId;
           const isSel = selectedId === cid;

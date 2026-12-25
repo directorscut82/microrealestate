@@ -1518,6 +1518,7 @@
   "No RF/IBAN on this receipt — matched on the other details below.": "No RF/IBAN on this receipt — matched on the other details below.",
   "No open bill or repair matched this receipt.": "No open bill or repair matched this receipt.",
   "No certain match was found. Choose a bill or a repair.": "No certain match was found. Choose a bill or a repair.",
+  "This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.": "This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.",
   "Fill in the payment date.": "Fill in the payment date.",
   "Drop receipt PDF or photo here or click to browse": "Drop receipt PDF or photo here or click to browse",
   "Upload payment receipts (PDF or photo). Matched to open bills and repairs.": "Upload payment receipts (PDF or photo). Matched to open bills and repairs.",

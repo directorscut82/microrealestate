@@ -1538,6 +1538,7 @@
   "No RF/IBAN on this receipt — matched on the other details below.": "Χωρίς RF/IBAN σε αυτή την απόδειξη — η αντιστοίχιση έγινε στα υπόλοιπα στοιχεία παρακάτω.",
   "No open bill or repair matched this receipt.": "Κανένας εκκρεμής λογαριασμός ή επισκευή δεν ταίριαξε με αυτή την απόδειξη.",
   "No certain match was found. Choose a bill or a repair.": "Δεν βρέθηκε βέβαιη αντιστοίχιση. Επιλέξτε λογαριασμό ή επισκευή.",
+  "This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.": "Η απόδειξη έχει ήδη καταγραφεί στον λογαριασμό {{bill}}, {{month}} ({{amount}} στις {{date}}). Επιλέξτε λογαριασμό μόνο αν η ίδια πληρωμή καλύπτει κι άλλον.",
   "Fill in the payment date.": "Συμπληρώστε την ημερομηνία πληρωμής.",
   "Drop receipt PDF or photo here or click to browse": "Σύρετε PDF ή φωτογραφία απόδειξης εδώ ή κάντε κλικ για αναζήτηση",
   "Upload payment receipts (PDF or photo). Matched to open bills and repairs.": "Ανεβάστε αποδείξεις πληρωμής (PDF ή φωτογραφία). Αντιστοιχίζονται με εκκρεμείς λογαριασμούς και επισκευές.",

@@ -708,7 +708,7 @@ describe('must-hold 5 — the census’s five runs, on invented bills', () => {
       ocrText: r.ocrText
     });
 
-  it('a part payment with the December RF: proposed, partial; the same file again: duplicate', async () => {
+  it('a part payment with the December RF: proposed, partial; the same file again: December named, nothing proposed, picked: duplicate', async () => {
     state.bills = [NOV(), DEC()];
     const text = receipt({ amount: '50,00', rf: RF_1 });
     const r = await parse(text);
@@ -716,11 +716,18 @@ describe('must-hold 5 — the census’s five runs, on invented bills', () => {
     expect(nameOf(proposed)).toBe('DEC');
     const [u] = await pay(r, proposed);
     expect([u.status, u.paidSoFar, u.remaining]).toEqual(['partial', 50, 70]);
+    // RECEIPT2 R2: read again, the bill that holds it is named and none is proposed
     const again = await parse(text);
-    const [d] = await pay(
-      again,
-      again.candidates.find((c) => c.proposed)
-    );
+    const dec = state.bills.find((b) => b.name === 'DEC');
+    expect(again.alreadyOn).toMatchObject({
+      billId: dec._id,
+      amount: 50,
+      date: new Date(r.recognized.date)
+    });
+    expect(again.candidates.some((c) => c.proposed)).toBe(false);
+    const picked = again.candidates.find((c) => c.billId === dec._id);
+    expect(picked).toBeDefined();
+    const [d] = await pay(again, picked);
     expect(d.duplicate).toBe(true);
   });
 

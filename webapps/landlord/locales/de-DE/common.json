@@ -1372,6 +1372,7 @@
   "No RF/IBAN on this receipt — matched on the other details below.": "Kein RF/IBAN auf diesem Beleg — Zuordnung über die anderen Angaben unten.",
   "No open bill or repair matched this receipt.": "Keine offene Rechnung oder Reparatur passt zu diesem Beleg.",
   "No certain match was found. Choose a bill or a repair.": "Keine sichere Zuordnung gefunden. Wählen Sie eine Rechnung oder eine Reparatur.",
+  "This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.": "Dieser Beleg ist bereits bei der Rechnung {{bill}}, {{month}} ({{amount}} am {{date}}) erfasst. Wählen Sie nur dann eine Rechnung, wenn dieselbe Zahlung auch eine weitere deckt.",
   "Fill in the payment date.": "Geben Sie das Zahlungsdatum ein.",
   "Drop receipt PDF or photo here or click to browse": "Beleg-PDF oder Foto hier ablegen oder zum Durchsuchen klicken",
   "Upload payment receipts (PDF or photo). Matched to open bills and repairs.": "Zahlungsbelege hochladen (PDF oder Foto). Werden offenen Rechnungen und Reparaturen zugeordnet.",

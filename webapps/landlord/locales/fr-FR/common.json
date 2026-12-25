@@ -1372,6 +1372,7 @@
   "No RF/IBAN on this receipt — matched on the other details below.": "Pas de RF/IBAN sur ce reçu — rapprochement sur les autres détails ci-dessous.",
   "No open bill or repair matched this receipt.": "Aucune facture ou réparation ouverte ne correspond à ce reçu.",
   "No certain match was found. Choose a bill or a repair.": "Aucune correspondance certaine trouvée. Choisissez une facture ou une réparation.",
+  "This receipt is already recorded on the bill {{bill}}, {{month}} ({{amount}} on {{date}}). Choose a bill only if the same payment covers another one too.": "Ce reçu est déjà enregistré sur la facture {{bill}}, {{month}} ({{amount}} le {{date}}). Choisissez une facture seulement si le même paiement en couvre aussi une autre.",
   "Fill in the payment date.": "Indiquez la date du paiement.",
   "Drop receipt PDF or photo here or click to browse": "Déposez le PDF ou la photo du reçu ici, ou cliquez pour parcourir",
   "Upload payment receipts (PDF or photo). Matched to open bills and repairs.": "Téléversez des reçus de paiement (PDF ou photo). Rapprochés des factures et réparations ouvertes.",

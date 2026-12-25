@@ -2607,6 +2607,14 @@ async function _receiptText(file: Express.Multer.File): Promise<string> {
   }
 }
 
+// A receipt's text with every run of white space as one space: how a receipt is told to be
+// the same as one recorded (confirmPayment `sameText`, and the read naming the bill that
+// holds it).
+const spaced = (t: unknown) =>
+  String(t || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /**
  * POST /bills/payment-receipt  (multipart, field "bills"; PDFs or images)
  * Slice 6 — OCR/parse each receipt, extract its element bag, and SCORE it
@@ -2653,6 +2661,50 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     realmId
   }).lean();
   const buildingById = new Map(buildingsAll.map((b) => [String(b._id), b]));
+
+  // RECEIPT2: the receipts already recorded on a bill of THIS organisation, whatever the
+  // bill's status (a paid bill is no candidate and holds one too), by their text as the
+  // confirm compares it; the most recent recording of a text. One query for the whole
+  // upload. The amount is not part of it: the same document recorded for another amount
+  // is the same receipt.
+  const holders = new Map<string, { bill: any; receipt: any }>();
+  const recordedAt = (r: any) =>
+    new Date(r?.createdDate || r?.date || 0).getTime() || 0;
+  const billsWithReceipts: any[] = await Collections.Bill.find(
+    { realmId, 'receipts.ocrText': { $type: 'string' } },
+    {
+      buildingId: 1,
+      expenseId: 1,
+      term: 1,
+      'receipts.amount': 1,
+      'receipts.date': 1,
+      'receipts.ocrText': 1,
+      'receipts.createdDate': 1
+    }
+  ).lean();
+  for (const held of billsWithReceipts) {
+    for (const receipt of Array.isArray(held.receipts) ? held.receipts : []) {
+      const key = spaced(receipt?.ocrText);
+      if (!key) continue;
+      const known = holders.get(key);
+      if (known && recordedAt(known.receipt) >= recordedAt(receipt)) continue;
+      holders.set(key, { bill: held, receipt });
+    }
+  }
+  const alreadyOnOf = ({ bill, receipt }: { bill: any; receipt: any }) => {
+    const building = buildingById.get(String(bill.buildingId));
+    const expense = building?.expenses?.find(
+      (e: any) => String(e._id) === String(bill.expenseId)
+    );
+    return {
+      billId: String(bill._id),
+      buildingName: building?.name || 'Άγνωστο',
+      expenseName: expense?.name || 'Άγνωστο',
+      term: bill.term,
+      amount: receipt.amount,
+      date: receipt.date
+    };
+  };
 
   // Amendment 1, R4: a stored value that is not what it should be (a restore brings rows in
   // unvalidated) counts as NOT THERE for its candidate and never stops the upload.
@@ -2859,6 +2911,9 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
     // a due date, never after the organisation's today; undefined when the page leaves more
     // than one. The window then asks for it.
     const receiptDate = receiptPaymentDate(text, orgToday().toDate());
+    // RECEIPT2: the bill that already holds this receipt (its text as the window will send it
+    // back to be recorded), or none.
+    const holder = holders.get(spaced(text.slice(0, 4000)));
 
     // Score every candidate (bills + repairs) with the SAME soft-TF-IDF token
     // comparison — no hard categories. Keep those with any weighted overlap,
@@ -2886,7 +2941,9 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
         score: s.score
       }))
     );
-    const proposed = proposedAt >= 0 ? scored[proposedAt] : undefined;
+    // A receipt that a bill already holds proposes none (RECEIPT2 R2): the landlord picks.
+    const proposed =
+      !holder && proposedAt >= 0 ? scored[proposedAt] : undefined;
     const listed = scored
       .filter((c) => c.score > 0)
       .sort((a, b) => b.score - a.score)
@@ -2923,7 +2980,9 @@ export async function parsePaymentReceipts(req: Req, res: Res): Promise<void> {
         invalidLongKeys: _invalidLongKeys(text, receiptEl)
       },
       ocrText: text.slice(0, 4000),
-      candidates: ranked
+      candidates: ranked,
+      // absent, as before, for a receipt that no bill holds
+      ...(holder ? { alreadyOn: alreadyOnOf(holder) } : {})
     });
   }
 
@@ -3053,10 +3112,6 @@ export async function confirmPayment(req: Req, res: Res): Promise<void> {
   // Two receipt texts are compared with every run of white space as one space (amendment 2,
   // S1): the reader keeps a PDF's lines since order RCPT, so the text of a receipt recorded
   // before it is the same file's text after it but for its spacing.
-  const spaced = (t: unknown) =>
-    String(t || '')
-      .replace(/\s+/g, ' ')
-      .trim();
   const sameText = (a: unknown, b: unknown) => spaced(a) === spaced(b);
   const sameProof = (e: any, r: any) =>
     r.proofUrl ? e.proofUrl === r.proofUrl : sameText(e.ocrText, r.ocrText);
