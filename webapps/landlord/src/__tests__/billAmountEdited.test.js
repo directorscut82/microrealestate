@@ -20,12 +20,18 @@ describe('amountEdited — has the landlord changed «Ποσό» from the amount
     expect(amountEdited(undefined, READ)).toBe(false);
   });
 
-  it.each(['50', '50,00', '50.00', ' 50,0 ', '50,001'])(
+  it.each(['50', '50,00', '50.00', ' 50,0 ', '50,0010'])(
     'the read amount typed back as «%s»: not changed',
     (typed) => {
       expect(amountEdited(typed, READ)).toBe(false);
     }
   );
+
+  it('«50,001» is refused, not read as the amount (order MONEYIN, R3)', () => {
+    // One comma and exactly three digits cannot be told apart, so it is refused, not guessed.
+    expect(parseGreekMoney('50,001')).toBeNaN();
+    expect(amountEdited('50,001', READ)).toBe(true);
+  });
 
   it.each(['45,00', '40,00', '50,01', '1.050,00'])('«%s»: changed', (typed) => {
     expect(amountEdited(typed, READ)).toBe(true);
