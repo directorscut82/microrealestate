@@ -74,6 +74,11 @@ export default function ExpenseList({ building, onAddRepair }) {
   const queryClient = useQueryClient();
   const [openExpenseDialog, setOpenExpenseDialog] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState(null);
+  // A fresh form for every opening: the dialog stays mounted between openings, and
+  // react-hook-form's defaults (set by the `values` of the last expense opened) and the
+  // dialog's method ref outlived a close, so «Προσθήκη Δαπάνης» came up filled with the
+  // expense just looked at, and one press added it a second time.
+  const [expenseDialogKey, setExpenseDialogKey] = useState(0);
   const [openConfirmDelete, setOpenConfirmDelete] = useState(false);
   const [expenseToDelete, setExpenseToDelete] = useState(null);
   const [openBillImport, setOpenBillImport] = useState(false);
@@ -100,11 +105,13 @@ export default function ExpenseList({ building, onAddRepair }) {
 
   const handleAddExpense = useCallback(() => {
     setSelectedExpense(null);
+    setExpenseDialogKey((k) => k + 1);
     setOpenExpenseDialog(true);
   }, []);
 
   const handleEditExpense = useCallback((expense) => {
     setSelectedExpense(expense);
+    setExpenseDialogKey((k) => k + 1);
     setOpenExpenseDialog(true);
   }, []);
 
@@ -321,6 +328,7 @@ export default function ExpenseList({ building, onAddRepair }) {
       )}
 
       <ExpenseFormDialog
+        key={expenseDialogKey}
         open={openExpenseDialog}
         setOpen={setOpenExpenseDialog}
         expense={selectedExpense}

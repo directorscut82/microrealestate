@@ -948,7 +948,29 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
               <Label>{t('Type')}</Label>
               <Select
                 value={expenseType}
-                onValueChange={(val) => setValue('type', val)}
+                onValueChange={(val) => {
+                  setValue('type', val, { shouldValidate: true });
+                  // A method the new type does not offer is not replaced by the first of
+                  // the list (that was «Ισομερής»: the whole building paying one flat's
+                  // bill). An apartment's own bill goes to «Συγκεκριμένη μονάδα», unit
+                  // still to pick; any other type leaves the choice to the landlord. Here,
+                  // not in the effect that repairs an impossible method: only a deliberate
+                  // change of type comes through this handler, never the opening of a
+                  // stored expense.
+                  if (
+                    allocationMethod &&
+                    !getAllocationMethodsForType(
+                      val,
+                      isVariable,
+                      building
+                    ).some((m) => m.id === allocationMethod)
+                  ) {
+                    setValue(
+                      'allocationMethod',
+                      /_private$/.test(val) ? 'single_unit' : ''
+                    );
+                  }
+                }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder={t('Select type')} />
@@ -985,7 +1007,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
               <Label>{t('Allocation Method')}</Label>
               <Select
                 value={allocationMethod}
-                onValueChange={(val) => setValue('allocationMethod', val)}
+                onValueChange={(val) =>
+                  setValue('allocationMethod', val, { shouldValidate: true })
+                }
               >
                 <SelectTrigger>
                   <SelectValue placeholder={t('Select allocation method')} />
