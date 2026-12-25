@@ -106,7 +106,7 @@ const variableRow = (page: Page) =>
 /** Type `amount` in the variable expense's row of the month and press its «Αποθήκευση». */
 async function saveVariable(page: Page, amount: number): Promise<void> {
   const row = variableRow(page);
-  await row.locator('input[type=number]').fill(String(amount));
+  await row.locator('input[inputmode=decimal]').fill(String(amount));
   const saved = page.waitForResponse(
     (r) =>
       r.url().includes('/monthly-statement') && r.request().method() === 'POST',
@@ -236,7 +236,7 @@ test('a figure typed for the variable expense does not take back the amount reco
   await signIn(page);
   await openBuildingMonth(page, seed.realmName, building.buildingId, CURRENT);
   await expect(
-    variableRow(page).locator('input[type=number]'),
+    variableRow(page).locator('input[inputmode=decimal]'),
     'nothing was typed for the variable expense yet'
   ).toHaveValue('');
   await expect(
@@ -258,7 +258,7 @@ test('a figure typed for the variable expense does not take back the amount reco
   // ── 4. another figure, the page opened afresh ─────────────────────────────────
   await openBuildingMonth(page, seed.realmName, building.buildingId, CURRENT);
   await expect(
-    variableRow(page).locator('input[type=number]'),
+    variableRow(page).locator('input[inputmode=decimal]'),
     'the figure typed is the one the page shows'
   ).toHaveValue('80');
   await saveVariable(page, 95);

@@ -105,7 +105,7 @@ async function storedFigures(
 
 const inputOf = (page: Page, expenseId: string) =>
   page.locator(
-    `[data-cy=tenantExpenseRow][data-expense="${expenseId}"] input[type=number]`
+    `[data-cy=tenantExpenseRow][data-expense="${expenseId}"] input[inputmode=decimal]`
   );
 
 /** Press the «Αποθήκευση» of one expense of the month, whatever its input says. */

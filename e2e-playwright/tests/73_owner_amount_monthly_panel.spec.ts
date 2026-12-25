@@ -106,7 +106,7 @@ async function saveRow(
   row: ReturnType<typeof tenantRow>,
   amount: number
 ): Promise<void> {
-  await row.locator('input[type=number]').fill(String(amount));
+  await row.locator('input[inputmode=decimal]').fill(String(amount));
   const saved = page.waitForResponse(
     (r) =>
       r.url().includes('/monthly-statement') && r.request().method() === 'POST',
@@ -126,11 +126,11 @@ async function reopened(
   why: string
 ): Promise<void> {
   await openBuildingMonth(page, seed.realmName, building.buildingId, CURRENT);
-  await expect(tenantRow(page).locator('input[type=number]')).toHaveValue(
+  await expect(tenantRow(page).locator('input[inputmode=decimal]')).toHaveValue(
     String(HEATING)
   );
   await expect(
-    ownerRow(page).locator('input[type=number]'),
+    ownerRow(page).locator('input[inputmode=decimal]'),
     `the owner amount: ${why}`
   ).toHaveValue(shows.ownerAmount);
   await expect(

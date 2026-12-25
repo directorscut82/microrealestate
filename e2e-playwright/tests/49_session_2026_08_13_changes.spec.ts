@@ -46,7 +46,6 @@ import { mongoExec } from './lib/mongoExec';
 // (e2e-playwright/.gitignore:3). NEVER move them into the repo, attach them to an
 // issue, or paste them anywhere: real documents stay outside the repository.
 
-
 const ACCOUNT_FILE = path.resolve(__dirname, '../../.secrets/landlord-account');
 const account = fs.existsSync(ACCOUNT_FILE)
   ? dotenv.parse(fs.readFileSync(ACCOUNT_FILE))
@@ -102,7 +101,9 @@ async function openJune(page: Page): Promise<void> {
   await tab.click();
   // The calendar opens on the current month (August); step back to June.
   const june = page.getByRole('button', { name: /^Ιουν/ }).first();
-  await expect(june, 'June button in the calendar').toBeVisible({ timeout: 20_000 });
+  await expect(june, 'June button in the calendar').toBeVisible({
+    timeout: 20_000
+  });
   await june.click();
 }
 
@@ -114,10 +115,25 @@ async function openJune(page: Page): Promise<void> {
  * the OWNER row — which reads back the owner entry (€16) instead of the €80 the
  * landlord typed, so the first version of test A failed against correct code.
  */
-function rowFor(page: Page, expenseId: string, side: 'tenant' | 'owner' = 'tenant') {
+function rowFor(
+  page: Page,
+  expenseId: string,
+  side: 'tenant' | 'owner' = 'tenant'
+) {
   return page.locator(
     `[data-cy=${side}ExpenseRow][data-expense="${expenseId}"]`
   );
+}
+
+/**
+ * The block of an expense's row: the row and, under it, the list of the month's bills. The
+ * bills (and their PDF / receipt pills) moved from the row into that list when two bills of
+ * one month were both kept (23/12/2026), so a pill is looked for in the block, not the row.
+ */
+function blockFor(page: Page, expenseId: string) {
+  return page
+    .locator('[data-cy=expenseRowBlock]')
+    .filter({ has: rowFor(page, expenseId) });
 }
 
 test.beforeAll(() => {
@@ -142,8 +158,10 @@ test('A · a legacy κυμαινόμενο expense offers an editable monthly in
   await signIn(page);
   await openJune(page);
   const row = rowFor(page, EXP_VARIABLE);
-  await expect(row, 'the κυμαινόμενο row renders').toBeVisible({ timeout: 20_000 });
-  const input = row.locator('input[type=number]');
+  await expect(row, 'the κυμαινόμενο row renders').toBeVisible({
+    timeout: 20_000
+  });
+  const input = row.locator('input[inputmode=decimal]');
   await expect(input, 'it carries an editable amount input').toHaveCount(1);
   // June was charged with inputAmount 80 — the input reads back the ENTERED
   // statement figure, not the Σ of the 5 × €16 per-unit shares (summing them is
@@ -168,7 +186,7 @@ test('B · isVariable:true on an expense WITH an amount flips it to an input', a
   const row = rowFor(page, EXP_FIXED);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await expect(
-    row.locator('input[type=number]'),
+    row.locator('input[inputmode=decimal]'),
     'flagged variable → editable input, not a read-only figure'
   ).toHaveCount(1);
   await page.screenshot({
@@ -177,7 +195,9 @@ test('B · isVariable:true on an expense WITH an amount flips it to an input', a
   });
 });
 
-test('C · isVariable:false at €0 stays VISIBLE and read-only', async ({ page }) => {
+test('C · isVariable:false at €0 stays VISIBLE and read-only', async ({
+  page
+}) => {
   // The unfinished expense. Routing through the shared predicate correctly stops
   // calling it variable — and the `else if (fixedAmount)` branch then dropped the
   // row entirely, so the expense DISAPPEARED from the panel. This is the
@@ -187,9 +207,11 @@ test('C · isVariable:false at €0 stays VISIBLE and read-only', async ({ page 
   await signIn(page);
   await openJune(page);
   const row = rowFor(page, EXP_VARIABLE);
-  await expect(row, 'the expense must NOT vanish').toBeVisible({ timeout: 20_000 });
+  await expect(row, 'the expense must NOT vanish').toBeVisible({
+    timeout: 20_000
+  });
   await expect(
-    row.locator('input[type=number]'),
+    row.locator('input[inputmode=decimal]'),
     'not variable → no input'
   ).toHaveCount(0);
   await page.screenshot({
@@ -224,17 +246,17 @@ test('D · an archived bill shows a PDF pill that opens the document beside its 
   // the owner list. Each is its own money line and each carries its own pill —
   // assert the TENANT one specifically rather than a global count of 1, which is
   // what a first pass wrongly expected.
-  const pill = rowFor(page, EXP_FIXED).locator('[data-cy=billSourcePill]');
-  await expect(pill, 'the PDF pill renders on the row that has a bill').toHaveCount(
-    1,
-    { timeout: 20_000 }
-  );
+  const pill = blockFor(page, EXP_FIXED).locator('[data-cy=billSourcePill]');
+  await expect(
+    pill,
+    'the PDF pill renders on the row that has a bill'
+  ).toHaveCount(1, { timeout: 20_000 });
   // A .pdf source must read «PDF», never «OCR» — the distinction tells the
   // landlord whether a figure was read off a photograph.
   await expect(pill).toHaveText(/PDF/);
   // A row with NO bill must carry no pill at all.
   await expect(
-    rowFor(page, EXP_VARIABLE).locator('[data-cy=billSourcePill]'),
+    blockFor(page, EXP_VARIABLE).locator('[data-cy=billSourcePill]'),
     'an expense with no bill gets no pill'
   ).toHaveCount(0);
   // No απόδειξη is recorded for this bill, so there must be NO receipt pill. An
@@ -253,9 +275,13 @@ test('D · an archived bill shows a PDF pill that opens the document beside its 
   // plugin-independent escape hatch is present. The rendered document was verified
   // separately in headed Chrome, where the real ΔΕΗ bill paints.
   const frame = page.locator('[data-cy=billPdfFrame]');
-  await expect(frame, 'the PDF pane is mounted').toHaveCount(1, { timeout: 30_000 });
+  await expect(frame, 'the PDF pane is mounted').toHaveCount(1, {
+    timeout: 30_000
+  });
   const src = await frame.getAttribute('src');
-  expect(src, 'served as a blob, i.e. the bytes really arrived').toMatch(/^blob:/);
+  expect(src, 'served as a blob, i.e. the bytes really arrived').toMatch(
+    /^blob:/
+  );
   await expect(
     page.locator('[data-cy=billOpenInTab]'),
     'a viewer-independent way to open the document'
@@ -278,7 +304,10 @@ test('D · an archived bill shows a PDF pill that opens the document beside its 
   await expect(page.getByText('Κωδικός RF')).toBeVisible();
   // Greek provider name, not the raw code «DEH» — that raw code is how a live
   // building ended up with an expense literally called «DEH».
-  await expect(page.getByText('ΔΕΗ', { exact: false })).toBeVisible();
+  // In the window: the page behind it may name an expense «ΔΕΗ» too.
+  await expect(
+    page.locator('[role=dialog]').getByText('ΔΕΗ', { exact: true })
+  ).toBeVisible();
 
   await page.screenshot({
     path: 'test-results/49-D-bill-dialog.png',
@@ -298,7 +327,9 @@ test('E · the shared-meter provider select offers the SERVICE, not one brand', 
   await tab.click();
 
   // The shared-meter block only renders a provider select once a meter row exists.
-  const addMeter = page.getByRole('button', { name: /κοινόχρηστ|μετρητ/i }).first();
+  const addMeter = page
+    .getByRole('button', { name: /κοινόχρηστ|μετρητ/i })
+    .first();
   if (await addMeter.count()) {
     await addMeter.click().catch(() => {});
   }
@@ -362,11 +393,15 @@ test('F · an apartment has an Έγγραφα tab with its own upload surface', 
   );
   const expected = Number(String(owned).trim().split('\n').pop());
   await expect(
-    page.locator('[data-cy=documentRow], li').filter({ has: page.getByRole('button', { name: 'Λήψη' }) }),
+    page
+      .locator('[data-cy=documentRow], li')
+      .filter({ has: page.getByRole('button', { name: 'Λήψη' }) }),
     `exactly the apartment's own files (${expected}), not the realm's`
   ).toHaveCount(expected, { timeout: 15_000 });
   if (expected === 0) {
-    await expect(page.getByText('Δεν έχουν μεταφορτωθεί έγγραφα')).toBeVisible();
+    await expect(
+      page.getByText('Δεν έχουν μεταφορτωθεί έγγραφα')
+    ).toBeVisible();
   }
   await page.screenshot({
     path: 'test-results/49-F-apartment-documents.png',
@@ -409,5 +444,6 @@ test('G · the real ΔΕΗ bill lands on no surface, because its expense starts 
   await expect(rowFor(page, EXP_DEH, 'owner')).toHaveCount(0);
   // And the expense IS in the catalogue — proving the absence above is about the
   // term, not about the expense having vanished.
-  await expect(page.getByText('DEH', { exact: true }).first()).toBeVisible();
+  // By either name: the landlord renamed the live expense from «DEH» to «ΔΕΗ».
+  await expect(page.getByText(/^(DEH|ΔΕΗ)$/).first()).toBeVisible();
 });

@@ -122,7 +122,11 @@ async function signIn(page: Page): Promise<void> {
     .toMatch(/\/(firstaccess|dashboard)/);
 }
 
-async function openExpensesTab(page: Page, realmName: string, buildingId: string) {
+async function openExpensesTab(
+  page: Page,
+  realmName: string,
+  buildingId: string
+) {
   await page.goto(`${encodeURIComponent(realmName)}/buildings/${buildingId}`);
   const tab = page.locator('[data-cy=expensesTab]');
   await expect(tab, 'Expenses tab present').toBeVisible({ timeout: 15_000 });
@@ -136,12 +140,7 @@ test.beforeAll(async () => {
   const apiCtx = await request.newContext();
   _seed = await ensureSeed(apiCtx);
   const token = await getToken(apiCtx);
-  await ensureVariableExpense(
-    apiCtx,
-    token,
-    _seed.realmId,
-    _seed.buildingId
-  );
+  await ensureVariableExpense(apiCtx, token, _seed.realmId, _seed.buildingId);
   await apiCtx.dispose();
 });
 
@@ -153,9 +152,10 @@ test('48.1 — the unified panel renders a SINGLE month calendar (12 month butto
 
   // The unified panel shows a 12-cell month grid (Ιαν…Δεκ). Anchor on the
   // distinctive set of localized month abbreviations rendered as buttons.
-  const monthButtons = page
-    .locator('button')
-    .filter({ hasText: /^(Ιαν|Φεβ|Μαρ|Απρ|Μαϊ|Ιουν|Ιουλ|Αυγ|Σεπ|Οκτ|Νοε|Δεκ|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/ });
+  const monthButtons = page.locator('button').filter({
+    hasText:
+      /^(Ιαν|Φεβ|Μαρ|Απρ|Μαϊ|Ιουν|Ιουλ|Αυγ|Σεπ|Οκτ|Νοε|Δεκ|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/
+  });
   await expect(
     monthButtons,
     'unified panel renders exactly 12 month buttons'
@@ -185,8 +185,9 @@ test('48.2 — selecting the current month shows the variable expense with an in
     'variable expense row present'
   ).toBeVisible({ timeout: 15_000 });
 
-  // A number input exists in the panel (inline monthly entry).
-  const numberInputs = page.locator('input[type="number"]');
+  // The amount box exists in the panel (inline monthly entry). A text box read as a Greek
+  // landlord types it since order NUMBOX (25/12/2026): no longer a browser number input.
+  const numberInputs = page.locator('input[inputmode="decimal"]');
   await expect(
     numberInputs.first(),
     'inline amount input present for the variable row'
@@ -245,13 +246,11 @@ test('48.4 — a saved variable amount survives reload AND a second save (no ero
   const ENTERED = '73'; // a non-round figure unlikely to coincide with a share
 
   // Enter the amount on the variable row and save it.
-  const input = page.locator('input[type="number"]').first();
+  const input = page.locator('input[inputmode="decimal"]').first();
   await expect(input).toBeVisible({ timeout: 15_000 });
   await input.fill(ENTERED);
   // The per-row save button is the icon button next to the input.
-  await input
-    .locator('xpath=following::button[1]')
-    .click();
+  await input.locator('xpath=following::button[1]').click();
   // Wait for the save to round-trip (toast or settle).
   await page.waitForTimeout(2500);
 
@@ -259,7 +258,7 @@ test('48.4 — a saved variable amount survives reload AND a second save (no ero
   await openExpensesTab(page, _seed!.realmName, _seed!.buildingId);
   await page.waitForTimeout(2500);
   const afterReload = await page
-    .locator('input[type="number"]')
+    .locator('input[inputmode="decimal"]')
     .first()
     .inputValue();
   expect(
@@ -269,7 +268,7 @@ test('48.4 — a saved variable amount survives reload AND a second save (no ero
 
   // Save a SECOND time without changing it, reload again — still holds.
   await page
-    .locator('input[type="number"]')
+    .locator('input[inputmode="decimal"]')
     .first()
     .locator('xpath=following::button[1]')
     .click();
@@ -277,7 +276,7 @@ test('48.4 — a saved variable amount survives reload AND a second save (no ero
   await openExpensesTab(page, _seed!.realmName, _seed!.buildingId);
   await page.waitForTimeout(2500);
   const afterSecond = await page
-    .locator('input[type="number"]')
+    .locator('input[inputmode="decimal"]')
     .first()
     .inputValue();
   expect(
