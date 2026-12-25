@@ -40,7 +40,7 @@ const BotExecutionSchema = new mongoose.Schema(
     claimedAt: Date,
     tries: Number, // RECORDs that threw
     triedAt: Date, // when the last try began (a takeover) or threw
-    state: String, // 'recorded' | 'already' | 'refused' | 'unknown'
+    state: String, // 'recorded' | 'already' | 'refused' | 'unknown' | 'undone' (EXEC-2: taken back)
     code: String, // a refusal's code, as RECORD gave it
     text: String, // a refusal's text, as RECORD gave it
     // the outcome FROZEN from the receipt
@@ -61,6 +61,23 @@ const BotExecutionSchema = new mongoose.Schema(
       default: undefined
     },
     settledAt: Date,
+    // (EXEC-2) the message that told the payment (its «Αναίρεση» button); the undo: when, by
+    // which press, on which question, the month's balance it left
+    outcomeMessageId: Number,
+    undoneAt: Date,
+    undoActId: String,
+    undoMessageId: Number,
+    undoAfterCents: Number,
+    // the undo's question, ONE decision: the nonce its buttons carry, 'open' | 'yes' | 'no' |
+    // 'refused' (the ledger refused its yes), the
+    // message that shows it, when it was asked and answered, by which press its «Ναι» came
+    undoQuestion: {
+      type: new mongoose.Schema(
+        { nonce: String, state: String, messageId: Number, openedAt: Date, closedAt: Date, actId: String },
+        { _id: false }
+      ),
+      default: undefined
+    },
     lookedAt: Date, // an `unknown` outcome: when RESUME last tried to resolve it by the close
     told: String, // 'no' | 'yes' | 'undeliverable'
     toldAt: Date,

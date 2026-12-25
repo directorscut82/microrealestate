@@ -2005,7 +2005,9 @@ export function _botAppendOnlyDiff(
     const differs = _botWalk(old[i], out[i], at, (path, b, a) =>
       path.length === at.length + 1 &&
       ((path[at.length] === 'allocation' && _empty(b, true)) ||
-        (path[at.length] === 'type' && _empty(b, false) && a === 'transfer'))
+        (path[at.length] === 'type' && _empty(b, false) && a === 'transfer') ||
+        // the dialogue a bot payment names (`_botUpdate`) is kept as stored: never written
+        (path[at.length] === 'dialogueId' && typeof b === 'string' && a === undefined))
     );
     if (differs) return differs;
   }
@@ -2267,6 +2269,8 @@ async function _botPreview(
           return (
             r?.closed !== true &&
             Number(r?.term) === Number(termStr) &&
+            // (EXEC-2) a payment taken back is no recent bot payment
+            r?.undone !== true &&
             at > nowMs - BOT_RECENT_MS &&
             at <= nowMs
           );
@@ -2309,7 +2313,8 @@ function _botUpdate(
   }
   return {
     $push: {
-      [`rents.${t}.payments`]: payments[payments.length - 1],
+      // the payment names its dialogue, so that the dialogue's undo finds it (EXEC-2)
+      [`rents.${t}.payments`]: { ...payments[payments.length - 1], dialogueId: receipt.dialogueId },
       botReceipts: receipt
     },
     $set,
@@ -2393,6 +2398,8 @@ export async function recordBotRentPayment(
   // (4) ONE conditional write: the ledger and the receipt, or nothing
   const receipt = {
     dialogueId,
+    // its payment names the dialogue (`_botUpdate`): only that payment is ever taken back (EXEC-2)
+    named: true,
     term: fresh.quote.term,
     amountCents: fresh.quote.amountCents,
     type: fresh.quote.type,
@@ -2490,4 +2497,198 @@ export async function closeBotDialogue(
   if (res.matchedCount) return { state: 'closed' };
   // nothing matched: the dialogue's entry came first, or there is no such tenant
   return (await entry()) ?? refused('ledger');
+}
+
+// ── The bot's door: UNDO of the payment one dialogue recorded (EXEC-2) ────────────────
+//
+// For 24 hours from its receipt's `at`, the payment the receipt of `dialogueId` describes is
+// taken out of its month exactly as the payment window takes out a payment it deletes: COMPUTE
+// with the month's stored payments as the window sends them back, that one left out, and the
+// window's COMMIT (the whole ledger), in ONE conditional write that also marks the receipt
+// (`undone`, `undoneAt`): the tenant as read (its version, not archived, its termination
+// date) and a receipt of that dialogue not yet undone, or nothing.
+// WHICH PAYMENT: ONLY the payment naming the dialogue (`_botUpdate`), for a receipt that says
+// its payment was named (`named`). A receipt written before the bot named its payments, or a
+// payment that names it no more (the window's save of the month keeps no name), is «changed»:
+// the payment is corrected in the window. Figures alone never tell a bot payment from one the
+// landlord entered.
+
+export type BotUndoCode = 'expired' | 'changed' | 'none';
+export type BotUndoLook =
+  | { state: 'ask' | 'already'; receipt: AnyRecord; afterCents: number }
+  | { state: 'refused'; code: BotUndoCode };
+export type BotUndoAnswer =
+  | { state: 'undone' | 'already'; receipt: AnyRecord; afterCents: number }
+  | { state: 'refused'; code: BotUndoCode };
+
+/** What the month of `term` owes (below 0) or holds in credit, as the Rents list shows it, in cents. */
+function _botBalanceOf(rents: unknown, term: number): number {
+  const month = (Array.isArray(rents) ? rents : []).find(
+    (r: AnyRecord) => !!r && Number(r.term) === Number(term)
+  );
+  return month ? _cents(FD.toRentData(month).newBalance) : 0;
+}
+
+/** The place of the receipt's payment among the month's payments as the window sends them, or -1. */
+function _botPaymentOf(month: AnyRecord, receipt: AnyRecord): number {
+  if (receipt.named !== true) return -1;
+  const kept = (month.payments as AnyRecord[]).filter((p) => Number(p?.amount) > 0);
+  const named = kept.map((p, i) => [p, i] as [AnyRecord, number]).filter(([p]) => p?.dialogueId === receipt.dialogueId);
+  if (named.length !== 1) return -1;
+  const [[p, i]] = named;
+  // as the bot wrote it: its amount, date, method and reference, no note, no discount, no extra charge
+  return _cents(p.amount) === Number(receipt.amountCents) &&
+    p.date === receipt.date &&
+    p.type === receipt.type &&
+    p.reference === BOT_REFERENCE &&
+    !p.description &&
+    !p.notepromo &&
+    !p.noteextracharge &&
+    !Number(p.promo) &&
+    !Number(p.extracharge)
+    ? i
+    : -1;
+}
+
+type BotUndoPlan =
+  | { answer: BotUndoLook }
+  | { holder: AnyRecord; receipt: AnyRecord; computed: ComputedTerm };
+
+async function _botUndoPlan(realm: CollectionTypes.Realm, dialogueId: string): Promise<BotUndoPlan> {
+  const refused = (code: BotUndoCode): BotUndoPlan => ({ answer: { state: 'refused', code } });
+  // a tenant written between this read and COMPUTE's own is a 409 there: read again
+  for (let attempt = 0; ; attempt++) {
+    const holder = (await Collections.Tenant.findOne({
+      realmId: realm._id,
+      'botReceipts.dialogueId': dialogueId
+    }).lean()) as AnyRecord | null;
+    const receipt = _botReceiptOf(holder, dialogueId);
+    if (!holder || !receipt) return refused('none');
+    if (receipt.undone === true) {
+      return { answer: { state: 'already', receipt, afterCents: _botBalanceOf(holder.rents, receipt.term) } };
+    }
+    if (!(Date.now() - new Date(receipt.at).getTime() < BOT_RECENT_MS)) return refused('expired');
+    const termStr = _str(receipt.term);
+    const month = (Array.isArray(holder.rents) ? holder.rents : []).find(
+      (r: AnyRecord) => !!r && Number(r.term) === Number(receipt.term)
+    );
+    if (
+      !month ||
+      !Array.isArray(month.payments) ||
+      holder.archived === true ||
+      (holder.frequency || 'months') !== 'months' ||
+      (holder.terminationDate &&
+        moment.utc(holder.terminationDate).isBefore(moment.utc(termStr, 'YYYYMMDDHH')))
+    ) {
+      return refused('changed');
+    }
+    const k = _botPaymentOf(month, receipt);
+    if (k < 0) return refused('changed');
+    const payments = _botStoredPayments(month);
+    payments.splice(k, 1);
+    // the names of the other payments the bot wrote, kept by this save (the window's keeps none)
+    const names = (month.payments as AnyRecord[])
+      .filter((p) => Number(p?.amount) > 0)
+      .map((p) => p?.dialogueId)
+      .filter((_, i) => i !== k);
+    let computed: ComputedTerm;
+    try {
+      computed = await _computeByTerm(
+        realm,
+        termStr,
+        {
+          _id: String(holder._id),
+          month: Number(termStr.slice(4, 6)),
+          year: Number(termStr.slice(0, 4)),
+          payments
+        },
+        { version: holder.__v }
+      );
+    } catch (error: any) {
+      // the window could not save the month either: the payment is to be corrected there
+      if (error instanceof TypeError || error instanceof RangeError) return refused('changed');
+      if (!(error instanceof ServiceError)) throw error;
+      if (error.statusCode === 409 && attempt < 2) continue;
+      if ([404, 409, 422].includes(Number(error.statusCode))) return refused('changed');
+      throw error;
+    }
+    const out = computed.rents.find((r: AnyRecord) => !!r && Number(r.term) === Number(receipt.term));
+    if (out && Array.isArray(out.payments) && out.payments.length === names.length) {
+      out.payments.forEach((p: AnyRecord, i: number) => {
+        if (typeof names[i] === 'string') p.dialogueId = names[i];
+      });
+    }
+    return { holder, receipt, computed };
+  }
+}
+
+/**
+ * Would the dialogue's payment be taken back now: `ask` with the balance of its month after the
+ * undo, `already` (taken back before), or `refused` `expired` | `changed` | `none` (no receipt
+ * of that dialogue). Never writes.
+ */
+export async function previewBotUndo(
+  realmId: string,
+  { dialogueId }: { dialogueId: string }
+): Promise<BotUndoLook> {
+  const realm = await _botRealm(realmId);
+  if (!realm || typeof dialogueId !== 'string' || !dialogueId) return { state: 'refused', code: 'none' };
+  const plan = await _botUndoPlan(realm, dialogueId);
+  if ('answer' in plan) return plan.answer;
+  return {
+    state: 'ask',
+    receipt: plan.receipt,
+    afterCents: _botBalanceOf(plan.computed.rents, plan.receipt.term)
+  };
+}
+
+/**
+ * Takes back the payment of the dialogue `dialogueId`, once: `undone` (written now, with the
+ * receipt and the month's balance as the write left it), `already` (its receipt was undone
+ * before: nothing written), or `refused` with a code (nothing written). Throws only when the
+ * outcome is not known (a database error).
+ */
+export async function undoBotRentPayment(
+  realmId: string,
+  { dialogueId }: { dialogueId: string }
+): Promise<BotUndoAnswer> {
+  const realm = await _botRealm(realmId);
+  if (!realm || typeof dialogueId !== 'string' || !dialogueId) return { state: 'refused', code: 'none' };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const plan = await _botUndoPlan(realm, dialogueId);
+    if ('answer' in plan) return plan.answer as BotUndoAnswer;
+    const saved = await _commitByTerm(realm, plan.computed, {
+      filter: {
+        archived: { $ne: true },
+        terminationDate: plan.holder.terminationDate ? new Date(plan.holder.terminationDate) : null,
+        botReceipts: {
+          // within the 24 hours at the moment of the write, not only at the read
+          $elemMatch: {
+            dialogueId,
+            closed: { $ne: true },
+            undone: { $ne: true },
+            at: { $gt: new Date(Date.now() - BOT_RECENT_MS) }
+          }
+        }
+      },
+      // the payment window's COMMIT, and the receipt marked by the same write
+      update: {
+        $set: {
+          rents: plan.computed.rents,
+          'botReceipts.$.undone': true,
+          'botReceipts.$.undoneAt': new Date()
+        },
+        $inc: { __v: 1 }
+      }
+    });
+    if (saved) {
+      return {
+        state: 'undone',
+        receipt: _botReceiptOf(saved, dialogueId)!,
+        afterCents: _botBalanceOf(saved.rents, plan.receipt.term)
+      };
+    }
+    // the write matched nothing: another write came first; read again
+  }
+  return { state: 'refused', code: 'changed' };
 }

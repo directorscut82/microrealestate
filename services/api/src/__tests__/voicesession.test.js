@@ -429,7 +429,8 @@ describe('SHADOW MODE — no money path exists', () => {
     );
     expect(reached.length).toBeGreaterThan(3); // guard the guard: the wiring's imports were read
     // (EXEC-1b-B1b, on purpose) the money the dialogue may reach, exactly: the look at the ledger
-    // and the execution engine's four functions (claim and run at the act; resume and tell in the
+    // and the execution engine's functions (claim and run at the act; the undo's previewUndo and
+    // undo at its question, EXEC-2; resume and tell in the
     // wiring's `tell`, which the poller's pass runs too)
     expect(reached.filter(([, from]) => MONEY.test(from) || /botexecution/.test(from))).toEqual([]);
     // the two are loaded at their first use, each through ONE line of the file: what the dialogue
@@ -450,10 +451,13 @@ describe('SHADOW MODE — no money path exists', () => {
       ['_claimCommand', '../managers/botexecution.js', 'claim'],
       ['_runCommand', '../managers/botexecution.js', 'run'],
       ['_resumeCommands', '../managers/botexecution.js', 'resume'],
-      ['_tellCommands', '../managers/botexecution.js', 'tell']
+      ['_tellCommands', '../managers/botexecution.js', 'tell'],
+      // (EXEC-2) the undo of a payment the bot recorded: the question's look and its yes
+      ['_previewUndo', '../managers/botexecution.js', 'previewUndo'],
+      ['_undoCommand', '../managers/botexecution.js', 'undo']
     ]);
     // and nothing else of the file takes anything from them
-    expect(src.match(/\(await _engine\(\)\)\.\w+/g)).toHaveLength(4);
+    expect(src.match(/\(await _engine\(\)\)\.\w+/g)).toHaveLength(6);
     // The dialogue is handed exactly these; a new one (a «record payment») fails here.
     const keys = [...wiring.matchAll(/^ {8}(\w+):/gm)].map((m) => m[1]);
     expect(keys).toEqual([
@@ -474,7 +478,10 @@ describe('SHADOW MODE — no money path exists', () => {
       'run',
       'tell',
       'executedCommand',
-      'rentsOfMonth'
+      'rentsOfMonth',
+      // (EXEC-2) the undo
+      'previewUndo',
+      'undoPayment'
     ]);
   });
 

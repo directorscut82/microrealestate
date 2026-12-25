@@ -1,5 +1,5 @@
 import { fetchVoiceSamples, QueryKeys } from '../../utils/restcalls';
-import { LuAlertTriangle, LuCheck, LuKeyboard, LuMic, LuTimer, LuX } from 'react-icons/lu';
+import { LuAlertTriangle, LuCheck, LuKeyboard, LuMic, LuTimer, LuUndo2, LuX } from 'react-icons/lu';
 import { Badge } from '../ui/badge';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
@@ -31,7 +31,9 @@ const EXECUTION = {
   recorded: { variant: 'paid', Icon: LuCheck, key: 'Recorded' },
   already: { variant: 'paid', Icon: LuCheck, key: 'Recorded' },
   refused: { variant: 'overdue', Icon: LuX, key: 'Not recorded' },
-  unknown: { variant: 'archived', Icon: LuAlertTriangle, key: 'To check' }
+  unknown: { variant: 'archived', Icon: LuAlertTriangle, key: 'To check' },
+  // (EXEC-2) the payment taken back from the chat
+  undone: { variant: 'archived', Icon: LuUndo2, key: 'Undone' }
 };
 
 // a map's OWN entry only: a value named like an inherited property (`constructor`,

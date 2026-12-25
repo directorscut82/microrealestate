@@ -618,7 +618,9 @@ describe('must-hold 9: with the scanner\'s real wiring nothing changes', () => {
       'saveSample', 'sampleExists', 'removeButtons', 'answerPress', 'pendingSession',
       'executeMode', 'previewPayment', 'claim', 'run', 'tell', 'executedCommand',
       // (WHOPAID) the reader of the month's rows for «ποιοι πλήρωσαν;»
-      'rentsOfMonth'
+      'rentsOfMonth',
+      // (EXEC-2) the undo of a payment the bot recorded
+      'previewUndo', 'undoPayment'
     ]);
     expect(record().voiceCommand.mode).toBeUndefined();
   });

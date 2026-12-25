@@ -477,6 +477,10 @@ export namespace CollectionTypes {
       | {
           dialogueId: string;
           closed?: undefined;
+          // (EXEC-2) its payment names the dialogue; the payment taken back from the chat
+          named?: boolean;
+          undone?: boolean;
+          undoneAt?: Date;
           term: number;
           amountCents: number;
           type: string;
@@ -925,7 +929,7 @@ export namespace CollectionTypes {
     claimedAt: Date;
     tries: number;
     triedAt?: Date;
-    state?: 'recorded' | 'already' | 'refused' | 'unknown';
+    state?: 'recorded' | 'already' | 'refused' | 'unknown' | 'undone';
     code?: string;
     text?: string;
     // frozen from the receipt
@@ -940,6 +944,22 @@ export namespace CollectionTypes {
       attribution: { category: string; lineKey: string; amountCents: number }[];
     };
     settledAt?: Date;
+    // (EXEC-2) the message that told the payment; the undo: when, by which press, on which
+    // question, the month's balance it left
+    outcomeMessageId?: number;
+    undoneAt?: Date;
+    undoActId?: string;
+    undoMessageId?: number;
+    undoAfterCents?: number;
+    // the undo's question: one decision
+    undoQuestion?: {
+      nonce: string;
+      state: 'open' | 'yes' | 'no' | 'refused';
+      messageId: number;
+      openedAt: Date;
+      closedAt?: Date;
+      actId?: string;
+    };
     // an `unknown` outcome: when RESUME last tried to resolve it by the close
     lookedAt?: Date;
     told?: 'no' | 'yes' | 'undeliverable';

@@ -224,6 +224,12 @@ const TenantSchema = new mongoose.Schema<CollectionTypes.Tenant>({
           // `closeBotDialogue`): {dialogueId, closed: true, at}. It can never pay, and it is
           // not a receipt for any reader.
           closed: Boolean,
+          // (EXEC-2) its payment names the dialogue: only that payment is taken back
+          named: Boolean,
+          // (EXEC-2) the payment was taken back from the chat (api rentmanager.ts
+          // `undoBotRentPayment`), by the same write that removed it
+          undone: Boolean,
+          undoneAt: Date,
           term: Number,
           amountCents: Number,
           type: { type: String },

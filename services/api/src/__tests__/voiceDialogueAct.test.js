@@ -201,6 +201,7 @@ async function recordBotRentPayment(realmId, { dialogueId, quote }) {
   }
   const r = {
     dialogueId,
+    named: true,
     term: quote.term,
     amountCents: quote.amountCents,
     type: quote.type,
@@ -225,7 +226,36 @@ async function closeBotDialogue(realmId, { dialogueId, quote }) {
   t.receipts.push({ dialogueId, closed: true, at: Date.now() });
   return { state: 'closed' };
 }
-const LEDGER_DOORS = { previewBotRentPayment, recordBotRentPayment, closeBotDialogue };
+// (EXEC-2) the undo: the receipt marked, the payment taken back, at most once
+const undoLook = (dialogueId) => {
+  const t = Object.values(ledger.tenants).find((x) => x.receipts.some((r) => r.dialogueId === dialogueId && !r.closed));
+  const r = t?.receipts.find((x) => x.dialogueId === dialogueId);
+  if (!r) return { refused: { state: 'refused', code: 'none' } };
+  if (r.undone) return { refused: { state: 'already', receipt: receiptOf(r), afterCents: -t.owedCents } };
+  // (R1) a receipt that does not say its payment names the dialogue: never taken back
+  if (r.named !== true) return { refused: { state: 'refused', code: 'changed' } };
+  if (!(Date.now() - r.at < DAY)) return { refused: { state: 'refused', code: 'expired' } };
+  if (ledger.changed.includes(dialogueId)) return { refused: { state: 'refused', code: 'changed' } };
+  return { t, r };
+};
+async function previewBotUndo(realmId, { dialogueId }) {
+  ledger.calls.push('previewUndo');
+  const { refused, t, r } = undoLook(dialogueId);
+  return refused ?? { state: 'ask', receipt: receiptOf(r), afterCents: -(t.owedCents + r.amountCents) };
+}
+async function undoBotRentPayment(realmId, { dialogueId }) {
+  ledger.calls.push('undo');
+  const f = ledger.faults.undo.shift();
+  if (f === 'before') throw new Error('mongo down');
+  const { refused, t, r } = undoLook(dialogueId);
+  if (refused) return refused;
+  r.undone = true;
+  t.owedCents += r.amountCents;
+  t.version++;
+  if (f === 'after') throw new Error('the answer was lost after the write');
+  return { state: 'undone', receipt: receiptOf(r), afterCents: -t.owedCents };
+}
+const LEDGER_DOORS = { previewBotRentPayment, recordBotRentPayment, closeBotDialogue, previewBotUndo, undoBotRentPayment };
 
 // ── the fake Telegram ───────────────────────────────────────────────────────
 const VOICEASR = 'http://voiceasr.test';
@@ -259,7 +289,8 @@ function check(method, body) {
       if (!keysOk(body, ['chat_id', 'message_id', 'reply_markup'])) return 'editMessageReplyMarkup body';
       return JSON.stringify(body.reply_markup) === '{"inline_keyboard":[]}' ? null : 'the removal is { inline_keyboard: [] }';
     case 'editMessageText':
-      return keysOk(body, ['chat_id', 'message_id', 'text'], ['disable_web_page_preview']) ? null : 'editMessageText body';
+      // (EXEC-2) the recorded payment's message gains its «Αναίρεση» button with the edit
+      return keysOk(body, ['chat_id', 'message_id', 'text'], ['disable_web_page_preview', 'reply_markup']) ? null : 'editMessageText body';
     default:
       return `no such Bot API method here: ${method}`;
   }
@@ -304,12 +335,13 @@ async function post(url, body) {
       call.refused = true;
       throw refusal(400, 'Bad Request: message to edit not found');
     }
-    if (msg.text === body.text && !msg.buttons) {
+    const buttons = body.reply_markup?.inline_keyboard ?? null;
+    if (msg.text === body.text && JSON.stringify(msg.buttons) === JSON.stringify(buttons)) {
       call.refused = true;
       throw refusal(400, NOT_MODIFIED);
     }
     // Telegram drops the keyboard of a message whose text is edited without one
-    Object.assign(msg, { text: body.text, buttons: null });
+    Object.assign(msg, { text: body.text, buttons });
     return { data: { ok: true, result: { message_id: body.message_id } } };
   }
   if (method === 'editMessageReplyMarkup') {
@@ -443,7 +475,7 @@ beforeEach(() => {
   _clearRetries();
   moneyCalls.length = 0;
   Object.assign(store, { rows: [], seq: 0, failWhen: [] });
-  Object.assign(ledger, { tenants: {}, faults: { record: [], close: [] }, calls: [], refuse: null });
+  Object.assign(ledger, { tenants: {}, faults: { record: [], close: [], undo: [] }, calls: [], refuse: null, changed: [] });
   resetTelegram();
   realmDoc.value = { _id: 'org-b', thirdParties: { telegram: { selected: true, botToken: 'tok', adminChatId: '777', recordRentPayments: true } } };
   tenants.length = 0;
@@ -572,7 +604,9 @@ function buttonsOf(call) {
   expect(nonces.size).toBe(1);
   return { id: call.messageId, nonce: [...nonces][0], rows: rows.map((r) => r.map((b) => [b.text, DATA.exec(b.callback_data)[2]])) };
 }
-const lastButtons = () => buttonsOf(tg.calls.filter((x) => x.method === 'sendMessage' && x.body.reply_markup && x.messageId).at(-1));
+// the dialogue's buttons (`vc:`), not the undo's (`vu:`, EXEC-2)
+const dialogueButtons = (x) => x.method === 'sendMessage' && x.body.reply_markup && x.messageId && x.body.reply_markup.inline_keyboard.flat().every((b) => DATA.test(b.callback_data));
+const lastButtons = () => buttonsOf(tg.calls.filter(dialogueButtons).at(-1));
 async function tapLabel(c, label, opts = {}) {
   const b = lastButtons();
   const key = b.rows.flat().find(([t]) => t === label)?.[1];
@@ -608,8 +642,11 @@ describe('must-hold 2: a confirmed rent command records the payment, once, and t
       ['editMessageText', T3({ amount: '350,00', after: ZERO })]
     ]);
     expect(calls.find((x) => x.method === 'editMessageText').body.message_id).toBe(conf.messageId);
-    // the chat: the same message, its buttons gone
-    expect(tg.messages.get(conf.messageId)).toEqual({ text: T3({ amount: '350,00', after: ZERO }), buttons: null });
+    // the chat: the same message, its confirmation's buttons gone, «Αναίρεση» in their place (EXEC-2)
+    expect(tg.messages.get(conf.messageId)).toEqual({
+      text: T3({ amount: '350,00', after: ZERO }),
+      buttons: [[{ text: 'Αναίρεση', callback_data: `vu:${record().voiceCommand.nonce}:u` }]]
+    });
     const r = record();
     expect(paidBy(r.voiceCommand.dialogueId)).toHaveLength(1);
     expect(r.status).toBe('validated');
@@ -1155,15 +1192,17 @@ function prng(seed) {
 }
 describe('must-hold 8: THE INVARIANT over random sequences', () => {
   it('200 sequences: at most one payment per dialogue, each told `recorded`/`already` has its receipt, none for a rehearsal or a refused act, nothing left executing once the faults end', async () => {
-    const seen = { paid: 0, refused: 0, rehearsals: 0 };
-    const MOVES = ['command', 'command2', 'press', 'yes', 'no', 'other', 'voiceyes', 'replay', 'restart', 'flip', 'fault', 'pass', 'edit', 'tgdown', 'intent'];
+    const seen = { paid: 0, refused: 0, rehearsals: 0, undone: 0 };
+    const MOVES = ['command', 'command2', 'press', 'yes', 'no', 'other', 'voiceyes', 'replay', 'restart', 'flip', 'fault', 'pass', 'edit', 'tgdown', 'intent',
+      // (EXEC-2) the undo: «Αναίρεση», the typed word, the question's two buttons, its faults
+      'undoPress', 'undoWord', 'undoYes', 'undoNo', 'undoFault', 'undoBoth', 'undoBoth', 'undoBoth'];
     for (let seed = 1; seed <= 200; seed++) {
       const rnd = prng(seed);
       const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
       VS._clearAll();
       _clearRetries();
       Object.assign(store, { rows: [], seq: 0, failWhen: [] });
-      Object.assign(ledger, { tenants: {}, faults: { record: [], close: [] }, calls: [], refuse: null });
+      Object.assign(ledger, { tenants: {}, faults: { record: [], close: [], undo: [] }, calls: [], refuse: null, changed: [] });
       resetTelegram();
       let at = T0;
       jest.setSystemTime(at);
@@ -1178,7 +1217,7 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
           }
         }
       };
-      for (let step = 0; step < 14; step++) {
+      for (let step = 0; step < 26; step++) {
         at += Math.floor(rnd() * 20) * SEC;
         jest.setSystemTime(at);
         const move = pick(MOVES);
@@ -1187,13 +1226,36 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
           else if (move === 'command2') c.text('ενοίκιο Κάππα 200 Δεκέμβριος επιταγή');
           else if (move === 'intent') c.text('κοινόχρηστα Θήτα 40 Δεκέμβριος');
           else if (move === 'press' || move === 'other' || move === 'no') {
-            const b = tg.calls.filter((x) => x.method === 'sendMessage' && x.body.reply_markup && x.messageId).at(-1);
+            const b = tg.calls.filter(dialogueButtons).at(-1);
             if (b) {
               const bb = buttonsOf(b);
               const key = move === 'no' ? 'n' : bb.rows.flat()[0][1];
               c.press(`vc:${bb.nonce}:${key}`, { messageId: bb.id, from: move === 'other' ? OTHER : SENDER });
             }
-          } else if (move === 'yes') c.text('ναι');
+          } else if (move === 'undoPress' || move === 'undoYes' || move === 'undoNo' || move === 'undoBoth') {
+            const want = move === 'undoYes' ? 'y' : move === 'undoNo' ? 'n' : 'u';
+            const lastWith = (key) =>
+              tg.calls
+                .filter((x) => !x.refused && (x.messageId || x.method === 'editMessageText') && x.body.reply_markup?.inline_keyboard.flat().some((k) => UDATA.exec(k.callback_data)?.[2] === key))
+                .map((x) => ({ ...x, messageId: x.messageId ?? x.body.message_id }))
+                .at(-1);
+            // «Αναίρεση», then at once the question's «Ναι, αναίρεση»
+            if (move === 'undoBoth') {
+              const o = lastWith('u');
+              if (o) {
+                c.press(o.body.reply_markup.inline_keyboard.flat()[0].callback_data, { messageId: o.messageId });
+                await c.tick();
+              }
+            }
+            const key = move === 'undoBoth' ? 'y' : want;
+            const b = lastWith(key);
+            if (b) {
+              const data = b.body.reply_markup.inline_keyboard.flat().find((k) => UDATA.exec(k.callback_data)?.[2] === key).callback_data;
+              c.press(data, { messageId: b.messageId });
+            }
+          } else if (move === 'undoWord') c.text('αναίρεση');
+          else if (move === 'undoFault') ledger.faults.undo.push(pick(['before', 'after']));
+          else if (move === 'yes') c.text('ναι');
           else if (move === 'voiceyes') {
             tg.recognize = heardAs('ναι', 'yes');
             c.voice();
@@ -1224,6 +1286,7 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
       store.failWhen.length = 0;
       ledger.faults.record.length = 0;
       ledger.faults.close.length = 0;
+      ledger.faults.undo.length = 0;
       tg.editFails.length = 0;
       for (let i = 0; i < 25; i++) {
         await c.pass((at += 61 * SEC));
@@ -1242,8 +1305,14 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
         }
         if (vc.execution.state === 'refused') seen.refused++;
         else seen.paid++;
+        // (EXEC-2) taken back at most once, and the record says so only when the ledger does
+        expect({ where, undone: paid.filter((x) => x.undone).length <= 1 }).toEqual({ where, undone: true });
+        if (vc.execution.state === 'undone') {
+          seen.undone++;
+          expect({ where, ledgerUndone: paid.length === 1 && paid[0].undone === true }).toEqual({ where, ledgerUndone: true });
+        }
         expect({ where, switchOn: switchAt.get(vc.dialogueId) }).toEqual({ where, switchOn: true });
-        expect({ where, state: ['recorded', 'already', 'refused'].includes(vc.execution.state) }).toEqual({ where, state: true });
+        expect({ where, state: ['recorded', 'already', 'refused', 'undone'].includes(vc.execution.state) }).toEqual({ where, state: true });
         if (vc.execution.state === 'refused') expect({ where, refusedPaid: paid.length }).toEqual({ where, refusedPaid: 0 });
         else expect({ where, receipt: paid.length }).toEqual({ where, receipt: 1 });
         expect({ where, told: vc.execution.told }).toEqual({ where, told: 'yes' });
@@ -1257,6 +1326,7 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
     expect(seen.paid).toBeGreaterThan(50);
     expect(seen.refused).toBeGreaterThan(5);
     expect(seen.rehearsals).toBeGreaterThan(50);
+    expect(seen.undone).toBeGreaterThan(10);
   }, 240_000);
 });
 
@@ -1329,5 +1399,391 @@ describe('the texts are the order\'s and the order\'s only', () => {
     expect(VS.unknownText({ label: 'Λ', amountCents: 35000, term: 2026120100 })).toBe(
       `Δεν επιβεβαιώθηκε αν καταχωρήθηκε η καταβολή: Λ, ${eur('350,00')}, Δεκέμβριος 2026. Ελέγξτε τα Ενοίκια του μήνα.`
     );
+  });
+});
+
+// ── EXEC-2: THE UNDO, through the scanner, the dialogue and the engine ─────────────
+const UNDO_Q = ({ label = 'ΘΗΤΑ ΩΜΕΓΑΣ · Δ1', amount = '350,00', method = 'μεταφορά', after }) =>
+  ['Να αναιρεθεί η καταβολή;', label, `${eur(amount)} · Δεκέμβριος 2026 · ${method} · 22/12/2026`, after].join('\n');
+const UNDONE = ({ label = 'ΘΗΤΑ ΩΜΕΓΑΣ · Δ1', amount = '350,00', method = 'μεταφορά', now }) =>
+  ['↩ Αναιρέθηκε η καταβολή', label, `${eur(amount)} · Δεκέμβριος 2026 · ${method} · 22/12/2026`, now].join('\n');
+const U_OWES = (s) => `Μετά την αναίρεση: χρεωστικό υπόλοιπο ${eur(s)}`;
+const U_CREDIT = (s) => `Μετά την αναίρεση: πιστωτικό υπόλοιπο ${eur(s)}`;
+const U_ZERO = `Μετά την αναίρεση: υπόλοιπο ${eur('0,00')}`;
+const NOW_OWES = (s) => `Χρεωστικό υπόλοιπο τώρα: ${eur(s)}`;
+const U_KEPT = 'Η καταβολή έμεινε όπως ήταν.';
+const U_LATE = 'Η αναίρεση από το bot γίνεται μέσα σε 24 ώρες από την καταχώρηση. Διορθώστε την καταβολή από τα Ενοίκια.';
+const U_CHANGED = '✗ Δεν αναιρέθηκε: η καταβολή άλλαξε στα Ενοίκια. Διορθώστε την εκεί.';
+const U_ALREADY = 'Η καταβολή έχει ήδη αναιρεθεί.';
+const U_NONE = 'Δεν υπάρχει καταβολή του bot τις τελευταίες 24 ώρες.';
+const U_FAILED = '✗ Δεν αναιρέθηκε: η εφαρμογή δεν μπόρεσε να αποθηκεύσει την αλλαγή. Δοκιμάστε ξανά.';
+const UDATA = /^vu:([A-Za-z0-9_-]{8,48}):([uyn])$/;
+const undone = (dialogueId) => paidBy(dialogueId).filter((r) => r.undone).length;
+/** The bot's message (by id) as the chat shows it: its text and its buttons' labels and keys. */
+const shown = (id) => {
+  const m = tg.messages.get(id);
+  return { text: m.text, buttons: m.buttons && m.buttons.flat().map((b) => [b.text, UDATA.exec(b.callback_data)?.[2] ?? b.callback_data]) };
+};
+/** The last message of the bot that carries the undo's buttons. */
+const lastUndo = () => {
+  const call = tg.calls.filter((x) => x.messageId && x.body.reply_markup?.inline_keyboard.flat().some((b) => UDATA.test(b.callback_data))).at(-1);
+  const [b] = call.body.reply_markup.inline_keyboard.flat();
+  return { id: call.messageId, nonce: UDATA.exec(b.callback_data)[1] };
+};
+async function recorded(c, { typed = false } = {}) {
+  const conf = (await c.say(COMMAND)).find((x) => x.method === 'sendMessage');
+  if (typed) await c.say('ναι');
+  else await tapLabel(c, 'Ναι');
+  const outcome = typed ? tg.calls.filter((x) => x.method === 'sendMessage' && x.messageId).at(-1).messageId : conf.messageId;
+  expect(record().voiceCommand.execution).toMatchObject({ state: 'recorded', told: 'yes', outcomeMessageId: outcome });
+  return { outcome, nonce: record().voiceCommand.nonce, dialogueId: record().voiceCommand.dialogueId };
+}
+
+describe('EXEC-2 must-hold 1, 3: «Αναίρεση» → the question → «Ναι, αναίρεση»: taken back, told', () => {
+  it('the press: the question (a new message, two buttons), then the question becomes the outcome and «Αναίρεση» goes', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    expect(shown(outcome).buttons).toEqual([['Αναίρεση', 'u']]);
+    let calls = await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', UNDO_Q({ after: U_OWES('350,00') })]]);
+    const q = lastUndo();
+    expect(shown(q.id)).toEqual({ text: UNDO_Q({ after: U_OWES('350,00') }), buttons: [['Ναι, αναίρεση', 'y'], ['Όχι', 'n']] });
+    calls = await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(said(calls)).toEqual([
+      ['answerCallbackQuery', null],
+      ['editMessageText', UNDONE({ now: NOW_OWES('350,00') })],
+      ['editMessageReplyMarkup', outcome]
+    ]);
+    expect(shown(q.id)).toEqual({ text: UNDONE({ now: NOW_OWES('350,00') }), buttons: null });
+    expect(shown(outcome).buttons).toBeNull();
+    expect(undone(dialogueId)).toBe(1);
+    expect(record().voiceCommand.execution).toMatchObject({ state: 'undone', undoActId: 'q3', undoMessageId: q.id, told: 'yes' });
+  });
+
+  it.each([
+    ['owes', 50000, U_OWES('500,00')],
+    ['zero', 0, U_ZERO],
+    ['a credit', -10000, U_CREDIT('100,00')]
+  ])('the question\'s last line: after the undo the month %s', async (_n, owed, after) => {
+    tenantOf('p6').owedCents = owed;
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    expect(sent(await c.tap(`vu:${nonce}:u`, { messageId: outcome }))).toEqual([UNDO_Q({ after })]);
+  });
+
+  it('«Όχι»: «Η καταβολή έμεινε όπως ήταν.», the question\'s buttons go, «Αναίρεση» stays; nothing written', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    const calls = await c.tap(`vu:${q.nonce}:n`, { messageId: q.id });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_KEPT], ['editMessageReplyMarkup', q.id]]);
+    expect(shown(outcome).buttons).toEqual([['Αναίρεση', 'u']]);
+    expect(undone(dialogueId)).toBe(0);
+    expect(ledger.calls).not.toContain('undo');
+    expect(record().voiceCommand.execution.state).toBe('recorded');
+  });
+
+  it('a typed «ναι» recorded it: the NEW message carries «Αναίρεση» and loses it after the undo', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c, { typed: true });
+    expect(shown(outcome).buttons).toEqual([['Αναίρεση', 'u']]);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(shown(outcome).buttons).toBeNull();
+    expect(shown(q.id).text).toBe(UNDONE({ now: NOW_OWES('350,00') }));
+  });
+
+  it('the switch turned off since: «Αναίρεση» still takes it back', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    setSwitch(false);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(undone(dialogueId)).toBe(1);
+  });
+});
+
+describe('EXEC-2 must-hold 3: the refusals, each with its sentence; nothing written', () => {
+  it('24 hours after the payment: at «Αναίρεση» and at «Ναι, αναίρεση»; «Αναίρεση» goes', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    paidBy(dialogueId)[0].at -= DAY;
+    let calls = await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_LATE], ['editMessageReplyMarkup', q.id], ['editMessageReplyMarkup', outcome]]);
+    expect(undone(dialogueId)).toBe(0);
+    resetTelegram();
+    tg.messages.set(outcome, { text: 'x', buttons: [[{ text: 'Αναίρεση', callback_data: `vu:${nonce}:u` }]] });
+    calls = await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_LATE], ['editMessageReplyMarkup', outcome]]);
+    expect(record().voiceCommand.execution.state).toBe('recorded');
+  });
+
+  it('the payment changed in Rents: «✗ Δεν αναιρέθηκε: η καταβολή άλλαξε…»; at the yes the question\'s buttons go, «Αναίρεση» stays', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    ledger.changed.push(dialogueId);
+    const calls = await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_CHANGED], ['editMessageReplyMarkup', q.id]]);
+    expect(shown(outcome).buttons).toEqual([['Αναίρεση', 'u']]);
+    expect(sent(await c.tap(`vu:${nonce}:u`, { messageId: outcome }))).toEqual([U_CHANGED]);
+    expect(undone(dialogueId)).toBe(0);
+  });
+
+  it('already taken back: «Η καταβολή έχει ήδη αναιρεθεί.», «Αναίρεση» goes', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    tg.messages.get(outcome).buttons = [[{ text: 'Αναίρεση', callback_data: `vu:${nonce}:u` }]];
+    const calls = await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_ALREADY], ['editMessageReplyMarkup', outcome]]);
+    expect(ledger.calls.filter((x) => x === 'undo')).toHaveLength(1);
+  });
+
+  it('«αναίρεση» with no bot payment in the last 24 hours: «Δεν υπάρχει καταβολή του bot τις τελευταίες 24 ώρες.»', async () => {
+    const c = chat();
+    expect(sent(await c.say('αναίρεση'))).toEqual([U_NONE]);
+    await recorded(c);
+    jest.setSystemTime(T0 + DAY + MIN);
+    expect(sent(await c.say('Αναίρεση'))).toEqual([U_NONE]);
+    expect(ledger.calls).not.toContain('undo');
+  });
+
+  it('the write could not be made: «✗ Δεν αναιρέθηκε: η εφαρμογή δεν μπόρεσε…», the question\'s buttons STAY; the next press takes it back', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    ledger.faults.undo.push('before');
+    const calls = await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['sendMessage', U_FAILED]]);
+    expect(shown(q.id).buttons).toEqual([['Ναι, αναίρεση', 'y'], ['Όχι', 'n']]);
+    expect(undone(dialogueId)).toBe(0);
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(undone(dialogueId)).toBe(1);
+    expect(shown(q.id).text).toBe(UNDONE({ now: NOW_OWES('350,00') }));
+  });
+});
+
+describe('EXEC-2 (R2): the question is ONE decision, stored on the command', () => {
+  it('«Όχι», then the old «Ναι, αναίρεση» (a second device, a late answer): refused, nothing written; a new question still undoes', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:n`, { messageId: q.id });
+    // the same button's data sent again
+    let calls = await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(answers(calls)).toEqual([REFUSED]);
+    expect(calls.filter((x) => x.method === 'sendMessage')).toEqual([]);
+    expect(ledger.calls).not.toContain('undo');
+    expect(undone(dialogueId)).toBe(0);
+    expect(answers(await c.tap(`vu:${q.nonce}:n`, { messageId: q.id }))).toEqual([REFUSED]);
+    // a restart: the stored decision still decides
+    VS._clearAll();
+    expect(answers(await c.tap(`vu:${q.nonce}:y`, { messageId: q.id }))).toEqual([REFUSED]);
+    expect(undone(dialogueId)).toBe(0);
+    // «Αναίρεση» again: a new question, a new nonce, and its yes takes it back
+    calls = await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q2 = lastUndo();
+    expect(q2.nonce).not.toBe(q.nonce);
+    await c.tap(`vu:${q2.nonce}:y`, { messageId: q2.id });
+    expect(undone(dialogueId)).toBe(1);
+    expect(shown(q2.id).text).toBe(UNDONE({ now: NOW_OWES('350,00') }));
+  });
+
+  it('«Αναίρεση» pressed again, or «αναίρεση» typed, while the question waits: no second question, no new text', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    const again = await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    expect(said(again)).toEqual([['answerCallbackQuery', null]]);
+    expect(said(await c.say('αναίρεση'))).toEqual([]);
+    expect(record().voiceCommand.execution.undoQuestion).toMatchObject({ nonce: q.nonce, state: 'open', messageId: q.id });
+    // the open question answers
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(undone(record().voiceCommand.dialogueId)).toBe(1);
+  });
+
+  it('a question Telegram did not take is no question: «Αναίρεση» asks again', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    tg.failSend = 1;
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    expect(record().voiceCommand.execution.undoQuestion).toBeUndefined();
+    expect(sent(await c.tap(`vu:${nonce}:u`, { messageId: outcome }))).toEqual([UNDO_Q({ after: U_OWES('350,00') })]);
+  });
+});
+
+describe('EXEC-2 must-hold 4: replays — one removal, the outcome told', () => {
+  it('the same press delivered again: the outcome again (not modified), one undo', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    const uid = c.st.nextId;
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id, id: 'q-same' });
+    c.replayFrom(uid);
+    const calls = (await c.tick()).calls;
+    // the outcome told again: the edit is «not modified», «Αναίρεση» is taken off again (harmless)
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['editMessageReplyMarkup', outcome]]);
+    expect(calls.filter((x) => x.method === 'editMessageText')).toHaveLength(1);
+    expect(ledger.calls.filter((x) => x === 'undo')).toHaveLength(1);
+    expect(shown(q.id).text).toBe(UNDONE({ now: NOW_OWES('350,00') }));
+  });
+
+  it('a second press (another id): «Η καταβολή έχει ήδη αναιρεθεί.», nothing more written', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(sent(await c.tap(`vu:${q.nonce}:y`, { messageId: q.id }))).toEqual([U_ALREADY]);
+    expect(undone(dialogueId)).toBe(1);
+    expect(ledger.calls.filter((x) => x === 'undo')).toHaveLength(1);
+  });
+
+  it('the ledger\'s write landed and its answer was lost: «could not», then the next press tells «↩ Αναιρέθηκε» (the first time it could be told)', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    ledger.faults.undo.push('after');
+    expect(sent(await c.tap(`vu:${q.nonce}:y`, { messageId: q.id }))).toEqual([U_FAILED]);
+    expect(undone(dialogueId)).toBe(1);
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(shown(q.id).text).toBe(UNDONE({ now: NOW_OWES('350,00') }));
+    expect(undone(dialogueId)).toBe(1);
+    expect(record().voiceCommand.execution.state).toBe('undone');
+  });
+
+  it('a restart between the write and the answer (the record\'s write fails): the update is retried, the outcome told once, one undo', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    store.failWhen.push({ when: (qq, u) => u?.$set?.['voiceCommand.execution.state'] === 'undone', times: 1 });
+    c.press(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect((await c.tick()).r.errors).toBe(1);
+    VS._clearAll();
+    expect(undone(dialogueId)).toBe(1);
+    expect(record().voiceCommand.execution.state).toBe('recorded');
+    // the update comes again
+    const calls = (await c.tick()).calls;
+    expect(said(calls)).toEqual([['answerCallbackQuery', null], ['editMessageText', UNDONE({ now: NOW_OWES('350,00') })], ['editMessageReplyMarkup', outcome]]);
+    expect(record().voiceCommand.execution.state).toBe('undone');
+    expect(ledger.calls.filter((x) => x === 'undo')).toHaveLength(2);
+    expect(undone(dialogueId)).toBe(1);
+  });
+});
+
+describe('EXEC-2 must-hold 5, 7: «αναίρεση» typed; a payment recorded before this order', () => {
+  it('the most recent bot payment of the last 24 hours; with two, the most recent; then the one before it', async () => {
+    const c = chat();
+    const first = await recorded(c);
+    jest.setSystemTime(T0 + MIN);
+    await c.say('ενοίκιο Κάππα 200 Δεκέμβριος επιταγή');
+    await tapLabel(c, 'Ναι');
+    const second = record().voiceCommand.dialogueId;
+    let calls = await c.say('αναίρεση');
+    expect(sent(calls)).toEqual([UNDO_Q({ label: 'ΚΑΠΠΑ ΜΑΡΙΑ · Δ2', amount: '200,00', method: 'επιταγή', after: U_OWES('350,00') })]);
+    let q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(undone(second)).toBe(1);
+    calls = await c.say('ΑΝΑΙΡΕΣΗ.');
+    expect(sent(calls)).toEqual([UNDO_Q({ after: U_OWES('350,00') })]);
+    q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    expect(undone(first.dialogueId)).toBe(1);
+    expect(sent(await c.say('αναίρεση'))).toEqual([U_NONE]);
+  });
+
+  it('beside an open dialogue: answered, the dialogue and its buttons stay as they were', async () => {
+    const c = chat();
+    await recorded(c);
+    await c.say('ενοίκιο Κάππα 200 Δεκέμβριος επιταγή');
+    const conf = lastButtons();
+    const pending = structuredClone(record());
+    expect(sent(await c.say('αναίρεση'))[0]).toMatch(/^Να αναιρεθεί η καταβολή;/);
+    expect(record()).toEqual(pending);
+    expect(tg.messages.get(conf.id).buttons).not.toBeNull();
+  });
+
+  it('(R1) a payment recorded before this order (its receipt not named): «αναίρεση» → «η καταβολή άλλαξε», nothing written', async () => {
+    const c = chat();
+    const { outcome, dialogueId } = await recorded(c);
+    // as the released code left it: no «Αναίρεση» on the message, no message noted, the receipt not named
+    tg.messages.get(outcome).buttons = null;
+    delete store.rows.find((r) => r.voiceCommand?.dialogueId === dialogueId).voiceCommand.execution.outcomeMessageId;
+    delete paidBy(dialogueId)[0].named;
+    expect(sent(await c.say('αναίρεση'))).toEqual([U_CHANGED]);
+    expect(ledger.calls).not.toContain('undo');
+    expect(undone(dialogueId)).toBe(0);
+  });
+
+  it('the commands list: «undone»', async () => {
+    const c = chat();
+    const { outcome, nonce } = await recorded(c);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    await c.tap(`vu:${q.nonce}:y`, { messageId: q.id });
+    let body;
+    await inboxManager.listVoiceSamples({ realm: { _id: 'org-b' } }, { json: (b) => (body = b) });
+    expect(body.items[0].executionState).toBe('undone');
+    expect(JSON.stringify(body)).not.toMatch(/undoActId|undoMessageId|outcomeMessageId|figures/);
+  });
+});
+
+describe('EXEC-2 must-hold 6: WHO — the command\'s sender, in the command\'s chat', () => {
+  it('another person\'s press on «Αναίρεση» or on «Ναι, αναίρεση»: refused as the act refuses, the buttons stay, nothing written', async () => {
+    const c = chat();
+    const { outcome, nonce, dialogueId } = await recorded(c);
+    expect(answers(await c.tap(`vu:${nonce}:u`, { messageId: outcome, from: OTHER }))).toEqual([REFUSED]);
+    expect(answers(await c.tap(`vu:${nonce}:u`, { messageId: outcome, from: null }))).toEqual([REFUSED]);
+    expect(shown(outcome).buttons).toEqual([['Αναίρεση', 'u']]);
+    await c.tap(`vu:${nonce}:u`, { messageId: outcome });
+    const q = lastUndo();
+    expect(answers(await c.tap(`vu:${q.nonce}:y`, { messageId: q.id, from: OTHER }))).toEqual([REFUSED]);
+    expect(shown(q.id).buttons).toEqual([['Ναι, αναίρεση', 'y'], ['Όχι', 'n']]);
+    expect(undone(dialogueId)).toBe(0);
+    expect(ledger.calls).not.toContain('undo');
+  });
+
+  it('another person\'s «αναίρεση»: none of his; another chat: not answered by the scanner', async () => {
+    const c = chat();
+    const { dialogueId } = await recorded(c);
+    expect(sent(await c.say('αναίρεση', OTHER))).toEqual([U_NONE]);
+    expect(sent(await c.say('αναίρεση', null))).toEqual([U_NONE]);
+    // the admin chat changed: the old chat's command is not this chat's
+    c.st.realm.adminChatId = '778';
+    tg.updates.push({ update_id: c.st.nextId++, message: { message_id: tg.seq++, date: Math.floor(Date.now() / 1000), chat: { id: 778 }, from: { id: SENDER }, text: 'αναίρεση' } });
+    expect(sent((await c.tick()).calls)).toEqual([U_NONE]);
+    expect(undone(dialogueId)).toBe(0);
+  });
+
+  it('an unknown nonce: refused, its buttons go', async () => {
+    const c = chat();
+    await recorded(c);
+    const calls = await c.tap('vu:nonce-unknown:u', { messageId: 999 });
+    expect(answers(calls)).toEqual([REFUSED]);
+    expect(ledger.calls).not.toContain('previewUndo');
+  });
+});
+
+describe('EXEC-2: the texts are the order\'s', () => {
+  it('voicesession holds every sentence of the undo character for character', () => {
+    const src = fs.readFileSync(path.join(HERE, '../managers/voicesession.ts'), 'utf8');
+    for (const t of [U_KEPT, U_LATE, U_CHANGED, U_ALREADY, U_NONE, U_FAILED, 'Να αναιρεθεί η καταβολή;', '↩ Αναιρέθηκε η καταβολή', "'Αναίρεση'", "'Ναι, αναίρεση'"]) {
+      expect({ t, found: src.includes(t) }).toEqual({ t, found: true });
+    }
   });
 });

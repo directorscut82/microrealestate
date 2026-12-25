@@ -53,7 +53,16 @@ import {
   withoutMethods,
   whoPaidQuestion,
   whoPaidText,
-  MonthRentRow
+  MonthRentRow,
+  isUndoWord,
+  undoQuestionText,
+  UNDO_ALREADY,
+  UNDO_BUTTONS,
+  UNDO_CHANGED,
+  UNDO_FAILED,
+  UNDO_KEPT,
+  UNDO_NONE,
+  UNDO_TOO_LATE
 } from '../managers/voicesession.js';
 import type { RecognizeMode, RecognizeResult } from '../managers/voiceasrclient.js';
 import { randomBytes } from 'crypto';
@@ -127,18 +136,55 @@ export interface VoiceHandlerDeps {
   tell?: (again?: { realmId: string; dialogueId: string }) => Promise<void>;
   /**
    * (EXEC-1b-B1b) The EXECUTE command, no longer pending (claimed or settled), whose buttons
-   * carry `nonce`, or that the act `actId` claimed.
+   * carry `nonce`, or that the act `actId` claimed, or (EXEC-2) whose undo's question carries
+   * `undoNonce`.
    */
   executedCommand?: (
     realmId: string,
-    by: { nonce: string } | { actId: string | number }
-  ) => Promise<{ dialogueId: string; nonce: string; senderId?: number } | null>;
+    by: { nonce: string } | { actId: string | number } | { undoNonce: string }
+  ) => Promise<{ dialogueId: string; nonce: string; senderId?: number; chatId?: string } | null>;
   /**
    * (WHOPAID) The month's rent rows as the Rents list computes them, for «ποιοι πλήρωσαν;»: a
    * reader, nothing else. Absent: the question is not answered (the message is what it is today).
    */
   rentsOfMonth?: (realmId: string, year: number, month: number) => Promise<MonthRentRow[]>;
+  /**
+   * (EXEC-2) The question before taking back a payment the bot recorded (botexecution.ts
+   * `previewUndo`): the command whose buttons carry `nonce`, or the sender's most recent bot
+   * payment of the last 24 hours in that chat (the typed «αναίρεση»). A reader.
+   */
+  previewUndo?: (realmId: string, by: { nonce: string } | { senderId: number; chatId: string }, now: Date) => Promise<UndoLook>;
+  /**
+   * (EXEC-2) An act on that question, one decision stored on the command (botexecution.ts `undo`):
+   * `q` the question delivered, `n` «Όχι», `y` «Ναι, αναίρεση» (the ledger's undo, the record follows).
+   */
+  undoPayment?: (
+    realmId: string,
+    act: { key: 'q' | 'y' | 'n'; undoNonce: string; nonce?: string; actId?: string; messageId?: number },
+    now: Date
+  ) => Promise<UndoDone>;
 }
+
+/** What `previewUndo` answers (botexecution.ts `UndoLook`). */
+export type UndoLook = {
+  state: 'ask' | 'open' | 'refused' | 'gone';
+  code?: 'expired' | 'changed' | 'already' | 'none';
+  nonce?: string;
+  undoNonce?: string;
+  label?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  figures?: any;
+  afterCents?: number;
+  outcomeMessageId?: number;
+};
+/** What `undoPayment` answers (botexecution.ts `UndoAnswer`). */
+export type UndoDone = {
+  state: 'undone' | 'already' | 'failed' | 'refused' | 'gone' | 'asked' | 'open' | 'kept' | 'closed';
+  code?: 'expired' | 'changed';
+  again?: boolean;
+  dialogueId?: string;
+  outcomeMessageId?: number;
+};
 
 interface Msg {
   message_id: number;
@@ -223,6 +269,16 @@ export async function handleVoiceCommand(
   if (asked) {
     const rows = await deps.rentsOfMonth!(realm.realmId, asked.year, asked.month);
     await deps.sendReply(realm.botToken, msg.chat.id, whoPaidText(rows, asked.year, asked.month));
+    return true;
+  }
+  // (EXEC-2) «αναίρεση»: the sender's most recent bot payment of the last 24 hours, asked about
+  // BESIDE the dialogue (whose record and buttons stay as they were), whatever the switch says
+  if (!fileId && deps.previewUndo && deps.undoPayment && isUndoWord(text)) {
+    const look: UndoLook =
+      sender == null
+        ? { state: 'refused', code: 'none' }
+        : await deps.previewUndo(realm.realmId, { senderId: sender, chatId: String(msg.chat.id) }, deps.now());
+    await tellUndoLook(realm, msg.chat.id, look.state === 'gone' ? { state: 'refused', code: 'none' } : look, deps);
     return true;
   }
   let existing = activeSession(realm.realmId, now);
@@ -651,6 +707,9 @@ async function handlePress(
   p: Press,
   deps: VoiceHandlerDeps
 ): Promise<boolean> {
+  // (EXEC-2) the buttons of a payment's undo
+  const u = /^vu:([A-Za-z0-9_-]{8,48}):([uyn])$/.exec(p.data || '');
+  if (u) return handleUndoPress(realm, p, u[1], u[2] as 'u' | 'y' | 'n', deps);
   const at = deps.now().getTime();
   const m = /^vc:([A-Za-z0-9_-]{8,48}):([ynpamhtcq])$/.exec(p.data || '');
   const msg = p.message;
@@ -802,5 +861,114 @@ async function act(
       return true;
     default:
       return null;
+  }
+}
+
+/**
+ * (EXEC-2) A press on «Αναίρεση» (`u`, its nonce the command's, on the message that told the
+ * payment) or on the question's «Ναι, αναίρεση» (`y`) / «Όχι» (`n`) (their nonce the question's).
+ * WHO: the command's sender in the command's chat, as the confirming act (another sender's press
+ * is refused and the buttons stay). The question is ONE decision stored on the command: a press
+ * on a question answered already is refused as a press on a message no longer active. Whatever
+ * the switch says now: an undo only takes back.
+ */
+async function handleUndoPress(
+  realm: { realmId: string; botToken: string },
+  p: Press,
+  nonce: string,
+  key: 'u' | 'y' | 'n',
+  deps: VoiceHandlerDeps
+): Promise<boolean> {
+  const msg = p.message;
+  if (!msg || !deps.previewUndo || !deps.undoPayment || !deps.executedCommand) return refusePress(realm, p, deps);
+  const cmd = await deps.executedCommand(realm.realmId, key === 'u' ? { nonce } : { undoNonce: nonce });
+  if (!cmd) return refusePress(realm, p, deps);
+  if (!(p.from?.id != null && p.from.id === cmd.senderId)) return refusePress(realm, p, deps, true);
+  if (cmd.chatId != null && cmd.chatId !== String(msg.chat.id)) return refusePress(realm, p, deps);
+  const now = deps.now();
+  const chat = msg.chat.id;
+  if (key === 'u') {
+    const look = await deps.previewUndo(realm.realmId, { nonce }, now);
+    if (look.state === 'gone') return refusePress(realm, p, deps);
+    await deps.answerPress?.(realm.botToken, p.id);
+    await tellUndoLook(realm, chat, { outcomeMessageId: msg.message_id, ...look }, deps);
+    return true;
+  }
+  const question = msg.message_id;
+  if (key === 'n') {
+    const kept = await deps.undoPayment(realm.realmId, { key: 'n', undoNonce: nonce }, now);
+    if (kept.state !== 'kept') return refusePress(realm, p, deps);
+    await deps.answerPress?.(realm.botToken, p.id);
+    await deps.sendReply(realm.botToken, chat, UNDO_KEPT);
+    await deps.removeButtons?.(realm.botToken, chat, question);
+    return true;
+  }
+  const done = await deps.undoPayment(realm.realmId, { key: 'y', undoNonce: nonce, actId: p.id, messageId: question }, now);
+  if (done.state === 'gone' || done.state === 'closed') return refusePress(realm, p, deps);
+  await deps.answerPress?.(realm.botToken, p.id);
+  switch (done.state) {
+    case 'undone':
+      // TELL turns the question into the outcome and takes «Αναίρεση» off the payment's message
+      try {
+        await deps.tell?.();
+        if (done.again && done.dialogueId) await deps.tell?.({ realmId: realm.realmId, dialogueId: done.dialogueId });
+      } catch {
+        // the record says what is left to tell: TELL on the next pass
+      }
+      return true;
+    case 'failed':
+      // the question's buttons stay: he presses again
+      await deps.sendReply(realm.botToken, chat, UNDO_FAILED);
+      return true;
+    case 'already':
+      await deps.sendReply(realm.botToken, chat, UNDO_ALREADY);
+      await deps.removeButtons?.(realm.botToken, chat, question);
+      await removeUndoButton(realm, chat, done.outcomeMessageId, question, deps);
+      return true;
+    default:
+      await deps.sendReply(realm.botToken, chat, done.code === 'expired' ? UNDO_TOO_LATE : UNDO_CHANGED);
+      await deps.removeButtons?.(realm.botToken, chat, question);
+      if (done.code === 'expired') await removeUndoButton(realm, chat, done.outcomeMessageId, question, deps);
+      return true;
+  }
+}
+
+/**
+ * The answer to «Αναίρεση» or to the typed word: the question with its two buttons (stored as the
+ * command's one question once Telegram accepted it), nothing new while a question of the command
+ * waits for its answer (that message is the one to answer), or a refusal.
+ */
+async function tellUndoLook(
+  realm: { realmId: string; botToken: string },
+  chat: string | number,
+  look: UndoLook,
+  deps: VoiceHandlerDeps
+): Promise<void> {
+  if (look.state === 'open') return;
+  if (look.state === 'ask' && look.nonce && look.undoNonce) {
+    const buttons = UNDO_BUTTONS.map(([text, key]) => ({ text, data: `vu:${look.undoNonce}:${key}` }));
+    const sent = await deps.sendReply(realm.botToken, chat, undoQuestionText({ label: look.label, figures: look.figures, afterCents: look.afterCents ?? 0 }), buttons);
+    if (sent == null) return;
+    const stored = await deps.undoPayment!(realm.realmId, { key: 'q', undoNonce: look.undoNonce, nonce: look.nonce, messageId: sent }, deps.now());
+    // another question of the command came first: this one is none, its buttons go
+    if (stored.state !== 'asked') await deps.removeButtons?.(realm.botToken, chat, sent);
+    return;
+  }
+  const say =
+    look.code === 'already' ? UNDO_ALREADY : look.code === 'expired' ? UNDO_TOO_LATE : look.code === 'changed' ? UNDO_CHANGED : UNDO_NONE;
+  await deps.sendReply(realm.botToken, chat, say);
+  if (look.code === 'already' || look.code === 'expired') await removeUndoButton(realm, chat, look.outcomeMessageId, undefined, deps);
+}
+
+/** «Αναίρεση» off the message that told the payment, when it is known (a payment told before EXEC-2 has none). */
+async function removeUndoButton(
+  realm: { realmId: string; botToken: string },
+  chat: string | number,
+  outcomeMessageId: number | undefined,
+  already: number | undefined,
+  deps: VoiceHandlerDeps
+): Promise<void> {
+  if (typeof outcomeMessageId === 'number' && outcomeMessageId !== already) {
+    await deps.removeButtons?.(realm.botToken, chat, outcomeMessageId);
   }
 }

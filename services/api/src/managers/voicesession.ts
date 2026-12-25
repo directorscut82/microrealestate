@@ -1037,7 +1037,7 @@ export function outcomeText(record: any): string {
   const q: Partial<Quote> = vc.quote || {};
   const ex = vc.execution || {};
   const f = ex.figures || q;
-  const paid = `${euro((Number(f.amountCents) || 0) / 100)} · ${monthYear(f.term as number)} · ${methodLabel(f.type)} · ${f.date ?? ''}`;
+  const paid = paidLine(f);
   switch (ex.state) {
     case 'recorded': {
       const after = Number(f.afterCents) || 0;
@@ -1054,6 +1054,8 @@ export function outcomeText(record: any): string {
     }
     case 'already':
       return ['✓ Η καταβολή αυτή έχει ήδη καταχωρηθεί.', q.label ?? '', paid].join('\n');
+    case 'undone':
+      return ['↩ Αναιρέθηκε η καταβολή', q.label ?? '', paid, balanceText(Number(ex.undoAfterCents) || 0, false)].join('\n');
     case 'refused':
       if (ex.code === 'changed') {
         return '✗ Δεν καταχωρήθηκε: τα στοιχεία άλλαξαν από την επιβεβαίωση. Στείλτε ξανά την εντολή.';
@@ -1066,6 +1068,55 @@ export function outcomeText(record: any): string {
     default:
       return unknownText(q);
   }
+}
+
+/** «350,00 € · Δεκέμβριος 2026 · μεταφορά · 25/12/2026»: a payment the bot recorded, from its figures. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function paidLine(f: any): string {
+  return `${euro((Number(f?.amountCents) || 0) / 100)} · ${monthYear(f?.term as number)} · ${methodLabel(f?.type)} · ${f?.date ?? ''}`;
+}
+
+// ── (EXEC-2) THE UNDO of a payment the bot recorded: the button, the question, the answers ──
+export const UNDO_BUTTON = 'Αναίρεση';
+/** The question's buttons and the key each press carries (`vu:<nonce>:<key>`; «Αναίρεση» is `u`). */
+export const UNDO_BUTTONS = [
+  ['Ναι, αναίρεση', 'y'],
+  ['Όχι', 'n']
+] as const;
+export const UNDO_KEPT = 'Η καταβολή έμεινε όπως ήταν.';
+export const UNDO_TOO_LATE =
+  'Η αναίρεση από το bot γίνεται μέσα σε 24 ώρες από την καταχώρηση. Διορθώστε την καταβολή από τα Ενοίκια.';
+export const UNDO_CHANGED = '✗ Δεν αναιρέθηκε: η καταβολή άλλαξε στα Ενοίκια. Διορθώστε την εκεί.';
+export const UNDO_ALREADY = 'Η καταβολή έχει ήδη αναιρεθεί.';
+export const UNDO_NONE = 'Δεν υπάρχει καταβολή του bot τις τελευταίες 24 ώρες.';
+export const UNDO_FAILED =
+  '✗ Δεν αναιρέθηκε: η εφαρμογή δεν μπόρεσε να αποθηκεύσει την αλλαγή. Δοκιμάστε ξανά.';
+
+/** The word «αναίρεση» alone (any case and accents, a final stop allowed). */
+export function isUndoWord(text: string): boolean {
+  const plain = String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[.!·]+$/, '');
+  return plain === 'αναιρεση';
+}
+
+/** The question before an undo: the payment as it was told, and the balance its month is left with. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function undoQuestionText(look: { label?: string; figures?: any; afterCents: number }): string {
+  const c = Number(look.afterCents) || 0;
+  return [
+    'Να αναιρεθεί η καταβολή;',
+    look.label ?? '',
+    paidLine(look.figures || {}),
+    c < 0
+      ? `Μετά την αναίρεση: χρεωστικό υπόλοιπο ${euro(-c / 100)}`
+      : c > 0
+        ? `Μετά την αναίρεση: πιστωτικό υπόλοιπο ${euro(c / 100)}`
+        : `Μετά την αναίρεση: υπόλοιπο ${euro(0)}`
+  ].join('\n');
 }
 
 /** (T9) An act whose outcome is not known: in the chat and in the bell. */

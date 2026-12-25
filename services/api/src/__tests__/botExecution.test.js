@@ -1601,6 +1601,8 @@ describe('E6 — nothing reaches the engine', () => {
     expect(importers).toEqual([
       '__tests__/botExecution.test.js',
       '__tests__/botExecutionReaders.test.js',
+      // (EXEC-2) the undo's door and engine, run together
+      '__tests__/botUndo.test.js',
       'jobs/telegramInboxScanner.ts'
     ]);
   });

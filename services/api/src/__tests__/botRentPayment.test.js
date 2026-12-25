@@ -1213,6 +1213,8 @@ describe('B4 — RECORD writes the quote, once, or nothing', () => {
     const pushed = writes[0].update.$push.botReceipts;
     expect(pushed).toEqual({
       dialogueId: 'dlg-ΑΛΦΑ',
+      // (EXEC-2) its payment names the dialogue
+      named: true,
       term: CURRENT,
       amountCents: 35000,
       type: 'transfer',
@@ -1230,7 +1232,7 @@ describe('B4 — RECORD writes the quote, once, or nothing', () => {
     expect(TENANTS[TID].__v).toBe(4);
     const m = storedMonth();
     expect(m.payments).toEqual([
-      expect.objectContaining({ amount: 350, date: TODAY, type: 'transfer', reference: 'Telegram', description: '', allocation: [{ category: 'rent', lineKey: 'preTax:0', amount: 350 }] })
+      expect.objectContaining({ amount: 350, date: TODAY, type: 'transfer', reference: 'Telegram', description: '', allocation: [{ category: 'rent', lineKey: 'preTax:0', amount: 350 }], dialogueId: 'dlg-ΑΛΦΑ' })
     ]);
     expect(m.total.payment - m.total.grandTotal).toBe(-50);
   });

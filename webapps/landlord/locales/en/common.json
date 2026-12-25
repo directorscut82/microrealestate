@@ -1453,6 +1453,7 @@
   "{{count}} recorded": "{{count}} recorded",
   "{{count}} recorded_one": "1 recorded",
   "Recorded": "Recorded",
+  "Undone": "Undone",
   "Undo": "Undo",
   "Undo the recording? The bill is deleted and its charge is removed from the rents.": "Undo the recording? The bill is deleted and its charge is removed from the rents.",
   "Undo the charge? The charge is removed from the rents and the bill stays recorded.": "Undo the charge? The charge is removed from the rents and the bill stays recorded.",

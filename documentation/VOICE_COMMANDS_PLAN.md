@@ -252,6 +252,33 @@ the e-mail status), handed to the router by the scanner as `rentsOfMonth`. A voi
 for it (the recogniser's grammar is the money commands'). Tests: `botWhoPaid.test.js`, the corpus
 rows `WP-*`.
 
+### «Αναίρεση» — a recorded payment taken back from the chat, for 24 hours (BOTUNDO, EXEC-2)
+
+The «✓ Καταχωρήθηκε στα Ενοίκια …» message carries ONE button, «Αναίρεση» (`vu:<nonce>:u`); the
+typed word «αναίρεση» (any case and accents) means the sender's most recent bot payment of the last
+24 hours in that chat (an undone one is none), answered beside an open dialogue as WHOPAID is. The
+bot asks once, in a new message («Να αναιρεθεί η καταβολή;», the payment, «Μετά την αναίρεση: …»)
+with «Ναι, αναίρεση» / «Όχι». The question is ONE decision stored on the command's record
+(`execution.undoQuestion`: its own nonce, `open` → `yes` | `no` | `refused`, the message that shows
+it), stored once Telegram took it: «Όχι» closes it for good (a «Ναι, αναίρεση» after it, from a
+second device, late or repeated, is refused with «Η εντολή αυτή δεν είναι πια ενεργή.» and writes
+nothing), and while it waits «Αναίρεση» or the typed word opens no second one. The yes runs the
+engine's `undo` (botexecution.ts): the ledger's `undoBotRentPayment` (rentmanager.ts) takes the
+payment out through the payment window's own COMPUTE / COMMIT with that payment left out, in ONE
+conditional write that also marks the tenant's receipt (`undone`, `undoneAt`) and requires the
+receipt to be within its 24 hours at the moment of the write; then the command's record follows
+(`execution.state: 'undone'`, when, by which press, on which question) and TELL turns the question
+into «↩ Αναιρέθηκε η καταβολή …» and takes «Αναίρεση» off. Refusals: 24 hours from the receipt's
+`at`; the payment changed in Rents; taken back already; no bot payment of the last 24 hours; the
+write failed (the question's buttons stay). Who: the command's sender in the command's chat. The
+switch is not asked: an undo only takes back. WHICH PAYMENT: the bot's payment names its dialogue
+(`dialogueId`) and its receipt says so (`named: true`); ONLY that payment is taken back. The payment
+window's save keeps no name, so after the landlord saves that month in the window within the 24
+hours the bot refuses the undo («η καταβολή άλλαξε στα Ενοίκια») and he deletes the payment in the
+window. A receipt written before the bot named its payments (no `named`) is never taken back by
+the bot (the same refusal): figures alone cannot tell a bot payment from one the landlord entered.
+Tests: `botUndo.test.js`, the EXEC-2 part of `voiceDialogueAct.test.js`.
+
 ## The calibration dataset (`voiceCommand.decodes[]`)
 
 Every voice turn records `{mode, value, p, lr, nFrames, accept, reason, ms}` raw.

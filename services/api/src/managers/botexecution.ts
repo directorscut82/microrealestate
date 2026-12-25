@@ -24,12 +24,16 @@
  * its last read; a worker held between that read and the ledger call can still complete its
  * call, and then the tenant's closed entry, or its version, decides what that call writes.
  *
- * It reads and writes only the command's record, and calls RECORD and CLOSE. It holds no
+ * UNDO (EXEC-2): a recorded command's payment taken back, for 24 hours: `previewUndo` (the
+ * question's figures) and `undo` (the ledger's `undoBotRentPayment`, then the record follows:
+ * `undone`, to be told by TELL).
+ *
+ * It reads and writes only the command's record, and calls RECORD, CLOSE and UNDO. It holds no
  * sentence for a person and sends nothing itself.
  */
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { Collections } from '@microrealestate/common';
-import { closeBotDialogue, recordBotRentPayment } from './rentmanager.js';
+import { closeBotDialogue, previewBotUndo, recordBotRentPayment, undoBotRentPayment } from './rentmanager.js';
 
 type AnyRecord = Record<string, any>;
 
@@ -541,4 +545,222 @@ export async function tell(
     }
   }
   return out;
+}
+
+// ── UNDO (EXEC-2) ───────────────────────────────────────────────────────────────────
+
+// a recorded payment is taken back from the chat this long after its receipt
+const UNDO_MS = 24 * 60 * 60 * 1000;
+// the states of a command whose payment stands
+const RECORDED = ['recorded', 'already'];
+const Q = `${P}.undoQuestion`;
+
+export type UndoCode = 'expired' | 'changed' | 'already' | 'none';
+export type UndoLook =
+  | { state: 'gone' }
+  | { state: 'refused'; code: 'none' }
+  | ({ state: 'ask'; afterCents: number; undoNonce: string } & UndoOf)
+  | ({ state: 'open'; questionMessageId?: number } & UndoOf)
+  | ({ state: 'refused'; code: UndoCode } & UndoOf);
+type UndoOf = {
+  dialogueId: string;
+  nonce: string;
+  senderId?: number;
+  chatId?: string;
+  label: string;
+  figures: AnyRecord;
+  // the message that told the payment (its «Αναίρεση» button), when it is known
+  outcomeMessageId?: number;
+};
+export type UndoAnswer =
+  | { state: 'gone' }
+  | { state: 'asked' | 'open' | 'kept' | 'closed' }
+  | { state: 'undone'; again: boolean; dialogueId: string; outcomeMessageId?: number }
+  | { state: 'already' | 'failed'; dialogueId: string; outcomeMessageId?: number }
+  | { state: 'refused'; code: 'expired' | 'changed'; dialogueId: string; outcomeMessageId?: number };
+
+const _executedBy = async (realmId: string, by: AnyRecord): Promise<AnyRecord | null> =>
+  (await Collections.InboxItem.findOne({
+    realmId,
+    kind: KIND,
+    'voiceCommand.mode': 'execute',
+    status: 'validated',
+    ...by
+  }).lean()) as AnyRecord | null;
+
+const _outcomeOf = (ex: AnyRecord) =>
+  typeof ex?.outcomeMessageId === 'number' ? { outcomeMessageId: ex.outcomeMessageId } : {};
+
+// a question whose answer is not given yet («open»), or whose «Ναι» is being carried out («yes»)
+const _pending = (q: AnyRecord | undefined) => q?.state === 'open' || q?.state === 'yes';
+
+/**
+ * U1. The question before an undo, read only: the command whose buttons carry `nonce`, or (the
+ * typed word) the sender's most recent bot payment of the last 24 hours in that chat. `ask` with
+ * the balance its month would be left with and the nonce the question's buttons are to carry
+ * (it is the question only once `undo` `q` has stored it); `open`: a question of that command is
+ * waiting for its answer (no second one); `refused` (`already`: taken back before; `expired`,
+ * `changed`: the ledger's; `none`: no such payment of the sender); `gone`: no executed command
+ * of that nonce whose payment was recorded.
+ */
+export async function previewUndo(
+  realmId: string,
+  by: { nonce: string } | { senderId: number; chatId: string },
+  now: Date
+): Promise<UndoLook> {
+  let rec: AnyRecord | null;
+  if ('nonce' in by) {
+    if (typeof by.nonce !== 'string' || !by.nonce) return { state: 'gone' };
+    rec = await _executedBy(realmId, { 'voiceCommand.nonce': by.nonce });
+    if (!rec) return { state: 'gone' };
+  } else {
+    if (typeof by.senderId !== 'number' || typeof by.chatId !== 'string') return { state: 'refused', code: 'none' };
+    [rec] = (await Collections.InboxItem.find({
+      realmId,
+      kind: KIND,
+      'voiceCommand.mode': 'execute',
+      status: 'validated',
+      [`${P}.state`]: { $in: RECORDED },
+      'voiceCommand.senderId': by.senderId,
+      'voiceCommand.chatId': by.chatId,
+      [`${P}.figures.at`]: { $gt: new Date(now.getTime() - UNDO_MS) }
+    })
+      .sort({ [`${P}.figures.at`]: -1 })
+      .limit(1)
+      .lean()) as AnyRecord[];
+    if (!rec) return { state: 'refused', code: 'none' };
+  }
+  const vc = rec.voiceCommand;
+  const ex = vc.execution || {};
+  const of: UndoOf = {
+    dialogueId: vc.dialogueId,
+    nonce: vc.nonce,
+    ...(typeof vc.senderId === 'number' ? { senderId: vc.senderId } : {}),
+    ...(typeof vc.chatId === 'string' ? { chatId: vc.chatId } : {}),
+    label: vc.quote?.label ?? '',
+    figures: ex.figures ?? {},
+    ..._outcomeOf(ex)
+  };
+  if (ex.state === 'undone') return { ...of, state: 'refused', code: 'already' };
+  if (!RECORDED.includes(ex.state)) return 'nonce' in by ? { state: 'gone' } : { state: 'refused', code: 'none' };
+  if (_pending(ex.undoQuestion)) {
+    const id = ex.undoQuestion.messageId;
+    return { ...of, state: 'open', ...(typeof id === 'number' ? { questionMessageId: id } : {}) };
+  }
+  const look = await previewBotUndo(realmId, { dialogueId: vc.dialogueId });
+  if (look.state === 'refused') return { ...of, state: 'refused', code: look.code === 'none' ? 'changed' : look.code };
+  // `already` on the ledger while the record still says recorded: an undo whose record did not
+  // follow; the question's yes makes it follow
+  return { ...of, state: 'ask', afterCents: look.afterCents, undoNonce: randomBytes(9).toString('base64url') };
+}
+
+/**
+ * U2. An act on the question, ONE decision stored on the command's record
+ * (`execution.undoQuestion` {nonce, state, messageId, …}):
+ *  `q` (the question was delivered as `messageId` with the buttons of `undoNonce`, for the
+ *      command of `nonce`): stored as `open`, unless a question of that command is pending
+ *      (→ `open`: this one is no question; its buttons are to go) → `asked`;
+ *  `n` («Όχι»): `open` → `no`, for good → `kept`; else → `closed` (nothing);
+ *  `y` («Ναι, αναίρεση», `actId` the press): `open` → `yes` (a «Όχι» after it is `closed`), then
+ *      the ledger's undo, then the record follows by a compare-and-set from its recorded state:
+ *      `undone` with when, by which act, the question and the balance, `told: no` (TELL tells
+ *      it). `undone` (this act's: `again` when it was this act's before), `already` (another
+ *      act's), `failed` (the ledger's write threw: its outcome is not known; the question stays
+ *      `yes`, its «Ναι» may be pressed again), `refused` (the ledger's), `closed` (the question
+ *      was answered «Όχι», or refused before), `gone`. A refusal ends the question.
+ * A throw: a write of the record failed (the same act again goes on from what was stored; the
+ * ledger answers `already` once its write landed).
+ */
+export async function undo(
+  realmId: string,
+  act: { key: 'q' | 'y' | 'n'; undoNonce: string; nonce?: string; actId?: string | number; messageId?: number },
+  now: Date
+): Promise<UndoAnswer> {
+  const { key, undoNonce, nonce, actId, messageId } = act || ({} as AnyRecord);
+  if (typeof undoNonce !== 'string' || !undoNonce) return { state: 'gone' };
+  if (key === 'q') {
+    if (typeof nonce !== 'string' || !nonce || typeof messageId !== 'number') return { state: 'gone' };
+    const res = await Collections.InboxItem.updateOne(
+      {
+        realmId,
+        kind: KIND,
+        'voiceCommand.mode': 'execute',
+        'voiceCommand.nonce': nonce,
+        status: 'validated',
+        [`${P}.state`]: { $in: RECORDED },
+        [`${Q}.state`]: { $nin: ['open', 'yes'] }
+      },
+      { $set: { [Q]: { nonce: undoNonce, state: 'open', messageId, openedAt: now }, updatedDate: now } }
+    );
+    return { state: res.matchedCount ? 'asked' : 'open' };
+  }
+  const rec = await _executedBy(realmId, { [`${Q}.nonce`]: undoNonce });
+  if (!rec) return { state: 'gone' };
+  const question = rec.voiceCommand.execution.undoQuestion;
+  const ofQuestion = { ..._of(rec), status: 'validated', [`${Q}.nonce`]: undoNonce };
+  if (key === 'n') {
+    const res = await Collections.InboxItem.updateOne(
+      { ...ofQuestion, [`${Q}.state`]: 'open' },
+      { $set: { [`${Q}.state`]: 'no', [`${Q}.closedAt`]: now, updatedDate: now } }
+    );
+    return { state: res.matchedCount ? 'kept' : 'closed' };
+  }
+  if (key !== 'y' || actId === undefined || actId === null || actId === '') return { state: 'gone' };
+  const act_ = String(actId);
+  if (question.state === 'open') {
+    const res = await Collections.InboxItem.updateOne(
+      { ...ofQuestion, [`${Q}.state`]: 'open' },
+      { $set: { [`${Q}.state`]: 'yes', [`${Q}.closedAt`]: now, [`${Q}.actId`]: act_, updatedDate: now } }
+    );
+    // an answer that came first decides
+    if (!res.matchedCount) return undo(realmId, act, now);
+  } else if (question.state !== 'yes') {
+    return { state: 'closed' };
+  }
+  const settled = (ex: AnyRecord): UndoAnswer => ({
+    ...(ex.undoActId === act_
+      ? { state: 'undone', again: true }
+      : { state: 'already' }),
+    dialogueId: rec.voiceCommand.dialogueId,
+    ..._outcomeOf(ex)
+  }) as UndoAnswer;
+  const ex = rec.voiceCommand.execution || {};
+  const base = { dialogueId: rec.voiceCommand.dialogueId, ..._outcomeOf(ex) };
+  if (ex.state === 'undone') return settled(ex);
+  if (!RECORDED.includes(ex.state)) return { state: 'gone' };
+  let answer: Awaited<ReturnType<typeof undoBotRentPayment>>;
+  try {
+    answer = await undoBotRentPayment(realmId, { dialogueId: rec.voiceCommand.dialogueId });
+  } catch {
+    return { ...base, state: 'failed' };
+  }
+  if (answer.state === 'refused') {
+    // the question is answered: a refusal ends it (a new «Αναίρεση» may ask again)
+    await Collections.InboxItem.updateOne(
+      { ...ofQuestion, [`${Q}.state`]: 'yes' },
+      { $set: { [`${Q}.state`]: 'refused', updatedDate: now } }
+    );
+    return { ...base, state: 'refused', code: answer.code === 'none' ? 'changed' : answer.code };
+  }
+  const res = await Collections.InboxItem.updateOne(
+    { ..._of(rec), status: 'validated', [`${P}.state`]: ex.state },
+    {
+      $set: {
+        [`${P}.state`]: 'undone',
+        [`${P}.undoneAt`]: now,
+        [`${P}.undoActId`]: act_,
+        ...(typeof messageId === 'number' ? { [`${P}.undoMessageId`]: messageId } : {}),
+        [`${P}.undoAfterCents`]: answer.afterCents,
+        [`${P}.told`]: 'no',
+        [`${P}.tellTries`]: 0,
+        updatedDate: now
+      },
+      $unset: { [`${P}.tellTriedAt`]: '' }
+    }
+  );
+  if (res.matchedCount) return { ...base, state: 'undone', again: false };
+  // another act settled it meanwhile
+  const again = await _record(realmId, rec.voiceCommand.dialogueId);
+  const ax = again?.voiceCommand?.execution;
+  return ax?.state === 'undone' ? settled(ax) : { ...base, state: 'failed' };
 }

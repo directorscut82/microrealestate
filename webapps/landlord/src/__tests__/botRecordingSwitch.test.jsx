@@ -16,7 +16,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { LuAlertTriangle, LuCheck, LuTimer, LuX } from 'react-icons/lu';
+import { LuAlertTriangle, LuCheck, LuTimer, LuUndo2, LuX } from 'react-icons/lu';
 import { StoreContext } from '../store';
 import ThirdPartiesForm from '../components/organization/ThirdPartiesForm';
 import VoiceSamplesCard from '../components/organization/VoiceSamplesCard';
@@ -659,6 +659,23 @@ describe('B: a row\'s pill by the answer\'s executionState (S5); a rehearsal row
       { text: 'Εγκαταλείφθηκε', variant: 'archived', glyph: svg(LuTimer) }
     ]);
     expect(host.querySelector('[data-cy=voiceSamplesCard]').lastElementChild.lastElementChild.textContent).toBe(FOOTER);
+  });
+
+  // (EXEC-2) a payment taken back from the chat
+  it('executionState «undone»: «Αναιρέθηκε», the archived look with the undo glyph', () => {
+    const host = renderCard({ recordRentPayments: true }, [row({ id: 'e1', executionState: 'undone' }), row({ id: 'e2', executionState: 'recorded' })]);
+    expect(pills(host)).toEqual([
+      { text: 'Αναιρέθηκε', variant: 'archived', glyph: svg(LuUndo2) },
+      { text: 'Καταχωρήθηκε', variant: 'paid', glyph: svg(LuCheck) }
+    ]);
+    const en = require('../../locales/en/common.json');
+    for (const lang of ['en', 'el', 'fr-FR', 'de-DE', 'es-CO', 'pt-BR']) {
+      const dict = require(`../../locales/${lang}/common.json`);
+      const keys = Object.keys(dict);
+      // beside «Recorded», in every language
+      expect({ lang, next: keys[keys.indexOf('Recorded') + 1], has: !!dict.Undone }).toEqual({ lang, next: 'Undone', has: true });
+    }
+    expect(en.Undone).toBe('Undone');
   });
 
   it('a row without executionState keeps today\'s pill for each outcome', () => {

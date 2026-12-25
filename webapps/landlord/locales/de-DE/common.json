@@ -1308,6 +1308,7 @@
   "{{count}} recorded": "{{count}} erfasst",
   "{{count}} recorded_one": "1 erfasst",
   "Recorded": "Erfasst",
+  "Undone": "Zurückgenommen",
   "Undo": "Rückgängig",
   "Undo the recording? The bill is deleted and its charge is removed from the rents.": "Erfassung rückgängig machen? Die Rechnung wird gelöscht und ihre Belastung aus den Mieten entfernt.",
   "Undo the charge? The charge is removed from the rents and the bill stays recorded.": "Belastung rückgängig machen? Die Belastung wird aus den Mieten entfernt, die Rechnung bleibt erfasst.",

@@ -1308,6 +1308,7 @@
   "{{count}} recorded": "{{count}} enregistrées",
   "{{count}} recorded_one": "1 enregistrée",
   "Recorded": "Enregistrée",
+  "Undone": "Annulée",
   "Undo": "Défaire",
   "Undo the recording? The bill is deleted and its charge is removed from the rents.": "Annuler l’enregistrement ? La facture est supprimée et sa charge est retirée des loyers.",
   "Undo the charge? The charge is removed from the rents and the bill stays recorded.": "Annuler la charge ? La charge est retirée des loyers et la facture reste enregistrée.",

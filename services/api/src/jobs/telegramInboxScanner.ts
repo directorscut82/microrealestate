@@ -47,6 +47,7 @@ import { createNotice as _createNotice } from './noticeHelpers.js';
 import type { VoiceSession } from '../managers/voicesession.js';
 import {
   outcomeText as _outcomeText,
+  UNDO_BUTTON as _UNDO_BUTTON,
   unknownText as _unknownText,
   sessionFromRecord as _sessionFromRecord,
   sweepAbandoned as _sweepAbandonedVoice
@@ -73,6 +74,9 @@ const _claimCommand = async (...a: Parameters<typeof BotExecution.claim>) => (aw
 const _runCommand = async (...a: Parameters<typeof BotExecution.run>) => (await _engine()).run(...a);
 const _resumeCommands = async (...a: Parameters<typeof BotExecution.resume>) => (await _engine()).resume(...a);
 const _tellCommands = async (...a: Parameters<typeof BotExecution.tell>) => (await _engine()).tell(...a);
+// (EXEC-2) the undo of a payment the bot recorded: the question's look, and its yes
+const _previewUndo = async (...a: Parameters<typeof BotExecution.previewUndo>) => (await _engine()).previewUndo(...a);
+const _undoCommand = async (...a: Parameters<typeof BotExecution.undo>) => (await _engine()).undo(...a);
 
 // The work that is not the poll (the stalled-item sweep, the voice records' sweep) runs on
 // this minute; the poll itself is a loop of long polls (FAST).
@@ -853,28 +857,74 @@ async function _sendOutcome(rec: any): Promise<boolean> {
   const token = await _botTokenForRealm(String(rec.realmId), new Map());
   if (!token) return false;
   const text = _outcomeText(rec);
+  const ex = vc.execution || {};
+  // (EXEC-2) a payment taken back: its question becomes the outcome, «Αναίρεση» goes from the
+  // message that told the payment
+  if (ex.state === 'undone') {
+    const question = typeof ex.undoMessageId === 'number' ? ex.undoMessageId : null;
+    if (!(await _editOutcome(token, vc, question, text))) return false;
+    if (typeof ex.outcomeMessageId === 'number' && ex.outcomeMessageId !== question) {
+      await _removeButtons(token, vc.chatId, ex.outcomeMessageId);
+    }
+    return true;
+  }
+  // (EXEC-2) a recorded payment's message carries ONE button: «Αναίρεση»
+  const buttons =
+    ex.state === 'recorded' && vc.nonce ? [{ text: _UNDO_BUTTON, data: `vu:${vc.nonce}:u` }] : undefined;
   const confirmation = typeof vc.confirmationMessageId === 'number' ? vc.confirmationMessageId : null;
-  const byYes = confirmation != null && vc.execution?.actId === String(confirmation + 1);
-  if (confirmation != null && !byYes) {
+  const byYes = confirmation != null && ex.actId === String(confirmation + 1);
+  const told = await _editOutcome(token, vc, byYes ? null : confirmation, text, buttons);
+  if (!told) return false;
+  if (byYes && vc.buttonsDelivered !== false) await _removeButtons(token, vc.chatId, confirmation!);
+  if (buttons && typeof told === 'number') {
+    // which message holds «Αναίρεση», for the undo to take it off (a failure: it stays there)
+    await Collections.InboxItem.updateOne(
+      { _id: rec._id, realmId: rec.realmId },
+      { $set: { 'voiceCommand.execution.outcomeMessageId': told } }
+    ).catch((err: any) => logger.warn(`telegram-inbox: the message of ${vc.dialogueId} not noted: ${err?.message || err}`));
+  }
+  return true;
+}
+
+/**
+ * The outcome in the message `messageId` (edited; «not modified» is told; «not found» / «can't
+ * be edited»: one new message instead), or a new message when there is none. The message that
+ * holds it, true when Telegram did not say, false when it was not told.
+ */
+async function _editOutcome(
+  token: string,
+  vc: any,
+  messageId: number | null,
+  text: string,
+  buttons?: { text: string; data: string }[]
+): Promise<number | boolean> {
+  if (messageId != null) {
     try {
       await axios.post(
         telegramBotUrl(token, 'editMessageText'),
-        { chat_id: vc.chatId, message_id: confirmation, text, disable_web_page_preview: true },
+        {
+          chat_id: vc.chatId,
+          message_id: messageId,
+          text,
+          disable_web_page_preview: true,
+          ...(buttons
+            ? { reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } }
+            : {})
+        },
         { timeout: 15_000, ...telegramAxiosOptions() }
       );
-      return true;
+      return messageId;
     } catch (err: any) {
       const said = String(err?.response?.data?.description || '');
-      if (/message is not modified/i.test(said)) return true;
+      if (/message is not modified/i.test(said)) return messageId;
       if (!/message to edit not found|message can't be edited/i.test(said)) {
         logger.warn(redactTelegramToken(`telegram-inbox: outcome of ${vc.dialogueId} not told: ${err?.message || err}`, token));
         return false;
       }
     }
   }
-  if ((await _sendReply(token, vc.chatId, text)) == null) return false;
-  if (byYes && vc.buttonsDelivered !== false) await _removeButtons(token, vc.chatId, confirmation!);
-  return true;
+  const sent = await _sendReply(token, vc.chatId, text, buttons);
+  return sent == null ? false : sent;
 }
 
 /**
@@ -1154,15 +1204,25 @@ export function _defaultDeps(): InboxScanDeps {
             status: { $in: ['executing', 'validated'] },
             ...('nonce' in by
               ? { 'voiceCommand.nonce': by.nonce }
-              : { 'voiceCommand.execution.actId': String(by.actId) })
+              : 'undoNonce' in by
+                ? { 'voiceCommand.execution.undoQuestion.nonce': by.undoNonce }
+                : { 'voiceCommand.execution.actId': String(by.actId) })
           }).lean();
           const vc = row?.voiceCommand;
           return vc?.dialogueId && vc.nonce
-            ? { dialogueId: vc.dialogueId, nonce: vc.nonce, ...(vc.senderId != null ? { senderId: vc.senderId } : {}) }
+            ? {
+                dialogueId: vc.dialogueId,
+                nonce: vc.nonce,
+                ...(vc.senderId != null ? { senderId: vc.senderId } : {}),
+                ...(vc.chatId != null ? { chatId: String(vc.chatId) } : {})
+              }
             : null;
         },
         // (WHOPAID) «ποιοι πλήρωσαν;»: a reader of the month's rows, nothing else
-        rentsOfMonth: (realmId, year, month) => _botRentsOfMonth(realmId, year, month)
+        rentsOfMonth: (realmId, year, month) => _botRentsOfMonth(realmId, year, month),
+        // (EXEC-2) the undo of a payment the bot recorded, through the engine
+        previewUndo: (realmId, by, now) => _previewUndo(realmId, by, now),
+        undoPayment: (realmId, act, now) => _undoCommand(realmId, act, now)
       })
   };
 }

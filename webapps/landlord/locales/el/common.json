@@ -1473,6 +1473,7 @@
   "{{count}} recorded": "{{count}} καταχωρήθηκαν",
   "{{count}} recorded_one": "1 καταχωρήθηκε",
   "Recorded": "Καταχωρήθηκε",
+  "Undone": "Αναιρέθηκε",
   "Undo": "Αναίρεση",
   "Undo the recording? The bill is deleted and its charge is removed from the rents.": "Να αναιρεθεί η καταχώρηση; Ο λογαριασμός διαγράφεται και η χρέωσή του αφαιρείται από τα ενοίκια.",
   "Undo the charge? The charge is removed from the rents and the bill stays recorded.": "Να αναιρεθεί η χρέωση; Η χρέωση αφαιρείται από τα ενοίκια και ο λογαριασμός μένει καταχωρημένος.",
