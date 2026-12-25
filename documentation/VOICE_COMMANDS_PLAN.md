@@ -204,6 +204,16 @@
 > `bot-payment-unknown` with the warning glyph and `bot-payment-undeliverable` with the coins
 > glyph; a notice of the bot keeps its lines (every other notice is rendered as before). `POST /realms` checks the switch as `PATCH` does (422).
 
+> **State 2026-12-25 (EXEC-1b-B2b):** the bot reads the switch from the organisation's stored
+> settings each time the dialogue asks for its mode: at a text or voice message that can start or
+> continue a dialogue and at a press on a live confirmation (one read through the model, as
+> `GET /realms` and so the Settings screen read it; an attachment, a message delivered twice and a
+> press refused before that point cost no read), no longer as the poller's pass loaded it before
+> its long poll. It takes effect with the next such message or press: turned off, a confirmation
+> whose «Ναι» has not been accepted yet records nothing, even one shown a second earlier. A
+> payment whose «Ναι» was accepted while the switch was on is completed, also after a restart.
+> The read has no deadline of its own, as the dialogue's other reads have none.
+
 ## What is shipped
 
 | Piece | Where | What it does |

@@ -121,8 +121,6 @@ export interface TelegramRealmConfig {
   realmName: string;
   botToken: string;
   adminChatId: string;
-  /** (EXEC-1b-B1b) `thirdParties.telegram.recordRentPayments` is exactly true: a confirmed rent command records the payment. */
-  recordRentPayments: boolean;
 }
 
 export interface InboxScanDeps {
@@ -345,8 +343,7 @@ async function _findTelegramRealms(): Promise<TelegramRealmConfig[]> {
         realmId: String(realm._id),
         realmName: String(realm.name || ''),
         botToken: Crypto.decrypt(tg.botToken),
-        adminChatId: String(tg.adminChatId).trim(),
-        recordRentPayments: tg.recordRentPayments === true
+        adminChatId: String(tg.adminChatId).trim()
       });
     } catch (err: any) {
       logger.error(
@@ -1130,10 +1127,18 @@ export function _defaultDeps(): InboxScanDeps {
               .sort({ 'voiceCommand.expiresAt': 1 })
               .lean()
           ),
-        // (EXEC-1b-B1b) EXECUTE mode: the organisation's switch as this pass read it, the look at
-        // the ledger and the engine; TELL at once after an act's settle (and once more for an act
-        // delivered again)
-        executeMode: () => realm.recordRentPayments === true,
+        // (EXEC-1b-B1b) EXECUTE mode: the organisation's switch, the look at the ledger and the
+        // engine; TELL at once after an act's settle (and once more for an act delivered again).
+        // (EXEC-1b-B2b) The switch as STORED when the dialogue asks (every message and press), not
+        // as the pass loaded it before its long poll; through the model, as GET /realms and so the
+        // Settings screen read it. A read that fails throws: the dialogue takes that as not EXECUTE.
+        executeMode: async (realmId) => {
+          const stored: any = await Collections.Realm.findOne(
+            { _id: realmId },
+            { 'thirdParties.telegram.recordRentPayments': 1 }
+          );
+          return stored?.thirdParties?.telegram?.recordRentPayments === true;
+        },
         previewPayment: (realmId, input) => _previewBotRentPayment(realmId, input),
         claim: _claimCommand,
         run: _runCommand,

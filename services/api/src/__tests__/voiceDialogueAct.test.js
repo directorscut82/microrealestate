@@ -341,6 +341,13 @@ async function get(url, opts = {}) {
 
 // the organisation's Telegram settings as the database holds them (TELL reads its bot NOW)
 const realmDoc = { value: null };
+// (EXEC-1b-B2b) the bot's switch is the STORED organisation's: the object the wiring's read returns
+const setSwitch = (v) => {
+  const t = realmDoc.value.thirdParties.telegram;
+  if (v === undefined) delete t.recordRentPayments;
+  else t.recordRentPayments = v;
+};
+const switchNow = () => realmDoc.value.thirdParties.telegram.recordRentPayments;
 const tenants = [];
 let scanTelegramInbox;
 let runInboxPollOnce;
@@ -390,7 +397,14 @@ beforeAll(async () => {
       Collections: {
         InboxItem,
         Tenant: { find: (q) => ({ select: () => ({ lean: async () => tenants.filter((t) => t.realmId === q.realmId) }) }) },
-        Realm: { find: () => ({ lean: async () => [] }), findOne: () => ({ lean: async () => structuredClone(realmDoc.value) }) },
+        // the wiring's switch: awaited through the model; TELL's bot: lean
+        Realm: {
+          find: () => ({ lean: async () => [] }),
+          findOne: () => {
+            const lean = async () => structuredClone(realmDoc.value);
+            return { lean, then: (ok, ko) => lean().then(ok, ko) };
+          }
+        },
         Building: { find: () => ({ lean: async () => [] }), findOne: () => ({ lean: async () => null }) },
         TelegramOffset: {},
         Property: { find: () => ({ lean: async () => [] }) },
@@ -419,7 +433,7 @@ beforeAll(async () => {
 const T0 = Date.parse('2026-12-22T10:00:00.000Z');
 const SEC = 1000;
 const MIN = 60 * SEC;
-const REALM = { realmId: 'org-b', realmName: 'ΔΟΚΙΜΗ', botToken: 'tok', adminChatId: '777', recordRentPayments: true };
+const REALM = { realmId: 'org-b', realmName: 'ΔΟΚΙΜΗ', botToken: 'tok', adminChatId: '777' };
 const SENDER = 1;
 const OTHER = 2;
 
@@ -638,11 +652,9 @@ describe('must-hold 2: a confirmed rent command records the payment, once, and t
 
 // ── 1. THE SWITCH ───────────────────────────────────────────────────────────
 describe('must-hold 1: the switch off (absent, false, not exactly true): the released behaviour', () => {
-  it.each([['absent', undefined], ['false', false], ['the text «true»', 'true']])('%s: today\'s rehearsal, no look, no engine', async (_n, value) => {
-    const realm = { ...REALM };
-    if (value === undefined) delete realm.recordRentPayments;
-    else realm.recordRentPayments = value;
-    const c = chat(realm);
+  it.each([['absent', undefined], ['false', false], ['the text «true», answered uncast (this stand-in does not cast; through the real model it is ON: botSwitchAtOnce)', 'true']])('%s: today\'s rehearsal, no look, no engine', async (_n, value) => {
+    setSwitch(value);
+    const c = chat();
     expect(sent(await c.say('ενοίκιο Θήτα 350 Δεκέμβριος'))).toEqual([REHEARSAL_CONFIRM('350,00')]);
     expect(sent(await tapLabel(c, 'Ναι'))).toEqual([D5]);
     expect(sent(await c.say('ενοίκιο Θήτα 351 Δεκέμβριος'))).toEqual([REHEARSAL_CONFIRM('351,00')]);
@@ -654,10 +666,13 @@ describe('must-hold 1: the switch off (absent, false, not exactly true): the rel
     expect(ledger.calls).toEqual([]);
   });
 
-  it('the scanner reads the switch as exactly true from the organisation\'s settings', async () => {
+  it('the scanner reads the switch from the STORED organisation when asked, through the model, as exactly true', async () => {
     const src = fs.readFileSync(path.join(HERE, '../jobs/telegramInboxScanner.ts'), 'utf8');
-    expect(src).toMatch(/recordRentPayments: tg\.recordRentPayments === true/);
-    expect(src).toMatch(/executeMode: \(\) => realm\.recordRentPayments === true/);
+    expect(src).not.toMatch(/recordRentPayments: tg\.recordRentPayments/);
+    expect(src).not.toMatch(/realm\.recordRentPayments/);
+    expect(src).toMatch(
+      /executeMode: async \(realmId\) => \{\s*const stored: any = await Collections\.Realm\.findOne\(\s*\{ _id: realmId \},\s*\{ 'thirdParties\.telegram\.recordRentPayments': 1 \}\s*\);\s*return stored\?\.thirdParties\?\.telegram\?\.recordRentPayments === true;\s*\}/
+    );
   });
 
   it('another intent in an EXECUTE organisation: today\'s rehearsal, no look, no engine', async () => {
@@ -797,13 +812,26 @@ describe('must-hold 3: when a yes or a press becomes the act', () => {
   it('the organisation\'s answer changed at the act: the dialogue is over, nothing recorded', async () => {
     const c = chat();
     await c.say(COMMAND);
-    c.st.realm.recordRentPayments = false;
+    setSwitch(false);
     expect(answers(await tapLabel(c, 'Ναι'))).toEqual([REFUSED]);
     expect(record().status).toBe('abandoned');
     await c.say(COMMAND.replace('350', '351'));
-    c.st.realm.recordRentPayments = true;
+    setSwitch(true);
     // the rehearsal dialogue is over: a yes with no dialogue
     expect(sent(await c.say('ναι'))[0]).toMatch(BILLS_LANE);
+    expect(allPayments()).toEqual([]);
+    expect(ledger.calls).toEqual(['preview']);
+  });
+
+  it('(EXEC-1b-B2b) the switch stored off between the confirmation and a typed «ναι»: the dialogue is over, nothing recorded', async () => {
+    const c = chat();
+    await c.say(COMMAND);
+    setSwitch(false);
+    const calls = await c.say('ναι');
+    expect(record().status).toBe('abandoned');
+    // the dialogue is over: a yes with no dialogue
+    expect(sent(calls)).toHaveLength(1);
+    expect(sent(calls)[0]).toMatch(BILLS_LANE);
     expect(allPayments()).toEqual([]);
     expect(ledger.calls).toEqual(['preview']);
   });
@@ -1042,10 +1070,11 @@ describe('must-hold 5: TELL', () => {
     expect(record().voiceCommand.execution.told).toBe('yes');
   });
 
-  it('no Telegram settings any more: nothing is sent, the telling is tried again', async () => {
+  it('no bot token or chat any more (the stored switch kept): nothing is sent, the telling is tried again', async () => {
     const c = chat();
     await c.say(COMMAND);
-    realmDoc.value = { _id: 'org-b', thirdParties: {} };
+    // (EXEC-1b-B2b) the switch stays stored on (the act is not refused); the bot to tell with is gone
+    realmDoc.value = { _id: 'org-b', thirdParties: { telegram: { recordRentPayments: true } } };
     await tapLabel(c, 'Ναι');
     expect(record().voiceCommand.execution).toMatchObject({ state: 'recorded', told: 'no', tellTries: 1 });
     expect(tg.calls.filter((x) => x.method === 'editMessageText')).toEqual([]);
@@ -1138,13 +1167,14 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
       resetTelegram();
       let at = T0;
       jest.setSystemTime(at);
+      setSwitch(true);
       const c = chat();
       const switchAt = new Map(); // dialogue → the switch when its act was claimed
       // a claim is seen at the tick or the pass that made it (the switch is flipped only between them)
       const observe = () => {
         for (const r of commands()) {
           if (r.voiceCommand.execution && !switchAt.has(r.voiceCommand.dialogueId)) {
-            switchAt.set(r.voiceCommand.dialogueId, c.st.realm.recordRentPayments);
+            switchAt.set(r.voiceCommand.dialogueId, switchNow());
           }
         }
       };
@@ -1169,7 +1199,7 @@ describe('must-hold 8: THE INVARIANT over random sequences', () => {
             c.voice();
           } else if (move === 'replay') c.replayFrom(Math.max(1, c.st.nextId - 1 - Math.floor(rnd() * 3)));
           else if (move === 'restart') VS._clearAll();
-          else if (move === 'flip') c.st.realm.recordRentPayments = !c.st.realm.recordRentPayments;
+          else if (move === 'flip') setSwitch(!switchNow());
           else if (move === 'fault') {
             const k = pick(['claim', 'claimLost', 'settle', 'record', 'recordLost', 'close']);
             if (k === 'claim') store.failWhen.push({ when: claimWrite, times: 1 });
@@ -1276,14 +1306,15 @@ describe('H: the samples list shows the act\'s state, nothing else of it', () =>
 
 describe('I: a failed ending of a dialogue that has no record keeps the session in memory', () => {
   it('a rehearsal before its confirmation, the answer flips, the abandonment\'s write fails, the answer flips back: the retry goes on', async () => {
-    const c = chat({ ...REALM, recordRentPayments: false });
+    setSwitch(false);
+    const c = chat();
     expect(sent(await c.say('ενοίκιο Θήτα Δεκέμβριος'))[0]).toMatch(/^Ποιο είναι το ποσό/);
     expect(commands()).toEqual([]);
-    c.st.realm.recordRentPayments = true;
+    setSwitch(true);
     store.failWhen.push({ when: (doc) => doc.kind === 'voiceCommand' && doc.status === 'abandoned', times: 1 });
     c.text('350');
     expect((await c.tick()).r.errors).toBe(1);
-    c.st.realm.recordRentPayments = false;
+    setSwitch(false);
     expect(sent((await c.tick()).calls)).toEqual([REHEARSAL_CONFIRM('350,00')]);
     expect(VS.activeSession('org-b', Date.now())?.slots.amount?.value).toBe(350);
   });
