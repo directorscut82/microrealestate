@@ -60,6 +60,9 @@ beforeAll(async () => {
       buildE9Preview: () => {},
       classifyAgainstExisting: () => {},
       findDuplicateBillByIdentity: async () => null,
+      // BILLCOPY: inboxmanager imports these too (the same rule: every export it names)
+      storedCopyOf: () => undefined,
+      sameBillDocument: () => false,
       // TWOBILLS: inboxmanager imports it too (a mock must name every export the module under
       // test imports); an empty key means «no identity»
       billIdentityKey: () => ''
