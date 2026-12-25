@@ -420,20 +420,24 @@ async function _getRentsDataByTerm(
   locale: string | undefined,
   realm: CollectionTypes.Realm | null | undefined,
   currentDate: moment.Moment,
-  frequency: moment.unitOfTime.StartOf
+  frequency: moment.unitOfTime.StartOf,
+  // (WHOPAID) false: the e-mail status is not read (the bot has no user token); nothing else changes
+  withEmailStatus = true
 ): Promise<AnyRecord> {
   const startTerm = Number(currentDate.startOf(frequency).format('YYYYMMDDHH'));
   const endTerm = Number(currentDate.endOf(frequency).format('YYYYMMDDHH'));
 
   const [dbOccupants, emailStatus = {}] = await Promise.all([
     _findOccupants(realm, null, startTerm, endTerm),
-    _getEmailStatus(
-      authorizationHeader,
-      locale,
-      realm,
-      startTerm,
-      endTerm
-    ).catch((e) => logger.error(String(e)))
+    withEmailStatus
+      ? _getEmailStatus(
+          authorizationHeader,
+          locale,
+          realm,
+          startTerm,
+          endTerm
+        ).catch((e) => logger.error(String(e)))
+      : undefined
   ]);
 
   const rents = (dbOccupants as AnyRecord[]).reduce(
@@ -1672,6 +1676,28 @@ export async function all(req: ReqWithYearMonth, res: Res) {
       'months'
     )
   );
+}
+
+/**
+ * (WHOPAID) The bot's «ποιοι πλήρωσαν;»: the month's rows exactly as `GET /rents/:year/:month` computes
+ * them (the same function, fed each tenant's full ledger), without the e-mail status, and only
+ * the figures the answer prints. Never writes. An unknown organisation has no rows.
+ */
+export async function botRentsOfMonth(
+  realmId: string,
+  year: number,
+  month: number
+): Promise<{ name: string; status: string; totalAmount: number; payment: number }[]> {
+  const realm = await _botRealm(realmId);
+  if (!realm) return [];
+  const currentDate = moment.utc(`${String(month).padStart(2, '0')}/${year}`, 'MM/YYYY');
+  const { rents } = await _getRentsDataByTerm(undefined, undefined, realm, currentDate, 'months', false);
+  return (rents as AnyRecord[]).map((r) => ({
+    name: r.occupant?.name,
+    status: r.status,
+    totalAmount: r.totalAmount,
+    payment: r.payment
+  }));
 }
 
 // ── The bot's door: PREVIEW and RECORD of one rent payment ────────────────────────────

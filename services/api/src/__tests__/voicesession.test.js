@@ -438,6 +438,7 @@ describe('SHADOW MODE — no money path exists', () => {
     expect(loads.filter((x) => MONEY.test(x) || /botexecution/.test(x))).toEqual([
       '../managers/botexecution.js',
       '../managers/rentmanager.js',
+      '../managers/rentmanager.js', // (WHOPAID) the reader of the month's rows
       '../managers/billmanager.js' // the BILLS lane's (_findMatch), as above
     ]);
     const doors = [
@@ -445,6 +446,7 @@ describe('SHADOW MODE — no money path exists', () => {
     ].map((m) => [m[1], m[2] || '../managers/botexecution.js', m[3]]);
     expect(doors).toEqual([
       ['_previewBotRentPayment', '../managers/rentmanager.js', 'previewBotRentPayment'],
+      ['_botRentsOfMonth', '../managers/rentmanager.js', 'botRentsOfMonth'],
       ['_claimCommand', '../managers/botexecution.js', 'claim'],
       ['_runCommand', '../managers/botexecution.js', 'run'],
       ['_resumeCommands', '../managers/botexecution.js', 'resume'],
@@ -471,7 +473,8 @@ describe('SHADOW MODE — no money path exists', () => {
       'claim',
       'run',
       'tell',
-      'executedCommand'
+      'executedCommand',
+      'rentsOfMonth'
     ]);
   });
 

@@ -616,7 +616,9 @@ describe('must-hold 9: with the scanner\'s real wiring nothing changes', () => {
     expect(PROBE.keys).toEqual([
       'now', 'newId', 'downloadFileById', 'recognize', 'peopleForRealm', 'sendReply',
       'saveSample', 'sampleExists', 'removeButtons', 'answerPress', 'pendingSession',
-      'executeMode', 'previewPayment', 'claim', 'run', 'tell', 'executedCommand'
+      'executeMode', 'previewPayment', 'claim', 'run', 'tell', 'executedCommand',
+      // (WHOPAID) the reader of the month's rows for «ποιοι πλήρωσαν;»
+      'rentsOfMonth'
     ]);
     expect(record().voiceCommand.mode).toBeUndefined();
   });
@@ -1173,6 +1175,9 @@ async function runExecute(row, { answerT1 = true, append = '' } = {}) {
   const said = [];
   let offset = 0;
   let id = 100;
+  // (WHOPAID) the month «ποιοι πλήρωσαν;» asked about, and the one the last answer was for
+  let asking = null;
+  let answered = null;
   const heard = (mode, s) => {
     const [transcript, value, accept = true] = Array.isArray(s) ? s : [s, null];
     return { ok: true, mode, transcript, value, p: accept ? 0.97 : 0.4, lr: accept ? -10 : -300, accept, reason: accept ? 'rank' : 'low_lr', nFrames: 120, ms: 300 };
@@ -1184,7 +1189,8 @@ async function runExecute(row, { answerT1 = true, append = '' } = {}) {
     recognize: async (_a, mode) => heard(mode, voice.shift()),
     peopleForRealm: async () => people,
     sendReply: async (_t, _c, text) => {
-      lanes.push('dialogue');
+      lanes.push(asking ? 'whopaid' : 'dialogue');
+      if (asking) [answered, asking] = [asking, null];
       said.push(text);
       return id + 0.5;
     },
@@ -1193,7 +1199,11 @@ async function runExecute(row, { answerT1 = true, append = '' } = {}) {
     },
     sampleExists: async (_r, mid) => samples.some((x) => x.terminal === mid || x.ids.includes(mid)),
     executeMode: async () => true,
-    previewPayment: async (_r, input) => ({ quote: quoteOf(input) })
+    previewPayment: async (_r, input) => ({ quote: quoteOf(input) }),
+    rentsOfMonth: async (_r, year, month) => {
+      asking = [month, year];
+      return [];
+    }
   };
   const deps = {
     now: () => CORPUS_NOW,
@@ -1239,8 +1249,10 @@ async function runExecute(row, { answerT1 = true, append = '' } = {}) {
   const s = VS.activeSession('org-c', CORPUS_NOW.getTime());
   const slots = s ? s.slots : samples.length ? samples[samples.length - 1].s.slots : {};
   const kind = s ? (s.asked === 'whatToFix' ? 'fix' : s.asked) : samples[samples.length - 1]?.outcome;
+  const state = [kind, slots.person ? slots.person.name : null, slots.amount ? slots.amount.value : null, slots.month ?? null, slots.year ?? null, s ? stored : stored.slice(0, -1)];
   return {
-    got: [kind, slots.person ? slots.person.name : null, slots.amount ? slots.amount.value : null, slots.month ?? null, slots.year ?? null, s ? stored : stored.slice(0, -1)],
+    // (WHOPAID) the question answered: its month and year, and the open dialogue as it stays
+    got: lanes[lanes.length - 1] === 'whopaid' ? ['whoPaid', ...answered, ...(s ? state : [])] : state,
     intent: slots.intent,
     method: slots.method,
     last: said.at(-1)

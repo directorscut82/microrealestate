@@ -236,6 +236,22 @@ Example dialogue (synthetic names only — never real tenant data in this repo):
     Χρήστης  (πατά) Ναι
     Bot       Καταγράφηκε ως δείγμα επικύρωσης.
 
+### «Ποιοι πλήρωσαν;» — a question, not a command (WHOPAID)
+
+A TYPED message whose first words are «ποιοι πλήρωσαν», «ποιος πλήρωσε», «ποιοι δεν πλήρωσαν»,
+«ποιοι χρωστάνε», «ποιοι χρωστούν» or «ποιος χρωστάει» (skeleton-compared: case, accents, greeklish;
+in the three «χρωστ-» words a Latin «x» may stand for χ) is answered with ONE message: the month's
+rents as the Rents list shows them (✓ / ◐ / ✗ with the balance, ✗ and ◐ by the largest balance,
+✓ by name, at most 40 rows) and «Σύνολο που οφείλεται». The month: a month word after the trigger
+(none, two or a tie: the organisation's current month), its year a four-digit number after it,
+else `yearOfMonth`. A message that also holds an AMOUNT, as the dialogue reads amounts, is what it
+was before (a money command, or the bills lane). The check runs in the router BEFORE the dialogue:
+an open dialogue, its record and its buttons are not read or changed, and nothing is stored. The
+rows come from `rentmanager.botRentsOfMonth` (the Rents list's own `_getRentsDataByTerm`, without
+the e-mail status), handed to the router by the scanner as `rentsOfMonth`. A voice note is not read
+for it (the recogniser's grammar is the money commands'). Tests: `botWhoPaid.test.js`, the corpus
+rows `WP-*`.
+
 ## The calibration dataset (`voiceCommand.decodes[]`)
 
 Every voice turn records `{mode, value, p, lr, nFrames, accept, reason, ms}` raw.

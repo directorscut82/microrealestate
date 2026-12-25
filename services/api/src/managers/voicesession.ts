@@ -67,7 +67,7 @@ import {
   words,
   WRITTEN_NUMBER
 } from '../utils/greekmatch.js';
-import { euro, monthYear } from '../utils/greektext.js';
+import { euro, monthYear, monthYearAccusative } from '../utils/greektext.js';
 import { orgNow } from '../utils/orgclock.js';
 
 export interface PersonEntry {
@@ -1580,4 +1580,118 @@ export function advance(
   session.asked = 'confirm';
   session.phase = 'confirming';
   return confirmOf(session);
+}
+
+// ── «Ποιοι πλήρωσαν;» (WHOPAID): a question, never a command ─────────────────────
+
+// The six questions, word by word, compared by skeleton (case, accents, final sigma, ο/ω,
+// ι/η and greeklish folded). `x`: the word may be typed with a Latin «x» for its χ, which the
+// shared matcher reads as ξ (it serves names too, so the rule stays here).
+const WHO_PAID: { skel: string; x?: true }[][] = [
+  ['ποιοι', 'πλήρωσαν'],
+  ['ποιος', 'πλήρωσε'],
+  ['ποιοι', 'δεν', 'πλήρωσαν'],
+  ['ποιοι', 'χρωστάνε'],
+  ['ποιοι', 'χρωστούν'],
+  ['ποιος', 'χρωστάει']
+].map((p) => p.map((w) => ({ skel: skeleton(w), ...(w.startsWith('χ') ? { x: true as const } : {}) })));
+
+const sameWord = (w: Word, t: { skel: string; x?: true }): boolean =>
+  w.skel === t.skel || (!!t.x && /x/i.test(w.raw) && skeleton(w.raw.replace(/x/gi, 'ch')) === t.skel);
+
+/**
+ * The month a typed «ποιοι πλήρωσαν;» asks about, or null when the text is not that question.
+ * It is when its first words are one of the six, whatever follows («ποιοι πλήρωσαν το ενοίκιο
+ * τον Νοέμβριο» asks), unless the text holds an AMOUNT as the dialogue reads amounts: then it
+ * is what it is today. The month: the one month word after them (none, two, or a tie: the
+ * organisation's current month); its year: a four-digit number after it, else the dialogue's.
+ */
+export function whoPaidQuestion(text: string, now: number): { month: number; year: number } | null {
+  const ws = words(text);
+  const trigger = WHO_PAID.find((p) => p.length <= ws.length && p.every((t, i) => sameWord(ws[i], t)));
+  if (!trigger) return null;
+  const found = ws
+    .map((w, i) => ({ i, m: i >= trigger.length && !isFillerWord(w) ? monthOfWord(w) : null }))
+    .filter((x) => !!x.m);
+  const values = new Set(found.map((x) => x.m!.value));
+  const month = values.size === 1 && !found.some((x) => x.m!.tie) ? found[0].m!.value : null;
+  const yearAt = month ? ws.findIndex((w, i) => i > found[0].i && /^\d{4}$/.test(w.raw) && !w.currency) : -1;
+  // the year is no amount: read without it
+  const rest = ws
+    .filter((_, i) => i !== yearAt)
+    .map((w) => (w.currency ? `${w.raw} €` : w.raw))
+    .join(' ');
+  if (extractSlots({ text: rest, source: 'text' }, [], now).amount) return null;
+  if (!month) {
+    const org = orgNow(new Date(now));
+    return { month: org.month() + 1, year: org.year() };
+  }
+  return { month, year: yearAt >= 0 ? Number(ws[yearAt].raw) : yearOfMonth(month, now) };
+}
+
+/** One rent row of a month as the Rents list computes it (the reader answers these). */
+export interface MonthRentRow {
+  name: string;
+  status: string;
+  totalAmount: number;
+  payment: number;
+}
+
+const MONTH_GENITIVE = [
+  '',
+  'Ιανουαρίου',
+  'Φεβρουαρίου',
+  'Μαρτίου',
+  'Απριλίου',
+  'Μαΐου',
+  'Ιουνίου',
+  'Ιουλίου',
+  'Αυγούστου',
+  'Σεπτεμβρίου',
+  'Οκτωβρίου',
+  'Νοεμβρίου',
+  'Δεκεμβρίου'
+];
+// Telegram refuses a text longer than this; and a list longer than WHO_PAID_ROWS is cut.
+const TELEGRAM_TEXT_MAX = 4096;
+const WHO_PAID_ROWS = 40;
+
+/**
+ * The answer to «ποιοι πλήρωσαν;»: the month's rows with a charge, each with the Rents list's
+ * status (✓ paid, ◐ partly paid, ✗ anything else) and its «Υπόλοιπο» (total − paid, never
+ * below 0); ✗ then ◐ by the largest balance, then ✓, ties by name. A row with no charge (the
+ * list's grey dot) is left out. Too many rows: every ✗ and ◐ row, then the ✓ rows that fit.
+ */
+export function whoPaidText(rows: MonthRentRow[], year: number, month: number): string {
+  const charged = rows
+    .filter((r) => Math.abs(Number(r.totalAmount) || 0) >= 0.005)
+    .map((r) => ({
+      name: String(r.name ?? ''),
+      mark: r.status === 'paid' ? '✓' : r.status === 'partiallypaid' ? '◐' : '✗',
+      cents: Math.max(0, Math.round(((Number(r.totalAmount) || 0) - (Number(r.payment) || 0)) * 100))
+    }));
+  if (!charged.length) {
+    return `Δεν υπάρχουν ενοίκια για τον ${monthYearAccusative(`${year}${String(month).padStart(2, '0')}0100`)}.`;
+  }
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'el');
+  const of = (mark: string) => charged.filter((r) => r.mark === mark);
+  const debts = [...of('✗'), ...of('◐')].sort(
+    (a, b) => (a.mark === b.mark ? 0 : a.mark === '✗' ? -1 : 1) || b.cents - a.cents || byName(a, b)
+  );
+  const paid = of('✓').sort(byName);
+  const owed = debts.reduce((sum, r) => sum + r.cents, 0);
+  const head =
+    `Ενοίκια ${MONTH_GENITIVE[month]} ${year}: ` +
+    (paid.length === charged.length ? `πλήρωσαν όλοι (${charged.length}).` : `πλήρωσαν ${paid.length} από ${charged.length}.`);
+  const text = (shown: number) =>
+    [
+      head,
+      ...debts.map((r) => `${r.mark} ${r.name}: χρεωστικό υπόλοιπο ${euro(r.cents / 100)}`),
+      ...paid.slice(0, shown).map((r) => `✓ ${r.name}`),
+      ...(shown < paid.length ? [`… και άλλοι ${paid.length - shown} εξοφλημένοι.`] : []),
+      ...(owed > 0 ? [`Σύνολο που οφείλεται: ${euro(owed / 100)}`] : [])
+    ].join('\n');
+  let shown = Math.min(paid.length, Math.max(0, WHO_PAID_ROWS - debts.length));
+  while (shown > 0 && text(shown).length > TELEGRAM_TEXT_MAX) shown--;
+  return text(shown);
 }

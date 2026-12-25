@@ -66,6 +66,9 @@ const _engine = async () => {
 };
 const _previewBotRentPayment = async (realmId: string, input: { tenantId: string; term: number; amountCents: number; type: string }) =>
   (await import('../managers/rentmanager.js')).previewBotRentPayment(realmId, input);
+// (WHOPAID) «ποιοι πλήρωσαν;»: the month's rows as the Rents list computes them (a reader)
+const _botRentsOfMonth = async (realmId: string, year: number, month: number) =>
+  (await import('../managers/rentmanager.js')).botRentsOfMonth(realmId, year, month);
 const _claimCommand = async (...a: Parameters<typeof BotExecution.claim>) => (await _engine()).claim(...a);
 const _runCommand = async (...a: Parameters<typeof BotExecution.run>) => (await _engine()).run(...a);
 const _resumeCommands = async (...a: Parameters<typeof BotExecution.resume>) => (await _engine()).resume(...a);
@@ -1157,7 +1160,9 @@ export function _defaultDeps(): InboxScanDeps {
           return vc?.dialogueId && vc.nonce
             ? { dialogueId: vc.dialogueId, nonce: vc.nonce, ...(vc.senderId != null ? { senderId: vc.senderId } : {}) }
             : null;
-        }
+        },
+        // (WHOPAID) «ποιοι πλήρωσαν;»: a reader of the month's rows, nothing else
+        rentsOfMonth: (realmId, year, month) => _botRentsOfMonth(realmId, year, month)
       })
   };
 }

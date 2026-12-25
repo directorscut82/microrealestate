@@ -50,7 +50,10 @@ import {
   Utterance,
   VoiceDecode,
   VoiceSession,
-  withoutMethods
+  withoutMethods,
+  whoPaidQuestion,
+  whoPaidText,
+  MonthRentRow
 } from '../managers/voicesession.js';
 import type { RecognizeMode, RecognizeResult } from '../managers/voiceasrclient.js';
 import { randomBytes } from 'crypto';
@@ -130,6 +133,11 @@ export interface VoiceHandlerDeps {
     realmId: string,
     by: { nonce: string } | { actId: string | number }
   ) => Promise<{ dialogueId: string; nonce: string; senderId?: number } | null>;
+  /**
+   * (WHOPAID) The month's rent rows as the Rents list computes them, for «ποιοι πλήρωσαν;»: a
+   * reader, nothing else. Absent: the question is not answered (the message is what it is today).
+   */
+  rentsOfMonth?: (realmId: string, year: number, month: number) => Promise<MonthRentRow[]>;
 }
 
 interface Msg {
@@ -209,6 +217,14 @@ export async function handleVoiceCommand(
   // it is not the next message after the confirmation (F1).
   if (msg.document?.file_id || msg.photo?.length || (!fileId && !text)) return false;
 
+  // (WHOPAID) «ποιοι πλήρωσαν;» is answered BESIDE the dialogue: before anything of it is read, so
+  // an open dialogue, its record and its buttons stay exactly as they were, and nothing is stored.
+  const asked = !fileId && deps.rentsOfMonth ? whoPaidQuestion(text, now) : null;
+  if (asked) {
+    const rows = await deps.rentsOfMonth!(realm.realmId, asked.year, asked.month);
+    await deps.sendReply(realm.botToken, msg.chat.id, whoPaidText(rows, asked.year, asked.month));
+    return true;
+  }
   let existing = activeSession(realm.realmId, now);
   // IDEMPOTENCY: Telegram delivers a message again when its offset was not stored. A
   // message a dialogue already consumed — the command, a middle answer, the final «ναι» —

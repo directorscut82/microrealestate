@@ -77,6 +77,9 @@ async function run(row) {
   const voice = [...(row.voice || [])];
   let offset = 0;
   let id = 100;
+  // (WHOPAID) the month «ποιοι πλήρωσαν;» asked about, and the one the last answer was for
+  let asking = null;
+  let answered = null;
   const voiceDeps = {
     now: () => NOW,
     newId: () => `s-${id}`,
@@ -84,7 +87,8 @@ async function run(row) {
     recognize: async (_a, mode) => heard(mode, voice.shift()),
     peopleForRealm: async () => people,
     sendReply: async () => {
-      lanes.push('dialogue');
+      lanes.push(asking ? 'whopaid' : 'dialogue');
+      if (asking) [answered, asking] = [asking, null];
       // Telegram numbers the bot's message after every message it had received; the fixtures'
       // own numbers are fixed, so the fake's number sits between them (BUTTONS F1)
       return id + 0.5;
@@ -92,7 +96,11 @@ async function run(row) {
     saveSample: async (s, terminal) => {
       samples.push({ outcome: s.outcome, terminal, ids: [...s.messageIds], s });
     },
-    sampleExists: async (_r, mid) => samples.some((x) => x.terminal === mid || x.ids.includes(mid))
+    sampleExists: async (_r, mid) => samples.some((x) => x.terminal === mid || x.ids.includes(mid)),
+    rentsOfMonth: async (_r, year, month) => {
+      asking = [month, year];
+      return [];
+    }
   };
   const deps = {
     now: () => NOW,
@@ -130,7 +138,7 @@ async function run(row) {
   const s = VS.activeSession(REALM.realmId, NOW.getTime());
   const slots = s ? s.slots : samples.length ? samples[samples.length - 1].s.slots : {};
   const kind = s ? (s.asked === 'whatToFix' ? 'fix' : s.asked) : samples[samples.length - 1]?.outcome;
-  return [
+  const state = [
     kind,
     slots.person ? slots.person.name : null,
     slots.amount ? slots.amount.value : null,
@@ -138,6 +146,9 @@ async function run(row) {
     slots.year ?? null,
     s ? stored : stored.slice(0, -1)
   ];
+  // (WHOPAID) the question answered: its month and year, and the open dialogue as it stays
+  if (lanes[lanes.length - 1] === 'whopaid') return ['whoPaid', ...answered, ...(s ? state : [])];
+  return state;
 }
 
 // prettier-ignore
@@ -646,7 +657,29 @@ const ROWS = [
   // BUTTONS R3: only a PLAIN yes validates; a yes with anything else that changes nothing is shown again
   {'id': 'BTN-D2-005', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι 317'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
   {'id': 'BTN-D2-006', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι, Αύγουστος 2025'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2025, []]},
-  {'id': 'BTN-D2-007', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350', 'ναι'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]}
+  {'id': 'BTN-D2-007', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350', 'ναι'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]},
+  // WHOPAID: «ποιοι πλήρωσαν;» is answered beside the dialogue; with an amount it is today's
+  {'id': 'WP-001', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν;'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-002', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-003', 'people': 'REV', 'msgs': ['ΠΟΙΟΙ ΠΛΗΡΩΣΑΝ?'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-004', 'people': 'REV', 'msgs': ['ποιος πλήρωσε;'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-005', 'people': 'REV', 'msgs': ['ποιοι δεν πλήρωσαν;'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-006', 'people': 'REV', 'msgs': ['ποιοι χρωστάνε'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-007', 'people': 'REV', 'msgs': ['ποιοι χρωστούν;'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-008', 'people': 'REV', 'msgs': ['ποιος χρωστάει?'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-009', 'people': 'REV', 'msgs': ['poioi plhrwsan'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-010', 'people': 'REV', 'msgs': ['poioi xrwstane?'], 'want': ['whoPaid', 12, 2026]},
+  {'id': 'WP-011', 'people': 'REV', 'msgs': ['ποιοι πληρωσαν τον Νοεμβριο'], 'want': ['whoPaid', 11, 2026]},
+  {'id': 'WP-012', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν τον Νοέμβριο 2025;'], 'want': ['whoPaid', 11, 2025]},
+  {'id': 'WP-013', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν το ενοίκιο τον Νοέμβριο'], 'want': ['whoPaid', 11, 2026]},
+  {'id': 'WP-014', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν; ενοίκιο Θήτα 317 Αύγουστος'], 'want': ['text']},
+  {'id': 'WP-021', 'people': 'REV', 'msgs': ['ποιοι πλήρωσαν ενοίκιο Θήτα 317 Αύγουστος'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'WP-015', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος ποιοι πλήρωσαν'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'WP-016', 'people': 'REV', 'msgs': ['ποιος πλήρωσε 317 Θήτα Αύγουστος'], 'want': ['text']},
+  {'id': 'WP-017', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ποιοι πλήρωσαν;'], 'want': ['whoPaid', 12, 2026, 'confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'WP-018', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317', 'ποιοι πλήρωσαν τον Οκτώβριο'], 'want': ['whoPaid', 10, 2026, 'month', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, null, null, []]},
+  {'id': 'WP-019', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317', 'ποιοι πλήρωσαν τον Οκτώβριο', 'Αύγουστος'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  {'id': 'WP-020', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'όχι', 'ποιος χρωστάει;'], 'want': ['whoPaid', 12, 2026, 'fix', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]}
 ];
 
 describe('the corpus of both review passes (fixed clock 22/12/2026)', () => {
