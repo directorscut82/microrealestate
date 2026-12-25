@@ -7647,11 +7647,8 @@ export async function _recomputeVacantOwnerCharges(
   // persisted, so the owner tab under-reported (Beta showed 0,21 €, owed
   // ~48,81 €). The breakdown's persistedVacantKeys dedup (getExpenseBreakdown
   // ~3030) drops its now-duplicate live row, so no double-count.
-  const isVariableExpense = (e: any) =>
-    (e.allocationMethod || 'equal') !== 'fixed' && !(Number(e.amount) > 0);
   for (const expense of activeExpenses) {
     const flagOn = !!expense.chargeOwnerWhenVacant;
-    const variable = isVariableExpense(expense);
     for (const unit of building.units) {
       if (!unit.propertyId) continue;
       if (occupied.has(String(unit.propertyId))) continue; // billed to renter
@@ -7659,25 +7656,29 @@ export async function _recomputeVacantOwnerCharges(
       // Empty unit → bill the owner only if the expense opts in; owner-occupied
       // unit → always the resident owner's own cost.
       if (!isResident && !flagOn) continue;
-      // VARIABLE expense → share = the persisted per-unit monthlyCharge for this
-      // expense+term (the statement figure the landlord entered). FIXED /
-      // amount>0 → compute from the engine as before.
-      let share: number;
-      if (variable) {
-        const mc = (unit.monthlyCharges || []).find(
-          (c: any) =>
-            Number(c.term) === term &&
-            String(c.expenseId) === String(expense._id)
-        );
-        share = mc ? Math.round((Number(mc.amount) || 0) * 100) / 100 : 0;
-      } else {
-        share = computeBuildingChargeForProperty(
-          buildingObj,
-          String(unit.propertyId),
-          expense,
-          term
-        );
-      }
+      // The unit's stored row(s) of this expense and month when there is one, as the tenants'
+      // line is billed: a row overrides the computed share (1_base.ts:264-277 and 1432-1471),
+      // a row of 0 included, and two rows (two bills of the month) are both billed
+      // (1_base.ts:324-327, the breakdown's lines of more than 0). Else the computed share.
+      const stored = (unit.monthlyCharges || []).filter(
+        (c: any) =>
+          Number(c.term) === term &&
+          c.expenseId &&
+          String(c.expenseId) === String(expense._id)
+      );
+      const share: number = stored.length
+        ? Math.round(
+            stored.reduce(
+              (s: number, c: any) => s + Math.max(0, Number(c.amount) || 0),
+              0
+            ) * 100
+          ) / 100
+        : computeBuildingChargeForProperty(
+            buildingObj,
+            String(unit.propertyId),
+            expense,
+            term
+          );
       if (share <= 0) continue;
       // vr| group (vacant + owner-resident share a namespace so an occupancy
       // flip carries the recorded payment; distinct from the fx| owner-fixed
@@ -8710,9 +8711,9 @@ export async function computeVariableEstimate(
   for (const term of [...byTerm.keys()].sort((a, b) => a - b)) {
     const group = byTerm.get(term) as VariableEstimatePlan[];
     const wanted = new Set(group.map((p) => p.expenseId));
-    // What the month holds of these expenses with nothing typed: the figure counts it already. An
-    // expense whose shares do not depend on the typed figure (one with an amount of its own, one
-    // split by `fixed`) holds the same rows with the average, and changes nothing.
+    // What the month holds of these expenses with nothing typed: the figure counts it already. The
+    // average stamped below becomes the units' rows, and the owner's share follows those rows as the
+    // tenants' line does, whatever the expense's own amount or split (`_recomputeVacantOwnerCharges`).
     await _recomputeVacantOwnerCharges(copy, realmId, term);
     const already = sharesHeld(term, wanted);
     for (const plan of group) {

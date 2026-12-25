@@ -533,9 +533,12 @@ describe('the estimate of the missing months is the owners’ part of the averag
     expectOwnersAddUp(o);
   });
 
-  it('an expense whose owner shares do not depend on the figure typed (split by «fixed»): typing the average adds nothing to what the figure holds, the estimate is 0', async () => {
-    // saved with «fixed» and no amount of its own, as the old forms allowed: the figure counts the
-    // empty apartments' 30 + 20 in every active month, typed or not
+  it('an expense split by «fixed» with no amount of its own: the average typed becomes rows, and the owner follows them as the tenants do', async () => {
+    // saved with «fixed» and no amount of its own, as the old forms allowed: with nothing typed the
+    // empty apartments' owner owes their 30 + 20 of the allocation; a figure typed is split equally
+    // (the statement's rule for «fixed» with no amount) and the rows it writes are billed instead,
+    // to the tenants and to the owner alike: the average 200 → 40 + 40, so each of the 9 months
+    // with nothing typed (April–December) adds 80 − 50 = 30 to the estimate
     const v = variable({
       allocationMethod: 'fixed',
       customAllocations: [
@@ -547,8 +550,8 @@ describe('the estimate of the missing months is the owners’ part of the averag
       extra: { ownerMonthlyExpenses: [] }
     });
     const o = await overviewOf();
-    expect(columns(o)).toEqual([300, 300, 600]);
-    expect((await ownerYearOf()).variable).toBe(0);
+    expect(columns(o)).toEqual([300, 570, 870]);
+    expect((await ownerYearOf()).variable).toBe(270);
   });
 
   it('the building it is run on is left exactly as it is: nothing changed, nothing to save', async () => {
