@@ -18,6 +18,7 @@ import { readFileSync } from 'fs';
 import { refusal } from '../../utils/refusal.js';
 import { fileURLToPath } from 'url';
 import path from 'path';
+import { readOffThread } from './readerpool.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_DIR = path.resolve(__dirname, '../../../models');
@@ -168,7 +169,7 @@ function _maybeSelfHealOcr() {
 // utility bill never exceeds this, and OCR beyond it wouldn't find bill fields.
 const MAX_PDF_PAGES = 10;
 
-export async function rasterizePdfToImages(buffer: Buffer): Promise<Buffer[]> {
+async function rasterizePdfToImagesHere(buffer: Buffer): Promise<Buffer[]> {
   const { PDFiumLibrary } = await import('@hyzyla/pdfium');
   const { default: sharp } = await import('sharp');
   const lib = await PDFiumLibrary.init();
@@ -387,7 +388,7 @@ function recognizeWithTimeout(svc: any, img: any): Promise<any> {
  * The first call initializes the ONNX sessions (~2s, ~175MB); subsequent
  * calls reuse the warm singleton. Calls are serialized (see _ocrChain).
  */
-export async function ocrImage(buffer: Buffer): Promise<string> {
+async function ocrImageHere(buffer: Buffer): Promise<string> {
   const run = _ocrChain.then(() => _ocrImageInner(buffer));
   // Keep the chain alive even if this call rejects, so one bad image doesn't
   // wedge every later call. Swallow only on the chain copy, not the returned one.
@@ -448,7 +449,7 @@ export interface OcrLine {
  * caller (Tier-1 field recovery) can re-crop a specific line from the ORIGINAL
  * full-res image and re-OCR it in isolation for more px-per-digit.
  */
-export async function ocrImageWithBoxes(
+async function ocrImageWithBoxesHere(
   buffer: Buffer
 ): Promise<{ lines: OcrLine[]; origWidth: number; origHeight: number }> {
   // Serialize through the SAME _ocrChain as ocrImage (Step-7 round-3): this
@@ -512,7 +513,7 @@ async function _ocrImageWithBoxesInner(
  * that crop. Returns the recovered text (may still be wrong; the caller
  * re-validates the checksum). MEASURED to recover dropped IBAN/RF digits.
  */
-export async function recropAndOcr(
+async function recropAndOcrHere(
   originalBuffer: Buffer,
   line: OcrLine,
   padPx = 8
@@ -542,5 +543,43 @@ export async function recropAndOcr(
     .extract({ left, top, width, height })
     .png()
     .toBuffer();
-  return ocrImage(crop);
+  return ocrImageHere(crop);
+}
+
+// The readers above, run where they are called: in the reader's worker thread
+// (readerworker.ts), and on the main thread when that worker cannot read (readerpool.ts).
+export const readersHere = {
+  ocrImage: ocrImageHere,
+  ocrImageWithBoxes: ocrImageWithBoxesHere,
+  recropAndOcr: recropAndOcrHere,
+  rasterizePdfToImages: rasterizePdfToImagesHere
+};
+
+// What every caller uses: the same readers, done in the worker thread (PHOTO-1).
+export function ocrImage(buffer: Buffer): Promise<string> {
+  return readOffThread('ocrImage', [buffer], () => ocrImageHere(buffer));
+}
+
+export function ocrImageWithBoxes(
+  buffer: Buffer
+): Promise<{ lines: OcrLine[]; origWidth: number; origHeight: number }> {
+  return readOffThread('ocrImageWithBoxes', [buffer], () =>
+    ocrImageWithBoxesHere(buffer)
+  );
+}
+
+export function recropAndOcr(
+  originalBuffer: Buffer,
+  line: OcrLine,
+  padPx = 8
+): Promise<string> {
+  return readOffThread('recropAndOcr', [originalBuffer, line, padPx], () =>
+    recropAndOcrHere(originalBuffer, line, padPx)
+  );
+}
+
+export function rasterizePdfToImages(buffer: Buffer): Promise<Buffer[]> {
+  return readOffThread('rasterizePdfToImages', [buffer], () =>
+    rasterizePdfToImagesHere(buffer)
+  );
 }
