@@ -366,6 +366,11 @@ export default function routes(): express.Router {
     '/:id/expenses/:expenseId',
     Middlewares.asyncWrapper(buildingManager.removeExpense as any)
   );
+  // What «Τερματισμός από τον τρέχοντα μήνα» would set (the delete dialog asks it)
+  buildingsRouter.get(
+    '/:id/expenses/:expenseId/ending',
+    Middlewares.asyncWrapper(buildingManager.expenseEnding as any)
+  );
   // Contractors
   buildingsRouter.post(
     '/:id/contractors',

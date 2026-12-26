@@ -384,6 +384,8 @@
   "End date": "Ημερομηνία λήξης",
   "End date must be after start date": "Η ημερομηνία λήξης πρέπει να είναι μετά την ημερομηνία έναρξης.",
   "End from current month": "Τερματισμός από τον τρέχοντα μήνα",
+  "End from {{month}}": "Τερματισμός από τον {{month}}",
+  "{{recorded}} already has an entry and stays as it is. To remove its charge too, first empty its amount or delete its bill in the «Monthly entry».": "Ο {{recorded}} έχει ήδη καταχώρηση και μένει όπως είναι. Για να αφαιρέσετε και τη χρέωσή του, αδειάστε πρώτα το ποσό του ή διαγράψτε τον λογαριασμό του στη «Μηνιαία Καταχώρηση».",
   "Energy Certificate": "Ενεργειακό Πιστοποιητικό",
   "Energy Certificate Issue Date": "Ημερομηνία έκδοσης πιστοποιητικού ενεργειακής απόδοσης",
   "Energy Class": "Ενεργειακή Κατάταξη",

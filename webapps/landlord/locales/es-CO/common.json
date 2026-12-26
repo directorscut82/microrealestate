@@ -339,6 +339,8 @@
   "End date": "Fecha de finalización",
   "End date must be after start date": "La fecha de fin debe ser posterior a la de inicio",
   "End from current month": "End from current month",
+  "End from {{month}}": "End from {{month}}",
+  "{{recorded}} already has an entry and stays as it is. To remove its charge too, first empty its amount or delete its bill in the «Monthly entry».": "{{recorded}} already has an entry and stays as it is. To remove its charge too, first empty its amount or delete its bill in the «Monthly entry».",
   "Energy Certificate": "Energy Certificate",
   "Energy Certificate Issue Date": "Fecha de emisión del certificado energético",
   "Energy Class": "Energy Class",

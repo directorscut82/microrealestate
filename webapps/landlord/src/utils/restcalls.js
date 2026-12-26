@@ -505,6 +505,14 @@ export async function updateBuildingExpense(buildingId, expense) {
   return response.data;
 }
 
+// What «Τερματισμός από τον τρέχοντα μήνα» would set: { endTerm, last } (`last` = the recorded month it
+// stays in force for, or null)
+export async function fetchBuildingExpenseEnding(buildingId, expenseId) {
+  const response = await apiFetcher().get(
+    `/buildings/${buildingId}/expenses/${expenseId}/ending`
+  );
+  return response.data;
+}
 export async function removeBuildingExpense(
   buildingId,
   expenseId,

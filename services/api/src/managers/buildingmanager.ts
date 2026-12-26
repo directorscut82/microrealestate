@@ -5709,6 +5709,66 @@ export async function updateExpense(req: Req, res: Res) {
   return res.json(result[0]);
 }
 
+// «Τερματισμός από τον τρέχοντα μήνα» never deletes what is recorded; it ends AFTER it. `last` is
+// the latest month, at or after the organisation's current one, that holds a unit row or a bill
+// of the expense (any status); none → the month before the current one. An end the expense
+// already has is never moved later: that would bring back the months it skipped. `last` is
+// returned only when the expense stays in force this month (the dialog names it).
+async function _softEndOf(
+  realmId: string,
+  buildingId: string,
+  building: any,
+  expense: any
+): Promise<{ endTerm: number; last: number | null }> {
+  const current = orgTerm();
+  const expId = String(expense._id);
+  const month = (t: unknown) => Math.floor(Number(t) / 10000);
+  let lastMonth = 0;
+  const hold = (t: unknown) => {
+    const m = month(t);
+    if (Number.isFinite(m) && m >= month(current) && m > lastMonth)
+      lastMonth = m;
+  };
+  for (const unit of building.units || []) {
+    for (const c of unit.monthlyCharges || []) {
+      if (String(c.expenseId) === expId) hold(c.term);
+    }
+  }
+  // Every bill's month read and compared as a number: a restored backup may hold it as text,
+  // which a `$gte` on the query would not match.
+  const bills: any[] = await Collections.Bill.find(
+    { realmId, buildingId: String(buildingId), expenseId: expId },
+    { term: 1 }
+  ).lean();
+  for (const b of bills || []) hold(b.term);
+  let endTerm = lastMonth
+    ? lastMonth * 10000 + 100
+    : Number(
+        orgNow().startOf('month').subtract(1, 'month').format('YYYYMMDDHH')
+      );
+  const existing = Number(expense.endTerm);
+  if (existing > 0 && month(existing) <= month(endTerm)) endTerm = existing;
+  return { endTerm, last: month(endTerm) >= month(current) ? endTerm : null };
+}
+
+// What «Τερματισμός» would do, asked by the delete dialog when it opens.
+export async function expenseEnding(req: Req, res: Res) {
+  const realm = req.realm;
+  const { id, expenseId } = req.params;
+  const building = await Collections.Building.findOne({
+    _id: id,
+    realmId: realm!._id
+  });
+  _findBuilding(building, id);
+  const expense = (building as any).expenses.id(expenseId);
+  if (!expense) {
+    throw new ServiceError('Expense does not exist', 404);
+  }
+  return res.json(
+    await _softEndOf(realm!._id as string, id, building, expense)
+  );
+}
+
 export async function removeExpense(req: Req, res: Res) {
   const realm = req.realm;
   const { id, expenseId } = req.params;
@@ -5727,9 +5787,11 @@ export async function removeExpense(req: Req, res: Res) {
   }
 
   if (mode === 'soft') {
-    // Set endTerm to previous month so it stops applying from current month
-    const endTerm = Number(
-      orgNow().startOf('month').subtract(1, 'month').format('YYYYMMDDHH')
+    const { endTerm } = await _softEndOf(
+      realm!._id as string,
+      id,
+      building,
+      expense
     );
     expense.set({ endTerm });
   } else {

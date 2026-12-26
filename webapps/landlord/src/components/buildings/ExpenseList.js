@@ -1,5 +1,6 @@
 import {
   addBuildingExpense,
+  fetchBuildingExpenseEnding,
   fetchTenants,
   QueryKeys,
   removeBuildingExpense,
@@ -71,6 +72,10 @@ import {
   expenseMonthlyCost,
   isVariableExpense
 } from '../../utils/variableExpense';
+import {
+  termMonthYearAccusative,
+  termMonthYearNominative
+} from '../../utils/greekMonths';
 
 // What «Επαναλαμβανόμενη» says: the shared rule given the monthly cost, as the panel's box asks
 // it. A one-off is «Όχι». A recurring expense that is not κυμαινόμενο and costs nothing a month
@@ -82,9 +87,16 @@ function recurringKind(expense) {
   return cost > 0 ? 'fixed' : 'unfinished';
 }
 
+// The month after a YYYYMMDDHH term, as a term
+function nextMonthTerm(term) {
+  const ym = Math.floor(Number(term) / 10000);
+  const next = ym % 100 === 12 ? (Math.floor(ym / 100) + 1) * 100 + 1 : ym + 1;
+  return next * 10000 + 100;
+}
+
 
 export default function ExpenseList({ building, onAddRepair }) {
-  const { t } = useTranslation('common');
+  const { t, lang } = useTranslation('common');
   const queryClient = useQueryClient();
   const [openExpenseDialog, setOpenExpenseDialog] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState(null);
@@ -129,10 +141,27 @@ export default function ExpenseList({ building, onAddRepair }) {
     setOpenExpenseDialog(true);
   }, []);
 
-  const handleDeleteExpense = useCallback((expense) => {
-    setExpenseToDelete(expense);
-    setOpenConfirmDelete(true);
-  }, []);
+  const handleDeleteExpense = useCallback(
+    (expense) => {
+      // asked afresh at every opening: what is recorded may have changed since
+      queryClient.removeQueries({
+        queryKey: ['expense-ending', building?._id, String(expense._id)]
+      });
+      setExpenseToDelete(expense);
+      setOpenConfirmDelete(true);
+    },
+    [queryClient, building?._id]
+  );
+
+  // What «Τερματισμός» would set, from the server: a month that already holds a figure or a
+  // bill keeps the expense in force until it (its `last`)
+  const endingQuery = useQuery({
+    queryKey: ['expense-ending', building?._id, String(expenseToDelete?._id)],
+    queryFn: () =>
+      fetchBuildingExpenseEnding(building._id, expenseToDelete._id),
+    enabled: openConfirmDelete && !!expenseToDelete && !!building?._id
+  });
+  const endingLast = endingQuery.data?.last || null;
 
   const deleteImpact = useMemo(() => {
     if (!expenseToDelete || !building) return { months: 0 };
@@ -387,7 +416,9 @@ export default function ExpenseList({ building, onAddRepair }) {
               <button
                 type="button"
                 className="w-full rounded-lg border border-border p-4 text-left hover:bg-muted/50 transition-colors disabled:opacity-50"
-                disabled={isDeleting}
+                disabled={
+                  isDeleting || !endingQuery.data || endingQuery.isFetching
+                }
                 onClick={() => handleDelete('soft')}
               >
                 <div className="flex gap-3 items-start">
@@ -396,10 +427,24 @@ export default function ExpenseList({ building, onAddRepair }) {
                   </div>
                   <div>
                     <span className="font-medium text-sm">
-                      {t('End from current month')}
+                      {endingLast
+                        ? t('End from {{month}}', {
+                            month: termMonthYearAccusative(
+                              nextMonthTerm(endingLast),
+                              lang
+                            )
+                          })
+                        : t('End from current month')}
                     </span>
                     <span className="block text-xs text-muted-foreground mt-0.5">
-                    {t('Keeps historical charges intact. Stops applying from this month.')}
+                    {endingLast
+                      ? t(
+                          '{{recorded}} already has an entry and stays as it is. To remove its charge too, first empty its amount or delete its bill in the «Monthly entry».',
+                          {
+                            recorded: termMonthYearNominative(endingLast, lang)
+                          }
+                        )
+                      : t('Keeps historical charges intact. Stops applying from this month.')}
                     </span>
                   </div>
                 </div>
