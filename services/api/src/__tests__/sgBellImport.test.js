@@ -512,17 +512,19 @@ describe('the scanner: the month warnings, the parser warnings, the documents', 
     return state.created[0];
   }
 
-  it('item 12: an expense that starts after the bill — «, γι\' αυτό δεν θα χρεωθεί σε κανέναν.»', async () => {
+  // OUTOFRANGE-B1 (O1, 26/12/2026): the ending «, γι' αυτό δεν θα χρεωθεί σε κανέναν» was
+  // false (a recorded bill IS charged to its month's tenants) and goes; the true half stays.
+  it('item 12: an expense that starts after the bill — the true half only (OUTOFRANGE-B1)', async () => {
     const row = await withExpense({ name: 'ΔΕΗ κοινοχρήστων', startTerm: 2026110100 });
     expect(row.warnings.map((w) => [w.code, w.message])).toEqual([
       [
         'bill-term-before-expense-start',
-        "Η δαπάνη «ΔΕΗ κοινοχρήστων» ξεκινά τον Νοέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026, γι' αυτό δεν θα χρεωθεί σε κανέναν."
+        'Η δαπάνη «ΔΕΗ κοινοχρήστων» ξεκινά τον Νοέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
       ]
     ]);
   });
 
-  it('item 12: an expense that ended before the bill', async () => {
+  it('item 12: an expense that ended before the bill — the true half only (OUTOFRANGE-B1)', async () => {
     const row = await withExpense({
       name: 'ΔΕΗ κοινοχρήστων',
       startTerm: 2026010100,
@@ -531,9 +533,34 @@ describe('the scanner: the month warnings, the parser warnings, the documents', 
     expect(row.warnings.map((w) => [w.code, w.message])).toEqual([
       [
         'bill-term-after-expense-end',
-        "Η δαπάνη «ΔΕΗ κοινοχρήστων» έληξε τον Σεπτέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026, γι' αυτό δεν θα χρεωθεί σε κανέναν."
+        'Η δαπάνη «ΔΕΗ κοινοχρήστων» έληξε τον Σεπτέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
       ]
     ]);
+  });
+
+  it('OUTOFRANGE-B1: a one-off of another month — the new sentence, its own stable code', async () => {
+    const row = await withExpense({
+      name: 'ΔΕΗ κοινοχρήστων',
+      isRecurring: false,
+      startTerm: 2026090100
+    });
+    expect(row.warnings.map((w) => [w.code, w.message])).toEqual([
+      [
+        'bill-term-not-the-one-off-month',
+        'Η δαπάνη «ΔΕΗ κοινοχρήστων» αφορά τον Σεπτέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
+      ]
+    ]);
+  });
+
+  it("OUTOFRANGE-B1: a one-off of the bill's month, and a start in the middle of it — no warning", async () => {
+    const oneOff = await withExpense({
+      name: 'ΔΕΗ κοινοχρήστων',
+      isRecurring: false,
+      startTerm: 2026101500
+    });
+    expect(oneOff.warnings).toEqual([]);
+    const midMonth = await withExpense({ name: 'ΔΕΗ κοινοχρήστων', startTerm: 2026101500 });
+    expect(midMonth.warnings).toEqual([]);
   });
 
   it('item 12: an expense with no start month keeps its sentence', async () => {

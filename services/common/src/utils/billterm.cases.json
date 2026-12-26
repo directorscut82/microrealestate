@@ -136,5 +136,408 @@
       "fits": false,
       "reason": "no-start"
     }
+  },
+  {
+    "name": "by month: a start in the middle of the bill's month holds the whole month (OUTOFRANGE-B1)",
+    "expense": {
+      "startTerm": 2026121500
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "by month: the month before a mid-month start is still before-start",
+    "expense": {
+      "startTerm": 2026121500
+    },
+    "term": 2026113000,
+    "expected": {
+      "fits": false,
+      "reason": "before-start",
+      "startTerm": 2026121500
+    }
+  },
+  {
+    "name": "by month: a bill dated inside the start month fits (2026121500 against 2026120100)",
+    "expense": {
+      "startTerm": 2026120100
+    },
+    "term": 2026121500,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "by month: a bill dated inside the end month fits (inclusive)",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": 2026120100
+    },
+    "term": 2026121500,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "by month: the month after the end is after-end",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": 2026121500
+    },
+    "term": 2027010100,
+    "expected": {
+      "fits": false,
+      "reason": "after-end",
+      "endTerm": 2026121500
+    }
+  },
+  {
+    "name": "one-off in the bill's month → fits",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100
+    },
+    "term": 2026110100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "one-off, the bill dated another day of its month → fits",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100
+    },
+    "term": 2026111500,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "one-off, the bill a month later → one-off-other-month",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": false,
+      "reason": "one-off-other-month",
+      "startTerm": 2026110100
+    }
+  },
+  {
+    "name": "one-off, the bill a month earlier → one-off-other-month",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100
+    },
+    "term": 2026100100,
+    "expected": {
+      "fits": false,
+      "reason": "one-off-other-month",
+      "startTerm": 2026110100
+    }
+  },
+  {
+    "name": "one-off with an end month far away: still its start month only",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100,
+      "endTerm": 2027120100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": false,
+      "reason": "one-off-other-month",
+      "startTerm": 2026110100
+    }
+  },
+  {
+    "name": "one-off with no start → no-start, as before",
+    "expense": {
+      "isRecurring": false
+    },
+    "term": 2026110100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "one-off with an empty-string start → no-start",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": ""
+    },
+    "term": 2026110100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "one-off with terms as text compares numerically",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": "2026110100"
+    },
+    "term": "2026120100",
+    "expected": {
+      "fits": false,
+      "reason": "one-off-other-month",
+      "startTerm": 2026110100
+    }
+  },
+  {
+    "name": "one-off, unknown bill month → no warning",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026110100
+    },
+    "term": null,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "isRecurring null is not a one-off (as the panel reads it)",
+    "expense": {
+      "isRecurring": null,
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "isRecurring absent is not a one-off",
+    "expense": {
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "isRecurring true: a later month fits",
+    "expense": {
+      "isRecurring": true,
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "isRecurring 0 is not a one-off (only false is, as the panel reads it)",
+    "expense": {
+      "isRecurring": 0,
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "isRecurring 'false' as text is not a one-off (as the panel reads it)",
+    "expense": {
+      "isRecurring": "false",
+      "startTerm": 2026110100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "an end before its start: a month between them is before-start",
+    "expense": {
+      "startTerm": 2026080100,
+      "endTerm": 2026060100
+    },
+    "term": 2026070100,
+    "expected": {
+      "fits": false,
+      "reason": "before-start",
+      "startTerm": 2026080100
+    }
+  },
+  {
+    "name": "an end before its start: its end month is before-start",
+    "expense": {
+      "startTerm": 2026080100,
+      "endTerm": 2026060100
+    },
+    "term": 2026060100,
+    "expected": {
+      "fits": false,
+      "reason": "before-start",
+      "startTerm": 2026080100
+    }
+  },
+  {
+    "name": "an end before its start: a month after both is after-end",
+    "expense": {
+      "startTerm": 2026080100,
+      "endTerm": 2026060100
+    },
+    "term": 2026090100,
+    "expected": {
+      "fits": false,
+      "reason": "after-end",
+      "endTerm": 2026060100
+    }
+  },
+  {
+    "name": "an end of '' is no end",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": ""
+    },
+    "term": 2030010100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "an end of 0 is no end",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": 0
+    },
+    "term": 2030010100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "an end as text compares numerically",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": "2026060100"
+    },
+    "term": 2026070100,
+    "expected": {
+      "fits": false,
+      "reason": "after-end",
+      "endTerm": 2026060100
+    }
+  },
+  {
+    "name": "a null startTerm → no-start",
+    "expense": {
+      "startTerm": null
+    },
+    "term": 2026060100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "an empty-string startTerm → no-start",
+    "expense": {
+      "startTerm": ""
+    },
+    "term": 2026060100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "R5: an end whose month is 00 is no end (no «έληξε τον ,»)",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": 2026000100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "R5: an end whose month is 13 is no end",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": 2026130100
+    },
+    "term": 2027020100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "R5: an end of month 00 as text is no end",
+    "expense": {
+      "startTerm": 2026010100,
+      "endTerm": "2026000100"
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "R5: a start whose month is 00 is no start",
+    "expense": {
+      "startTerm": 2026000100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "R5: a one-off whose month is 13 has no start",
+    "expense": {
+      "isRecurring": false,
+      "startTerm": 2026130100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": false,
+      "reason": "no-start"
+    }
+  },
+  {
+    "name": "R5: a bill month 00 is unknown: no warning",
+    "expense": {
+      "startTerm": 2027010100
+    },
+    "term": 2026000100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "R5: a bill month 13 is unknown: no warning",
+    "expense": {
+      "startTerm": 2027010100
+    },
+    "term": 2026130100,
+    "expected": {
+      "fits": true
+    }
+  },
+  {
+    "name": "R5: December and January still compare (months 12 and 01)",
+    "expense": {
+      "startTerm": 2027010100
+    },
+    "term": 2026120100,
+    "expected": {
+      "fits": false,
+      "reason": "before-start",
+      "startTerm": 2027010100
+    }
   }
 ]

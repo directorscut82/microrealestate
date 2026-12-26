@@ -378,18 +378,35 @@ describe('the charge that did not go through (items 20, 21)', () => {
   });
 });
 
-describe('an expense that starts after the bill (item 22)', () => {
+// OUTOFRANGE-B1 (O1, 26/12/2026): the old K3 ended «, so it will not be charged to anyone»,
+// which is false (a recorded bill IS charged); its true half stays as K3, and two new
+// sentences join it: after the end, and a one-off of another month. The old key is gone.
+describe("an expense whose dates do not hold the bill's month (item 22, OUTOFRANGE-B1)", () => {
   const K3 =
+    'The expense «{{expense}}» starts in {{start}}, but this bill is for {{bill}}.';
+  const K_END =
+    'The expense «{{expense}}» ended in {{end}}, but this bill is for {{bill}}.';
+  const K_ONE =
+    'The expense «{{expense}}» is for {{month}}, but this bill is for {{bill}}.';
+  const OLD_K3 =
     'The expense «{{expense}}» starts in {{start}}, but this bill is for {{bill}}, so it will not be charged to anyone.';
 
   it('the window says it with the expense\'s name and the two months', () => {
     const values = {
       expense: 'ΔΕΗ κοινοχρήστων',
       start: termMonthYearAccusative(2026110100, 'el'),
+      end: termMonthYearAccusative(2026090100, 'el'),
+      month: termMonthYearAccusative(2026090100, 'el'),
       bill: termMonthYearAccusative(2026100100, 'el')
     };
     expect(tFor('el')(K3, values)).toBe(
-      "Η δαπάνη «ΔΕΗ κοινοχρήστων» ξεκινά τον Νοέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026, γι' αυτό δεν θα χρεωθεί σε κανέναν."
+      'Η δαπάνη «ΔΕΗ κοινοχρήστων» ξεκινά τον Νοέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
+    );
+    expect(tFor('el')(K_END, values)).toBe(
+      'Η δαπάνη «ΔΕΗ κοινοχρήστων» έληξε τον Σεπτέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
+    );
+    expect(tFor('el')(K_ONE, values)).toBe(
+      'Η δαπάνη «ΔΕΗ κοινοχρήστων» αφορά τον Σεπτέμβριο 2026, ενώ ο λογαριασμός αφορά τον Οκτώβριο 2026.'
     );
     // (importing moment's Greek locale made it the default one; the English page has its own)
     moment.locale('en');
@@ -400,23 +417,34 @@ describe('an expense that starts after the bill (item 22)', () => {
     };
     moment.locale('el');
     expect(tFor('en')(K3, en)).toBe(
-      'The expense «ΔΕΗ κοινοχρήστων» starts in November 2026, but this bill is for October 2026, so it will not be charged to anyone.'
+      'The expense «ΔΕΗ κοινοχρήστων» starts in November 2026, but this bill is for October 2026.'
     );
   });
 
-  it('the dialog passes the expense name; the case it shows is still «starts later»', () => {
+  // (R4: the sentence is one component, BillDatesWarning, shared by the window and the bell)
+  it('the dialog passes the expense name and its start month for «starts later»', () => {
     const dialog = code('components/buildings/BillImportDialog.js');
     expect(dialog).toMatch(
-      /'The expense «\{\{expense\}\}» starts in \{\{start\}\}, but this bill is for \{\{bill\}\}, so it will not be charged to anyone\.',\s*\{\s*expense: targetExpense\.name,\s*start: termMonthYearAccusative\(\s*targetExpense\.startTerm,\s*lang\s*\),\s*bill: termMonthYearAccusative\(billTerm, lang\)\s*\}/
+      /'The expense «\{\{expense\}\}» starts in \{\{start\}\}, but this bill is for \{\{bill\}\}\.',\s*\{\s*expense: expense\.name,\s*start: termMonthYearAccusative\(\s*expense\.startTerm,\s*lang\s*\),\s*bill: termMonthYearAccusative\(billTerm, lang\)\s*\}/
+    );
+    expect(dialog).toContain(
+      '<BillDatesWarning expense={targetExpense} billTerm={billTerm} />'
     );
   });
 
-  it('every language has K3 with its three placeholders', () => {
+  it('every language has the three keys with their placeholders, and not the old one', () => {
     for (const l of LOCALES) {
-      expect([l, typeof dict[l][K3]]).toEqual([l, 'string']);
-      for (const slot of ['{{expense}}', '{{start}}', '{{bill}}']) {
-        expect([l, slot, dict[l][K3].includes(slot)]).toEqual([l, slot, true]);
+      for (const [key, slots] of [
+        [K3, ['{{expense}}', '{{start}}', '{{bill}}']],
+        [K_END, ['{{expense}}', '{{end}}', '{{bill}}']],
+        [K_ONE, ['{{expense}}', '{{month}}', '{{bill}}']]
+      ]) {
+        expect([l, typeof dict[l][key]]).toEqual([l, 'string']);
+        for (const slot of slots) {
+          expect([l, slot, dict[l][key].includes(slot)]).toEqual([l, slot, true]);
+        }
       }
+      expect([l, OLD_K3 in dict[l]]).toEqual([l, false]);
     }
   });
 });

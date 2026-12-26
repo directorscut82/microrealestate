@@ -173,7 +173,7 @@ test('a PARSE FAILURE shows the reason and advice that can be followed', async (
   expect(text).toMatch(/δεν υποστηρίζεται|δεν διαβάστηκε|δεν αναγνωρίστηκε/);
 });
 
-test('WARNINGS reach the screen — a bill on a month nobody is charged for', async ({
+test("WARNINGS reach the screen — a bill on a month outside its expense's dates", async ({
   page
 }) => {
   // THE DEFECT THIS EXISTS FOR. The scanner records this warning and GET /inbox
@@ -187,8 +187,10 @@ test('WARNINGS reach the screen — a bill on a month nobody is charged for', as
   // against a shape the application can never write. Meanwhile the real scanner pushed
   // the same bare string and mongoose rejected the entire document, destroying every
   // Telegram bill that earned a warning. The test lied in the direction that hid it.
+  // OUTOFRANGE-B1 (O1, 26/12/2026): the scanner's sentence no longer ends «γι' αυτό δεν θα
+  // χρεωθεί σε κανέναν» (false: a recorded bill IS charged); the true half is what it writes.
   const warning =
-    "Η δαπάνη «ΔΕΗ» ξεκινά τον Αύγουστο 2026, ενώ ο λογαριασμός αφορά τον Ιούνιο 2026, γι' αυτό δεν θα χρεωθεί σε κανέναν.";
+    'Η δαπάνη «ΔΕΗ» ξεκινά τον Αύγουστο 2026, ενώ ο λογαριασμός αφορά τον Ιούνιο 2026.';
   seedItem(`{
     parsed: {
       provider: 'deh',
@@ -208,9 +210,8 @@ test('WARNINGS reach the screen — a bill on a month nobody is charged for', as
   });
   await expect(page.locator('[data-cy=inboxItemWarnings]')).toBeVisible();
   const text = await page.locator('body').innerText();
-  // The whole sentence, because the useful part is WHY: which expense, which month,
-  // and that it reaches nobody.
-  expect(text).toContain('δεν θα χρεωθεί σε κανέναν');
+  // The whole sentence, because the useful part is WHY: which expense, which month.
+  expect(text).toContain(warning);
   expect(text).toContain('ΔΕΗ');
 });
 

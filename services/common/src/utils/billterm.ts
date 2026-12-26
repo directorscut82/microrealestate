@@ -27,6 +27,8 @@ export interface TermRangeLike {
   /** YYYYMMDDHH, e.g. 2026080100. */
   startTerm?: number | string | null;
   endTerm?: number | string | null;
+  /** `false` only: a one-off, in force in the month of its start alone (as the panel reads it). */
+  isRecurring?: boolean | null;
 }
 
 export type BillTermFit =
@@ -36,7 +38,9 @@ export type BillTermFit =
   /** The expense ended before the month the bill covers. */
   | { fits: false; reason: 'after-end'; endTerm: number }
   /** No startTerm at all — the expense is charged for no month whatsoever. */
-  | { fits: false; reason: 'no-start' };
+  | { fits: false; reason: 'no-start' }
+  /** A one-off expense of another month than the bill's. */
+  | { fits: false; reason: 'one-off-other-month'; startTerm: number };
 
 function toTerm(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
@@ -44,6 +48,10 @@ function toTerm(value: unknown): number | null {
   // A term is a 10-digit YYYYMMDDHH. Anything else is not comparable, and guessing
   // would produce a confident wrong answer about money.
   if (!Number.isFinite(n) || n <= 0) return null;
+  // OUTOFRANGE-B1 R5: a month that is not 1 to 12 (2026000100: the api accepts it, a restored
+  // backup can hold it) is no date either; a sentence about it read «έληξε τον ,».
+  const month = Math.floor(Math.trunc(n) / 10000) % 100;
+  if (month < 1 || month > 12) return null;
   return Math.trunc(n);
 }
 
@@ -64,8 +72,18 @@ export function billTermFitsExpense(
   if (term === null) return { fits: true };
 
   if (start === null) return { fits: false, reason: 'no-start' };
-  if (term < start) return { fits: false, reason: 'before-start', startTerm: start };
-  if (end !== null && term > end) return { fits: false, reason: 'after-end', endTerm: end };
+  // By MONTH (YYYYMM), as the rent engine reads the dates: a term may carry a day
+  // (2026121500), and the whole month of a start or an end is in force.
+  const month = (t: number) => Math.floor(t / 10000);
+  if (expense?.isRecurring === false) {
+    return month(term) === month(start)
+      ? { fits: true }
+      : { fits: false, reason: 'one-off-other-month', startTerm: start };
+  }
+  if (month(term) < month(start))
+    return { fits: false, reason: 'before-start', startTerm: start };
+  if (end !== null && month(term) > month(end))
+    return { fits: false, reason: 'after-end', endTerm: end };
   return { fits: true };
 }
 

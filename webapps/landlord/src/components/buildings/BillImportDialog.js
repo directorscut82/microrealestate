@@ -51,6 +51,7 @@ import { greekReasonOf, markedText } from '../../utils/serverReason';
 import ResponsiveDialog from '../ResponsiveDialog';
 import { Switch } from '../ui/switch';
 import { termMonthYearAccusative } from '../../utils/greekMonths';
+import { billTermFitsExpense } from '../../utils/billTerm';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import useFormatNumber from '../../hooks/useFormatNumber';
@@ -89,6 +90,99 @@ const MISSING_FIELD_LABEL = {
   issueDate: 'Issue date',
   dueDate: 'Due Date'
 };
+
+// «11/2026» of a YYYYMMDDHH term; null for no term or a month that is no month (R5).
+function monthYearDigits(term) {
+  const n = Number(term);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const t = Math.trunc(n);
+  const month = Math.floor(t / 10000) % 100;
+  if (month < 1 || month > 12) return null;
+  return `${String(month).padStart(2, '0')}/${Math.floor(t / 1000000)}`;
+}
+
+/**
+ * The line of an expense in «Έξοδο» (OUTOFRANGE-B1 R6, the owner's choice of 26/12): an
+ * expense with an end month reads «<name> · MM/YYYY – MM/YYYY», its first and last month, so
+ * a retired expense and its same-name successor are told apart; without an end month, the
+ * name only. Shared by the upload window and the bell.
+ */
+export function expenseOptionLabel(expense) {
+  const end = monthYearDigits(expense?.endTerm);
+  if (!end) return expense?.name;
+  const start = monthYearDigits(expense?.startTerm);
+  return start
+    ? `${expense.name} · ${start} – ${end}`
+    : `${expense.name} · – ${end}`;
+}
+
+/**
+ * R7: the «Έξοδο» select of the window and of the bell, whose lines carry an expense's months:
+ * a line that does not fit wraps (never past a phone's screen), and the closed box shows the
+ * whole label on as many lines as it needs (one line: the height and padding of today's box,
+ * 40px). Classes for these two selects only (ui/select.js stays).
+ */
+export const EXPENSE_SELECT = {
+  trigger: 'h-auto min-h-10 py-1.5 text-left [&>span]:line-clamp-none',
+  content: 'max-w-[var(--radix-select-content-available-width)]',
+  item: 'whitespace-normal break-words'
+};
+
+/**
+ * Why the bill's month lies outside the dates of `expense` (the shared rule, by month,
+ * one-offs too), or null. Said, not refused: a recorded bill is charged to its month
+ * whatever the dates (O1). An expense with no start says nothing here, as before.
+ */
+export function billDatesReason(expense, billTerm) {
+  const fit = expense ? billTermFitsExpense(expense, billTerm) : { fits: true };
+  return !fit.fits && fit.reason !== 'no-start' ? fit.reason : null;
+}
+
+/**
+ * The sentence of `billDatesReason`, in the approved words. Shared by the upload window and
+ * the bell (R4: the bell says it for the expense chosen NOW, as the window does).
+ */
+export function BillDatesWarning({ expense, billTerm }) {
+  const { t, lang } = useTranslation('common');
+  const reason = billDatesReason(expense, billTerm);
+  if (!reason) return null;
+  return (
+    <div
+      className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200"
+      data-cy="billOutsideDates"
+    >
+      <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+      <span>
+        {reason === 'before-start'
+          ? t(
+              'The expense «{{expense}}» starts in {{start}}, but this bill is for {{bill}}.',
+              {
+                expense: expense.name,
+                start: termMonthYearAccusative(expense.startTerm, lang),
+                bill: termMonthYearAccusative(billTerm, lang)
+              }
+            )
+          : reason === 'after-end'
+            ? t(
+                'The expense «{{expense}}» ended in {{end}}, but this bill is for {{bill}}.',
+                {
+                  expense: expense.name,
+                  end: termMonthYearAccusative(expense.endTerm, lang),
+                  bill: termMonthYearAccusative(billTerm, lang)
+                }
+              )
+            : t(
+                'The expense «{{expense}}» is for {{month}}, but this bill is for {{bill}}.',
+                {
+                  expense: expense.name,
+                  month: termMonthYearAccusative(expense.startTerm, lang),
+                  bill: termMonthYearAccusative(billTerm, lang)
+                }
+              )}
+      </span>
+    </div>
+  );
+}
 
 /**
  * What the card says about the month the bill lands on, when that month already holds
@@ -438,10 +532,9 @@ function ResultCard({
   const selectedBuilding = buildings?.find(
     (b) => String(b._id) === String(buildingId)
   );
-  const expenseOptions = (selectedBuilding?.expenses || []).filter(
-    // hide soft-deleted expenses (endTerm in the past)
-    (e) => !e.endTerm
-  );
+  // OUTOFRANGE-B1 (O3): every expense of the building, an ended one too (its last bill
+  // usually arrives after its end), unmarked as in the expenses table.
+  const expenseOptions = selectedBuilding?.expenses || [];
   // WHAT THE παροχή IDENTIFIED. The server returns these and the dialog used them
   // only to preselect the building and seed the create-expense form — it never
   // SHOWED them, so the landlord could not tell which apartment a bill was for
@@ -576,10 +669,7 @@ function ResultCard({
     // describes. Mapping at most six codes needs no memo anyway.
   })();
 
-  const startsAfterBillTerm =
-    !!targetExpense?.startTerm &&
-    !!billTerm &&
-    Number(targetExpense.startTerm) > Number(billTerm);
+  const outsideDates = billDatesReason(targetExpense, billTerm);
 
   // The bill belongs somewhere OTHER than the page we came from.
   const wrongBuilding =
@@ -666,7 +756,7 @@ function ResultCard({
             can cost money. The «replace» switch stays INSIDE its own row because
             it is the remedy for that specific warning. */}
         {(wrongBuilding ||
-          startsAfterBillTerm ||
+          outsideDates ||
           monthState.month.occupied ||
           monthState.month.copy ||
           hasArrears ||
@@ -737,24 +827,7 @@ function ResultCard({
               </div>
             ))}
 
-            {startsAfterBillTerm && (
-              <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
-                <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                <span>
-                  {t(
-                    'The expense «{{expense}}» starts in {{start}}, but this bill is for {{bill}}, so it will not be charged to anyone.',
-                    {
-                      expense: targetExpense.name,
-                      start: termMonthYearAccusative(
-                        targetExpense.startTerm,
-                        lang
-                      ),
-                      bill: termMonthYearAccusative(billTerm, lang)
-                    }
-                  )}
-                </span>
-              </div>
-            )}
+            <BillDatesWarning expense={targetExpense} billTerm={billTerm} />
 
             {/* The same month already holds bills: this document is one of them (a
                 copy, not confirmable), or the landlord chooses to add it or to replace
@@ -853,13 +926,17 @@ function ResultCard({
                     }
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className={EXPENSE_SELECT.trigger}>
                     <SelectValue placeholder={t('Select an expense')} />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className={EXPENSE_SELECT.content}>
                     {expenseOptions.map((e) => (
-                      <SelectItem key={e._id} value={String(e._id)}>
-                        {e.name}
+                      <SelectItem
+                        key={e._id}
+                        value={String(e._id)}
+                        className={EXPENSE_SELECT.item}
+                      >
+                        {expenseOptionLabel(e)}
                       </SelectItem>
                     ))}
                     <SelectItem value="__new__">

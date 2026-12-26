@@ -2434,13 +2434,19 @@ async function _parseAndFinish(
                 ? 'bill-term-before-expense-start'
                 : fit.reason === 'after-end'
                   ? 'bill-term-after-expense-end'
-                  : 'expense-has-no-start-term',
+                  : fit.reason === 'one-off-other-month'
+                    ? 'bill-term-not-the-one-off-month'
+                    : 'expense-has-no-start-term',
+            // OUTOFRANGE-B1 (O1): the month of the bill is outside the expense's dates, and
+            // that is all it says: a recorded bill IS charged to the tenants of its month.
             message:
               fit.reason === 'before-start'
-                ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
+                ? `Η δαπάνη «${exp.name}» ξεκινά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}.`
                 : fit.reason === 'after-end'
-                  ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}, γι' αυτό δεν θα χρεωθεί σε κανέναν.`
-                  : `Η δαπάνη «${exp.name}» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.`
+                  ? `Η δαπάνη «${exp.name}» έληξε τον ${_termLabel(fit.endTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}.`
+                  : fit.reason === 'one-off-other-month'
+                    ? `Η δαπάνη «${exp.name}» αφορά τον ${_termLabel(fit.startTerm)}, ενώ ο λογαριασμός αφορά τον ${_termLabel(Number(parsed.proposedTerm))}.`
+                    : `Η δαπάνη «${exp.name}» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.`
           });
         }
       }

@@ -38,7 +38,13 @@ import { buildExpensePrefill } from '../utils/billExpensePrefill';
 import { missingPartsOf, refusalText } from '../utils/inboxReason';
 import BillReadFields from './buildings/BillReadFields';
 import { bellMonthOf, cardState } from '../utils/monthBills';
-import { MonthChoice } from './buildings/BillImportDialog';
+import {
+  BillDatesWarning,
+  billDatesReason,
+  EXPENSE_SELECT,
+  expenseOptionLabel,
+  MonthChoice
+} from './buildings/BillImportDialog';
 import { Button } from './ui/button';
 import ConfirmedBillCard, { recordedAs, UNDONE } from './ConfirmedBillCard';
 import { KeptOnRents } from './buildings/ImportedBillCard';
@@ -491,8 +497,16 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const selectedBuilding = (buildings || []).find(
     (b) => String(b._id) === String(buildingId)
   );
-  const expenseOptions = (selectedBuilding?.expenses || []).filter(
-    (e) => !e.endTerm
+  // OUTOFRANGE-B1 (O3): an ended expense is offered too, unmarked, as in the window
+  const expenseOptions = selectedBuilding?.expenses || [];
+  // OUTOFRANGE-B1 R4: the dates sentence is said for the expense chosen NOW, by the window's
+  // rule and words; the one stored at arrival (codes `bill-term-…`) spoke of the expense
+  // suggested then, and is no longer printed. Every other stored warning prints as before.
+  const chosenExpense =
+    expenseOptions.find((e) => String(e._id) === String(expenseId)) || null;
+  const datesReason = billDatesReason(chosenExpense, parsed.proposedTerm);
+  const storedWarnings = (Array.isArray(item.warnings) ? item.warnings : []).filter(
+    (w) => !String(w?.code || '').startsWith('bill-term-')
   );
 
   // What the month this bill lands on already holds: GET /inbox says it for the
@@ -886,12 +900,16 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           announce.
           The strings are already Greek: they are composed server-side beside the
           expense name and the month, the same way `parseError` is. */}
-      {Array.isArray(item.warnings) && item.warnings.length > 0 && (
+      {(storedWarnings.length > 0 || datesReason) && (
         <div
           className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs dark:border-amber-800 dark:bg-amber-950/30"
           data-cy="inboxItemWarnings"
         >
-          {item.warnings.map((w, i) => (
+          <BillDatesWarning
+            expense={chosenExpense}
+            billTerm={parsed.proposedTerm}
+          />
+          {storedWarnings.map((w, i) => (
             <div key={i} className="flex items-start gap-1.5">
               <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
               <div className="text-amber-800 dark:text-amber-200">
@@ -939,7 +957,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
                     )
                   : t('No expense found with this billing ID')}
           </div>
-          <div className="flex gap-2">
+          {/* R7: one select a line, so the expense's whole label (its months too) fits its box */}
+          <div className="grid gap-2">
             <Select
               // Show the resolved building, not just the touched one — a
               // κοινόχρηστος shared-meter hit pre-selects it, and a select that
@@ -982,13 +1001,17 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
                 }
               }}
             >
-              <SelectTrigger className="flex-1">
+              <SelectTrigger className={`flex-1 ${EXPENSE_SELECT.trigger}`}>
                 <SelectValue placeholder={t('Select an expense')} />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={EXPENSE_SELECT.content}>
                 {expenseOptions.map((e) => (
-                  <SelectItem key={e._id} value={String(e._id)}>
-                    {e.name}
+                  <SelectItem
+                    key={e._id}
+                    value={String(e._id)}
+                    className={EXPENSE_SELECT.item}
+                  >
+                    {expenseOptionLabel(e)}
                   </SelectItem>
                 ))}
                 <SelectItem value="__new__">

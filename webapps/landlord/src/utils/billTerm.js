@@ -16,6 +16,9 @@ function toTerm(value) {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return null;
+  // a month that is not 1 to 12 is no date either (OUTOFRANGE-B1 R5)
+  const month = Math.floor(Math.trunc(n) / 10000) % 100;
+  if (month < 1 || month > 12) return null;
   return Math.trunc(n);
 }
 
@@ -28,8 +31,18 @@ export function billTermFitsExpense(expense, billTerm) {
   // operator to dismiss the real one.
   if (term === null) return { fits: true };
   if (start === null) return { fits: false, reason: 'no-start' };
-  if (term < start) return { fits: false, reason: 'before-start', startTerm: start };
-  if (end !== null && term > end) {
+  // By MONTH (YYYYMM): a term may carry a day, and the whole month of a start or an
+  // end is in force. A one-off (`isRecurring === false`) is in force in its start month only.
+  const month = (t) => Math.floor(t / 10000);
+  if (expense?.isRecurring === false) {
+    return month(term) === month(start)
+      ? { fits: true }
+      : { fits: false, reason: 'one-off-other-month', startTerm: start };
+  }
+  if (month(term) < month(start)) {
+    return { fits: false, reason: 'before-start', startTerm: start };
+  }
+  if (end !== null && month(term) > month(end)) {
     return { fits: false, reason: 'after-end', endTerm: end };
   }
   return { fits: true };
