@@ -650,7 +650,8 @@ const ROWS = [
   {'id': 'BTN-D1-006', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'όχι', 'from': 2}], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
   // BUTTONS D2: a yes that carries a piece different from the confirmation is a correction
   {'id': 'BTN-D2-001', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]},
-  {'id': 'BTN-D2-008', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350'], 'want': ['confirm', 'ΛΙΑΚΟΣ ΑΛΦΑ', 350, 8, 2026, []], 'logged': '«αλλά» read as the tenant ΑΛΦΑ by the correction (the confirmation shows it)'},
+  // (BOTV) «αλλά» is a filler: the correction keeps the tenant (logged before as ΛΙΑΚΟΣ ΑΛΦΑ)
+  {'id': 'BTN-D2-008', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι αλλά 350'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 350, 8, 2026, []]},
   {'id': 'BTN-D2-002', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι, για Ιούλιο'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 7, 2026, []]},
   {'id': 'BTN-D2-003', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'οκ 400'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 400, 8, 2026, []]},
   {'id': 'BTN-D2-004', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι Σίγμα'], 'want': ['confirm', 'ΔΟΚΙΜΗ ΣΙΓΜΑ', 317, 8, 2026, []]},

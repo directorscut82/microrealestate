@@ -175,6 +175,7 @@ export type UndoLook = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   figures?: any;
   afterCents?: number;
+  questionMessageId?: number;
   outcomeMessageId?: number;
 };
 /** What `undoPayment` answers (botexecution.ts `UndoAnswer`). */
@@ -727,7 +728,9 @@ async function handlePress(
     const cmd = await deps.executedCommand(realm.realmId, { nonce: m[1] });
     if (cmd) {
       if (!fromSender(cmd.senderId)) return refusePress(realm, p, deps, true);
-      return (await act(realm, cmd, { press: p }, deps)) ?? refusePress(realm, p, deps);
+      // (BOTV) the pressed message is the command's: its buttons stay where they are TELL's
+      // («Αναίρεση» of the outcome), as the command's record says
+      return (await act(realm, cmd, { press: p }, deps)) ?? refusePress(realm, p, deps, await keptByRecord(realm, cmd.nonce, p, deps));
     }
   }
   // the keys of the stage the pressed message shows: «Μέθοδος» only on an EXECUTE correction
@@ -764,7 +767,7 @@ async function handlePress(
   // (B1b, E) «Ναι» on an EXECUTE confirmation is the act: the record is the engine's from its claim
   if (key === 'y' && stillExecute && deps.claim && deps.run) {
     try {
-      return (await act(realm, { dialogueId: rec!.id, nonce: rec!.nonce! }, { press: p }, deps)) ?? refusePress(realm, p, deps);
+      return (await act(realm, { dialogueId: rec!.id, nonce: rec!.nonce! }, { press: p }, deps)) ?? refusePress(realm, p, deps, await keptByRecord(realm, rec!.nonce!, p, deps));
     } catch (err) {
       // nothing of it is in memory: the retry of the press claims again from the record
       if (activeSession(realm.realmId, at)?.id === rec!.id) endSession(realm.realmId);
@@ -797,6 +800,33 @@ async function handlePress(
   }
 }
 
+/**
+ * (BOTV) Whether a refused press keeps the buttons of the message it was made on, as the command's
+ * record says (the undo's look at it, a reader): the outcome's message keeps «Αναίρεση» while the
+ * payment is recorded and not taken back, and the confirmation pressed «Ναι» keeps its buttons while
+ * no other message is noted as the outcome's (TELL turns it into the outcome); the undo question
+ * keeps its two while its «Ναι, αναίρεση» is pending (one that failed is pressed again). Whatever
+ * else the record says, nothing will rewrite the message: its buttons go, as before. Where the
+ * record cannot be read (no look wired, a look that fails), they stay.
+ */
+async function keptByRecord(
+  realm: { realmId: string },
+  nonce: string,
+  p: Press,
+  deps: VoiceHandlerDeps,
+  question = false
+): Promise<boolean> {
+  if (!deps.previewUndo || !p.message) return true;
+  let look: UndoLook;
+  try {
+    look = await deps.previewUndo(realm.realmId, { nonce }, deps.now());
+  } catch {
+    return true;
+  }
+  const live = question ? look.state === 'open' : look.state !== 'gone' && look.code !== 'already';
+  const at = question ? look.questionMessageId : look.outcomeMessageId;
+  return live && (at == null || at === p.message.message_id);
+}
 async function refusePress(
   realm: { realmId: string; botToken: string },
   p: Press,
@@ -897,7 +927,8 @@ async function handleUndoPress(
   const question = msg.message_id;
   if (key === 'n') {
     const kept = await deps.undoPayment(realm.realmId, { key: 'n', undoNonce: nonce }, now);
-    if (kept.state !== 'kept') return refusePress(realm, p, deps);
+    // (BOTV) a question whose «Ναι, αναίρεση» failed keeps it, to be pressed again
+    if (kept.state !== 'kept') return refusePress(realm, p, deps, await keptByRecord(realm, cmd.nonce, p, deps, true));
     await deps.answerPress?.(realm.botToken, p.id);
     await deps.sendReply(realm.botToken, chat, UNDO_KEPT);
     await deps.removeButtons?.(realm.botToken, chat, question);

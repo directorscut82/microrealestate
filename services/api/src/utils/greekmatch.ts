@@ -289,6 +289,10 @@ const FILLER_WORDS = [
   'στην',
   'στο',
   'σε',
+  // understood, naming nobody: «ναι αλλά 350» read «αλλά» as a tenant ΑΛΦΑ (BOTV)
+  'αλλά',
+  'όμως',
+  'μόνο',
   'ευρώ',
   'euro',
   'eur'

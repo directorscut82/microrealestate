@@ -850,12 +850,14 @@ describe('B5 with number words (lead: the person never from number or month word
   });
 });
 
-describe('B6 (N1): typed text only — a spoken lone «ενοίκιο» ends as before (lead ruling 3)', () => {
-  it('voice «ΕΝΟΙΚΙΟ» alone: D8 and a dismissed (rejected) sample with its decode', async () => {
+// (BOTV V3) the order BOTV replaces lead ruling 3 for a voice note: a spoken payment word with nothing
+// else heard is a command, and the bot asks who (no sample until the dialogue ends)
+describe('B6 (N1): typed text only — a spoken lone «ενοίκιο» asks who (BOTV V3)', () => {
+  it('voice «ΕΝΟΙΚΙΟ» alone: D2, nothing stored yet', async () => {
     const c = chat();
     c.st.recognize = (mode) => heard(mode, 'ΕΝΟΙΚΙΟ');
-    expect(await c.speak()).toEqual([dlg(D8)]);
-    expect(c.st.samples.map((s) => [s.outcome, s.decodes])).toEqual([['rejected', ['command']]]);
+    expect(await c.speak()).toEqual([dlg(D2)]);
+    expect(c.st.samples).toEqual([]);
   });
 });
 

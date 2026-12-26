@@ -336,6 +336,8 @@ function partsOf(text: string): string[] {
     })
     .filter(Boolean);
 }
+/** (BOTV) The words of a tenant's name: cut at every character that is not a letter («-», «/», «.», «'»). */
+const nameParts = (name: string): string[] => name.split(/[^\p{L}\p{M}]+/u).filter(Boolean);
 // What may stand between a year and its month: «Αυγούστου του 2027», «2025 για τον Αύγουστο».
 const YEAR_GAPS = [['του'], ['τον'], ['το'], ['για', 'τον'], ['για', 'το']];
 
@@ -455,11 +457,21 @@ export function extractSlots(
   // (particles, initials — too matchable). Floor 0.75: at 0.7, answering «Αύγουστος» to the
   // month question matched a hypothetical tenant «ΑΥΓΟΥΣΤΙΔΗΣ» at exactly the floor.
   const names = people.map((p) => {
-    const all = p.name.split(/\s+/).filter((t) => t.replace(/[^\p{L}]/gu, ''));
+    const tokens = p.name.split(/\s+/).filter((t) => t.replace(/[^\p{L}]/gu, ''));
+    // (BOTV) the name's words are cut at every character that is not a letter: each part of
+    // «ΛΙΑΚΟΥ-ΠΑΠΑ» is her own word («Λιάκου» is hers, never ΛΙΑΚΟΣ's -ου form). The token as
+    // written stays a label too: «Λιάκου-Παπά» typed whole is one word of a message.
+    const all = nameParts(p.name);
+    const joined = tokens.filter((t) => nameParts(t).length > 1);
     return {
       p,
       all: all.map(skeleton),
-      labels: all.filter((t) => t.replace(/[^\p{L}]/gu, '').length >= 4).map(skeleton)
+      tokens: tokens.map(skeleton),
+      labels: [...all, ...joined].filter((t) => t.replace(/[^\p{L}]/gu, '').length >= 4).map(skeleton),
+      // (BOTV) the -ου form of a name word in -ος («ΛΙΑΚΟΣ» → «Λιάκου»), of the same words as `labels`
+      genitives: all
+        .filter((t) => t.replace(/[^\p{L}]/gu, '').length >= 4 && fold(t).endsWith('οσ'))
+        .map((t) => skeleton(fold(t).slice(0, -2) + 'ου'))
     };
   });
   const ws = words(utt.text);
@@ -471,22 +483,30 @@ export function extractSlots(
   const exact = ws.map((w) => !w.digits && isMonthOrNumberWord(w));
 
   type Ranked = { p: PersonEntry; count: number; conf: number; used: Set<number> };
-  const readPeople = (allowExact: boolean): { kinds: Kind[]; ranked: Ranked[] } => {
+  const readPeople = (allowExact: boolean, genitives = false): { kinds: Kind[]; ranked: Ranked[] } => {
     const can = (i: number) => !ws[i].digits && (allowExact || !exact[i]);
+    // (BOTV) the pass of the -ου forms reads only them, and only a word that IS one
+    const labelsOf = (n: (typeof names)[number]) => (genitives ? n.genitives : n.labels);
+    const conf = (skel: string, label: string) => (genitives ? (skel === label ? 1 : 0) : wordConfidence(skel, label));
     const personConf = ws.map((w, i) =>
-      can(i) ? Math.max(0, ...names.flatMap((n) => n.labels.map((l) => wordConfidence(w.skel, l)))) : 0
+      can(i) ? Math.max(0, ...names.flatMap((n) => labelsOf(n).map((l) => conf(w.skel, l)))) : 0
     );
     // A FULL NAME wins exactly: a message holding every word of a tenant's stored name,
     // short words included («ΞΕΝΟΣ ΡΩΗ» against «ΞΕΝΟΣ ΡΩΗΣ»), names that tenant.
+    // (BOTV) every part of the name, or every token as written («ΑΛΦΑ-ΒΗΤΑ ΓΑΜΑ» typed so)
+    const fullOf = (list: string[]): Set<number> | null => {
+      const used = new Set<number>();
+      for (const label of list) {
+        const at = ws.findIndex((w, i) => !used.has(i) && can(i) && !isCommandWord(w) && w.skel === label);
+        if (at < 0) return null;
+        used.add(at);
+      }
+      return used;
+    };
     const full = names
       .map((n) => {
-        const used = new Set<number>();
-        for (const label of n.all) {
-          const at = ws.findIndex((w, i) => !used.has(i) && can(i) && !isCommandWord(w) && w.skel === label);
-          if (at < 0) return null;
-          used.add(at);
-        }
-        return { p: n.p, used };
+        const used = fullOf(n.all) ?? fullOf(n.tokens);
+        return used ? { p: n.p, used } : null;
       })
       .filter((f): f is { p: PersonEntry; used: Set<number> } => !!f && f.used.size > 0);
     const longest = Math.max(0, ...full.map((f) => f.used.size));
@@ -518,12 +538,12 @@ export function extractSlots(
       .map((n) => {
         const used = new Set<number>();
         let sum = 0;
-        for (const label of n.labels) {
+        for (const label of labelsOf(n)) {
           let best = 0;
           let at = -1;
           for (const i of nameWords) {
             if (used.has(i)) continue;
-            const c = wordConfidence(ws[i].skel, label);
+            const c = conf(ws[i].skel, label);
             if (c > best) {
               best = c;
               at = i;
@@ -544,6 +564,12 @@ export function extractSlots(
   if (!pass.ranked.length && !(opts.monthFirst && ws.length === 1)) {
     const second = readPeople(true);
     if (second.ranked.length) pass = second;
+  }
+  // (BOTV) only when nobody is named or offered: a surname said in the genitive («Λιάκου» for
+  // ΛΙΑΚΟΣ). A word that is a tenant's own name word was read above and stays his.
+  if (!pass.ranked.length) {
+    const third = readPeople(false, true);
+    if (third.ranked.length) pass = third;
   }
   const kinds = pass.kinds;
 
@@ -640,7 +666,7 @@ export function extractSlots(
   // number word («ΔΙΑΚΟΣ») must not name a tenant (ΛΙΑΚΟΣ); typing errors stay allowed.
   // (W10) In a recogniser's text the exact word must be one of the WINNING tenant's (of
   // every tied one): another tenant's exact word does not name this one.
-  const nameWords = new Map(names.map((n) => [n.p.id, n.all]));
+  const nameWords = new Map(names.map((n) => [n.p.id, [...n.all, ...n.tokens]]));
   const named = personWords.some(
     (i) =>
       !exact[i] &&
@@ -674,7 +700,7 @@ export function extractSlots(
     // lists of T2 below are a second check.)
     // a word that punctuation glues («Θήτα,317», «πλήρωσε—είπε») is understood only when
     // each of its parts is (Z2)
-    const winnerLabels = names.filter((n) => winners.some((w) => w.id === n.p.id)).flatMap((n) => n.all);
+    const winnerLabels = names.filter((n) => winners.some((w) => w.id === n.p.id)).flatMap((n) => [...n.all, ...n.tokens]);
     const partUnderstood = (part: string): boolean => {
       const [w] = words(part);
       return (
@@ -731,7 +757,8 @@ export function extractSlots(
 export function isCommand(r: Reading): boolean {
   if (r.refused) return false;
   if (r.everyday) return r.everyday === 'command';
-  if (r.intent) return !!(r.phrase || r.person || r.candidates || r.amount || r.month);
+  // (BOTV) a voice note that names a payment is one with nothing else heard: the bot asks who
+  if (r.intent) return !!(r.phrase || r.person || r.candidates || r.amount || r.month) || SPOKEN.has(r);
   return !!r.bare;
 }
 
