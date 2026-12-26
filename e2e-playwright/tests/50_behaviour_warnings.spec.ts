@@ -108,7 +108,9 @@ test.beforeAll(async () => {
   // test-harness quirk. Synthetic prefix, never a real cadastral value.
   const created = await api('POST', '/buildings', {
     name: BUILDING_NAME,
-    atakPrefix: `999${STAMP}`,
+    // exactly 6 digits: the validator added on 2026-08-07 refused the 9 this line sent, so
+    // nothing in this file had run since
+    atakPrefix: `999${STAMP.slice(-3)}`,
     address: { street1: 'ΟΔΟΣ ΔΟΚΙΜΗΣ 1', zipCode: '11111', city: 'ΔΟΚΙΜΗ' }
   });
   expect(created.status, `create building: ${JSON.stringify(created.json)}`).toBe(200);
@@ -220,10 +222,11 @@ test('B1 a soft-ended expense warns that saving RE-ACTIVATES it', async ({
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
-  await expect(dialog.getByText(/έχει τερματιστεί από/)).toBeVisible({
+  // the words as rewritten on 2026-08-09 (1fbceb32)
+  await expect(dialog.getByText(/είχε λήξει τον/)).toBeVisible({
     timeout: 10000
   });
-  await expect(dialog.getByText(/ΕΠΑΝΕΝΕΡΓΟΠΟΙΕΙ/)).toBeVisible();
+  await expect(dialog.getByText(/ενεργοποιείται ΞΑΝΑ/)).toBeVisible();
 
   await page.screenshot({ path: '/tmp/b1-ended-expense.png' });
 });

@@ -230,7 +230,11 @@ test('an expense made from a bill’s card is stored κυμαινόμενο, at 
       .filter({ hasText: NAME.building })
       .click();
   }
-  await card.locator('[role=combobox]').last().click();
+  // The expense select is drawn only once a building is chosen: until then `.last()` is the
+  // building select, whose list holds no «Δημιουργία νέας δαπάνης» (the NAS run of 26/12).
+  const expenseSelect = card.locator('[role=combobox]').last();
+  await expect(expenseSelect).not.toContainText(NAME.building);
+  await expenseSelect.click();
   await page
     .locator('[role=listbox]')
     .last()
