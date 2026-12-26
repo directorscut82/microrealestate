@@ -590,46 +590,55 @@ describe('Surface 3 — a confirmed bill of a NEW type reaches the statement', (
           description: 'Λογαριασμός Α1'
         }
       });
-      // …and the sibling κοινόχρηστο charge survives at its FULL figure.
-      // saveMonthlyStatement strips the term and rebuilds from this set, so a
-      // dropped sibling is silent data loss for the whole month.
-      expect(byId['e-old'].amount).toBe(60);
-      expect(entries).toHaveLength(2);
+      // …and the sibling κοινόχρηστο charge is NOT sent (STATEMENT, 26/12/2026): the save keeps
+      // the rows of an expense it is not sent, and sending it back split it again by today's
+      // method. That the sibling's rows survive is pinned end to end in
+      // statementWritesWhatWasSent.test.js «a bill on a new-type expense … the sibling identical».
+      expect(byId['e-old']).toBeUndefined();
+      expect(entries).toHaveLength(1);
     });
   });
 
-  it('a single_unit new-type expense is NOT scaled by the thousandths ratio', () => {
-    // reconstructLegacy scales a legacy shareSum up by total/managed χιλιοστά.
-    // A per-apartment bill has no χιλιοστά basis; scaling it would invent money
-    // on the very type introduced to stop a private bill being split.
-    const entries = buildStatementEntries(
+  // A single_unit new-type expense is NOT scaled by the thousandths ratio.
+  // reconstructLegacy scales a legacy shareSum up by total/managed χιλιοστά.
+  // A per-apartment bill has no χιλιοστά basis; scaling it would invent money
+  // on the very type introduced to stop a private bill being split.
+  const privateBuilding = () => ({
+    expenses: [
       {
-        expenses: [
-          {
-            _id: 'e-priv',
-            name: 'Ρεύμα Α1',
-            type: 'electricity_private',
-            allocationMethod: 'single_unit'
-          }
-        ],
-        units: [
-          {
-            propertyId: PROPERTY_ID,
-            generalThousandths: 300,
-            monthlyCharges: [
-              // legacy row: no inputAmount → reconstruction path
-              { expenseId: 'e-priv', term: BILL_TERM, amount: 87.4 }
-            ]
-          },
-          { generalThousandths: 700 } // unmanaged
+        _id: 'e-priv',
+        name: 'Ρεύμα Α1',
+        type: 'electricity_private',
+        allocationMethod: 'single_unit'
+      }
+    ],
+    units: [
+      {
+        propertyId: PROPERTY_ID,
+        generalThousandths: 300,
+        monthlyCharges: [
+          // legacy row: no inputAmount → reconstruction path
+          { expenseId: 'e-priv', term: BILL_TERM, amount: 87.4 }
         ]
       },
-      'other',
-      10,
-      'Άλλο',
-      BILL_TERM
-    );
-    expect(entries.find((e) => e.expenseId === 'e-priv').amount).toBe(87.4);
+      { generalThousandths: 700 } // unmanaged
+    ]
+  });
+  it('a single_unit new-type expense is NOT scaled by the thousandths ratio', async () => {
+    // (STATEMENT: the figure is no longer read through a sibling's entry; monthFigureOf
+    // reads the month's rows the same way, and is what the bill paths read back.)
+    const { monthFigureOf } = await import('../managers/billmanager.js');
+    expect(monthFigureOf(privateBuilding(), 'e-priv', BILL_TERM)).toBe(87.4);
+  });
+
+  it('a second bill on the single_unit expense: one entry, the sum of the month’s bills, not scaled', async () => {
+    // The bridge is given the month's figure from its BILLS (confirmBills: monthChargeOf of the
+    // other bills + this bill's amount) and posts it as the expense's one entry.
+    const { monthChargeOf } = await import('../managers/billmanager.js');
+    const sum = monthChargeOf([{ chargedAmount: 87.4 }]).sum + 20;
+    expect(
+      buildStatementEntries(privateBuilding(), 'e-priv', sum, 'Ρεύμα Α1', BILL_TERM)
+    ).toEqual([{ expenseId: 'e-priv', amount: 107.4, description: 'Ρεύμα Α1' }]);
   });
 
   it('a repair row (expenseId null / repairId set) is never echoed as an expense', () => {

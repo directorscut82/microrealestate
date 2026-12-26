@@ -1,12 +1,13 @@
 /**
- * Slice 2e — the C6/C7 NO-CLOBBER guard for the bill→saveMonthlyStatement bridge.
+ * Slice 2e — what the bill→saveMonthlyStatement bridge posts.
  *
- * saveMonthlyStatement STRIPS every monthlyCharge for a term and rebuilds from
- * the entries it is passed. So when a confirmed bill charges tenants, the bridge
- * MUST resend EVERY existing expense entry for that term plus the bill's — or the
- * month's sibling charges are silently wiped (data loss). buildStatementEntries
- * is the pure function that assembles that full set; these tests lock its
- * behavior.
+ * saveMonthlyStatement replaces the rows of the expenses it is sent and keeps every other
+ * row of the month. The bridge used to resend EVERY expense of the month with the bill
+ * (from when the save stripped the whole month), so a bill on one expense split the
+ * others again by today's method (STATEMENT, 26/12/2026, B8: 40 / 35 / 25 → 33,33 each
+ * after a method change). It now posts the bill's expense alone; buildStatementEntries is
+ * the pure function that assembles that entry. The month's figure of an expense as the
+ * building holds it (monthFigureOf) is read from the same rows as before.
  */
 import { jest } from '@jest/globals';
 
@@ -94,108 +95,28 @@ const buildingWithTwoCharges = () => ({
   ]
 });
 
-describe('buildStatementEntries — C6/C7 no-clobber', () => {
-  it('CRITICAL: adding a 3rd expense keeps the 2 existing term charges (no clobber)', () => {
-    const entries = buildStatementEntries(
-      buildingWithTwoCharges(),
-      'elevator', // new bill expense
-      120, // full amount
-      'Ασανσέρ',
-      TERM
-    );
-    const byId = Object.fromEntries(entries.map((e) => [e.expenseId, e]));
-    // all THREE must be present
-    expect(entries).toHaveLength(3);
-    expect(byId.water.amount).toBe(50); // preserved (inputAmount, not per-unit 25)
-    expect(byId.power.amount).toBe(80); // preserved
-    expect(byId.elevator.amount).toBe(120); // the new bill
-    expect(byId.elevator.description).toBe('Ασανσέρ');
+describe('buildStatementEntries — the bill’s expense only (STATEMENT; was C6/C7 «resend every sibling»)', () => {
+  it('a bill on a 3rd expense: its entry alone, the month’s 2 other charges are not sent (the save keeps them)', () => {
+    expect(
+      buildStatementEntries(buildingWithTwoCharges(), 'elevator', 120, 'Ασανσέρ', TERM)
+    ).toEqual([{ expenseId: 'elevator', amount: 120, description: 'Ασανσέρ' }]);
   });
 
-  it('uses inputAmount (full figure), never the per-unit slice', () => {
-    const entries = buildStatementEntries(
-      buildingWithTwoCharges(),
-      'x',
-      10,
-      'X',
-      TERM
-    );
-    const water = entries.find((e) => e.expenseId === 'water');
-    expect(water.amount).toBe(50); // NOT 25 (the per-unit share)
+  it('a bill on an expense that already has a term charge: one entry, the new figure', () => {
+    expect(
+      buildStatementEntries(buildingWithTwoCharges(), 'water', 75, 'Νερό (updated)', TERM)
+    ).toEqual([{ expenseId: 'water', amount: 75, description: 'Νερό (updated)' }]);
   });
 
-  it('dedupes per-expense across units (one entry per expense, not per unit)', () => {
-    const entries = buildStatementEntries(
-      buildingWithTwoCharges(),
-      'x',
-      10,
-      'X',
-      TERM
-    );
-    const waterEntries = entries.filter((e) => e.expenseId === 'water');
-    expect(waterEntries).toHaveLength(1);
-  });
-
-  it('REPLACES (not duplicates) when the bill expense already has a term charge', () => {
-    const entries = buildStatementEntries(
-      buildingWithTwoCharges(),
-      'water', // same as an existing charge
-      75, // new amount
-      'Νερό (updated)',
-      TERM
-    );
-    const waterEntries = entries.filter((e) => e.expenseId === 'water');
-    expect(waterEntries).toHaveLength(1);
-    expect(waterEntries[0].amount).toBe(75); // replaced with the new amount
-    expect(entries).toHaveLength(2); // water (replaced) + power (kept)
-  });
-
-  it('ignores charges from OTHER terms', () => {
-    const b = {
-      units: [
-        {
-          propertyId: 'p1',
-          monthlyCharges: [
-            { expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 },
-            { expenseId: 'old', term: 2026060100, amount: 99, inputAmount: 99 }
-          ]
-        }
-      ]
-    };
-    const entries = buildStatementEntries(b, 'new', 10, 'N', TERM);
-    const ids = entries.map((e) => e.expenseId).sort();
-    expect(ids).toEqual(['new', 'water']); // 'old' (June) excluded
-  });
-
-  it('falls back to amount when inputAmount is absent (fixed expense)', () => {
-    const b = {
-      units: [
-        {
-          propertyId: 'p1',
-          monthlyCharges: [{ expenseId: 'fix', term: TERM, amount: 30 }] // no inputAmount
-        }
-      ]
-    };
-    const entries = buildStatementEntries(b, 'new', 10, 'N', TERM);
-    expect(entries.find((e) => e.expenseId === 'fix').amount).toBe(30);
-  });
-
-  it('handles an empty building (only the bill entry)', () => {
-    const entries = buildStatementEntries(
-      { units: [] },
-      'solo',
-      42,
-      'Solo',
-      TERM
-    );
-    expect(entries).toEqual([
+  it('an empty building: the bill entry', () => {
+    expect(buildStatementEntries({ units: [] }, 'solo', 42, 'Solo', TERM)).toEqual([
       { expenseId: 'solo', amount: 42, description: 'Solo' }
     ]);
   });
 
-  // H1 — repair charges carry repairId + expenseId=null; they must be SKIPPED,
-  // never echoed as {expenseId:'null'} (which 422s saveMonthlyStatement).
-  it('H1: skips repair charges (expenseId null / repairId set)', () => {
+  // H1 — repair charges carry repairId + expenseId=null; they are never echoed as
+  // {expenseId:'null'} (which 422s saveMonthlyStatement).
+  it('H1: a repair charge of the month is never sent', () => {
     const b = {
       units: [
         {
@@ -213,60 +134,93 @@ describe('buildStatementEntries — C6/C7 no-clobber', () => {
         }
       ]
     };
-    const entries = buildStatementEntries(b, 'power', 35, 'Ρεύμα', TERM);
-    const ids = entries.map((e) => e.expenseId).sort();
-    expect(ids).toEqual(['power', 'water']); // repair (null/repairId) excluded
-    expect(entries.find((e) => e.expenseId === null)).toBeUndefined();
-    expect(entries.find((e) => e.expenseId === 'null')).toBeUndefined();
+    expect(buildStatementEntries(b, 'power', 35, 'Ρεύμα', TERM)).toEqual([
+      { expenseId: 'power', amount: 35, description: 'Ρεύμα' }
+    ]);
+  });
+});
+
+// What the building's rows give as an expense's figure for the month (monthFigureOf: the
+// bill paths read it back after the save, and the bill deletion takes its name from it).
+// These held for buildStatementEntries' siblings before; the rows are read the same way.
+describe('monthFigureOf — the month’s figure of an expense from its rows', () => {
+  it('uses inputAmount (full figure), never the per-unit slice, once per expense', () => {
+    expect(monthFigureOf(buildingWithTwoCharges(), 'water', TERM)).toBe(50); // NOT 25, NOT 100
+    expect(monthFigureOf(buildingWithTwoCharges(), 'power', TERM)).toBe(80);
   });
 
-  // M1 — a legacy sibling with NO inputAmount, materialised per-unit across N
-  // units, must reconstruct the FULL figure by summing shares — not fall back to
-  // one unit's per-unit slice (which would halve a 2-unit statement).
-  it('M1: legacy null-inputAmount sibling reconstructs full amount by summing shares', () => {
+  it('ignores charges from OTHER terms', () => {
     const b = {
       units: [
         {
           propertyId: 'p1',
-          monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25 }]
-        },
-        {
-          propertyId: 'p2',
-          monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25 }]
+          monthlyCharges: [
+            { expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 },
+            { expenseId: 'old', term: 2026060100, amount: 99, inputAmount: 99 }
+          ]
         }
       ]
     };
-    const entries = buildStatementEntries(b, 'power', 35, 'Ρεύμα', TERM);
-    const water = entries.find((e) => e.expenseId === 'water');
-    expect(water.amount).toBe(50); // 25+25 summed — NOT 25 (single-unit slice)
+    expect(monthFigureOf(b, 'old', TERM)).toBeNull(); // 'old' (June) excluded
+    expect(monthFigureOf(b, 'old', 2026060100)).toBe(99);
   });
 
-  // M1 — inputAmount, when present, wins over the share-sum (the landlord-typed
-  // full figure is authoritative; don't double via summing per-unit rows).
+  it('falls back to amount when inputAmount is absent (fixed expense)', () => {
+    const b = {
+      units: [
+        {
+          propertyId: 'p1',
+          monthlyCharges: [{ expenseId: 'fix', term: TERM, amount: 30 }] // no inputAmount
+        }
+      ]
+    };
+    expect(monthFigureOf(b, 'fix', TERM)).toBe(30);
+  });
+
+  it('H1: a repair row (expenseId null / repairId set) is no expense’s figure', () => {
+    const b = {
+      units: [
+        {
+          propertyId: 'p1',
+          monthlyCharges: [
+            { expenseId: null, repairId: 'r1', term: TERM, amount: 70, description: 'Επισκευή' }
+          ]
+        }
+      ]
+    };
+    expect(monthFigureOf(b, 'null', TERM)).toBeNull();
+  });
+
+  // M1 — a legacy row with NO inputAmount, materialised per-unit across N units, gives the
+  // FULL figure by summing shares — not one unit's per-unit slice.
+  it('M1: legacy null-inputAmount rows give the full amount by summing shares', () => {
+    const b = {
+      units: [
+        { propertyId: 'p1', monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25 }] },
+        { propertyId: 'p2', monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25 }] }
+      ]
+    };
+    expect(monthFigureOf(b, 'water', TERM)).toBe(50); // 25+25 summed — NOT 25
+  });
+
   it('M1: inputAmount wins over share-sum when present', () => {
     const b = {
       units: [
         {
           propertyId: 'p1',
-          monthlyCharges: [
-            { expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 }
-          ]
+          monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 }]
         },
         {
           propertyId: 'p2',
-          monthlyCharges: [
-            { expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 }
-          ]
+          monthlyCharges: [{ expenseId: 'water', term: TERM, amount: 25, inputAmount: 50 }]
         }
       ]
     };
-    const entries = buildStatementEntries(b, 'power', 35, 'Ρεύμα', TERM);
-    expect(entries.find((e) => e.expenseId === 'water').amount).toBe(50); // inputAmount, not 100
+    expect(monthFigureOf(b, 'water', TERM)).toBe(50); // inputAmount, not 100
   });
 
-  // O6 — a LEGACY thousandths row (no inputAmount) must reconstruct the FULL
-  // figure by scaling the managed-units shareSum up by total/managed
-  // thousandths, because unmanaged units never get a monthlyCharge row.
+  // O6 — a LEGACY thousandths row (no inputAmount) gives the FULL figure by scaling the
+  // managed-units shareSum up by total/managed thousandths.
   it('O6: legacy thousandths row scales shareSum up by the unmanaged ratio', () => {
     const b = {
       // managed unit A holds 750‰, unmanaged unit B holds 250‰.
@@ -274,20 +228,13 @@ describe('buildStatementEntries — C6/C7 no-clobber', () => {
         {
           propertyId: 'pA',
           generalThousandths: 750,
-          monthlyCharges: [
-            // legacy: NO inputAmount; A's share of a €100 expense = €75.
-            { expenseId: 'gen', term: TERM, amount: 75 }
-          ]
+          monthlyCharges: [{ expenseId: 'gen', term: TERM, amount: 75 }]
         },
-        { generalThousandths: 250 } // unmanaged (no propertyId) → no charge row
+        { generalThousandths: 250 }
       ],
-      expenses: [
-        { _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }
-      ]
+      expenses: [{ _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }]
     };
-    const entries = buildStatementEntries(b, 'other', 10, 'X', TERM);
-    // 75 × (1000/750) = 100 — the true entered figure, not the €75 shareSum.
-    expect(entries.find((e) => e.expenseId === 'gen').amount).toBe(100);
+    expect(monthFigureOf(b, 'gen', TERM)).toBe(100); // 75 × (1000/750)
   });
 
   it('O6: thousandths row with inputAmount uses it verbatim (no scaling)', () => {
@@ -296,18 +243,13 @@ describe('buildStatementEntries — C6/C7 no-clobber', () => {
         {
           propertyId: 'pA',
           generalThousandths: 750,
-          monthlyCharges: [
-            { expenseId: 'gen', term: TERM, amount: 75, inputAmount: 100 }
-          ]
+          monthlyCharges: [{ expenseId: 'gen', term: TERM, amount: 75, inputAmount: 100 }]
         },
         { generalThousandths: 250 }
       ],
-      expenses: [
-        { _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }
-      ]
+      expenses: [{ _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }]
     };
-    const entries = buildStatementEntries(b, 'other', 10, 'X', TERM);
-    expect(entries.find((e) => e.expenseId === 'gen').amount).toBe(100);
+    expect(monthFigureOf(b, 'gen', TERM)).toBe(100);
   });
 
   it('O6: all thousandths on managed units → shareSum unchanged (no false scale-up)', () => {
@@ -319,12 +261,9 @@ describe('buildStatementEntries — C6/C7 no-clobber', () => {
           monthlyCharges: [{ expenseId: 'gen', term: TERM, amount: 100 }]
         }
       ],
-      expenses: [
-        { _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }
-      ]
+      expenses: [{ _id: 'gen', name: 'Γενικά', allocationMethod: 'general_thousandths' }]
     };
-    const entries = buildStatementEntries(b, 'other', 10, 'X', TERM);
-    expect(entries.find((e) => e.expenseId === 'gen').amount).toBe(100);
+    expect(monthFigureOf(b, 'gen', TERM)).toBe(100);
   });
 });
 
@@ -361,7 +300,8 @@ describe('TWOBILLS — the figure the bridge sends is the sum of the month’s b
     expect(entries.filter((e) => e.expenseId === 'water')).toEqual([
       { expenseId: 'water', amount: 75, description: 'Νερό' }
     ]);
-    expect(entries.find((e) => e.expenseId === 'power').amount).toBe(80);
+    // STATEMENT: the month's other expense is no longer sent (the save keeps its rows)
+    expect(entries.find((e) => e.expenseId === 'power')).toBeUndefined();
   });
 
   it('the month’s figure of an expense as the building holds it (inputAmount), else none', () => {

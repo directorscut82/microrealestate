@@ -40,7 +40,7 @@ import moment from 'moment';
 import { forMonthSuffix } from '../../utils/lineLabels';
 import { termMonthYearGenitive } from '../../utils/greekMonths';
 import { isVariableExpense } from '../../utils/variableExpense';
-import { isRowOfExpense } from '../../utils/expenseRows';
+import { buildRowsForTerm, isExpenseActiveForTerm } from '../../utils/monthRows';
 import { billTermIsOutsideExpense } from '../../utils/billTerm';
 import { billsOfMonth, paidStateKey } from '../../utils/monthBills';
 import BillSourceDialog from './BillSourceDialog';
@@ -79,28 +79,6 @@ import { KeptOnRents } from './ImportedBillCard';
 // "(Ισομερής)" allocation-method tooltip — FIX_PLAN §500-501: the allocation
 // method is noise on the monthly-statement line.)
 
-// Mirrors services/api/src/businesslogic/tasks/1_base.ts isExpenseActiveForTerm
-function isExpenseActiveForTerm(expense, term) {
-  if (!expense) return false;
-  if (!expense.startTerm) return false;
-  if (expense.isRecurring === false) {
-    const expMonth = Math.floor(Number(expense.startTerm) / 10000);
-    const tMonth = Math.floor(Number(term) / 10000);
-    return expMonth === tMonth;
-  }
-  // Step-7 DASH-ACTIVEFORTERM-GRANULARITY (sibling fix): compare the recurring
-  // window at MONTH granularity, matching the server (1_base.ts) so a recurring
-  // expense with a mid-month startTerm (day != 01 via seed/legacy/import) isn't
-  // wrongly excluded from the breakdown.
-  const tMonth2 = Math.floor(Number(term) / 10000);
-  if (tMonth2 < Math.floor(Number(expense.startTerm) / 10000)) return false;
-  if (expense.endTerm && tMonth2 > Math.floor(Number(expense.endTerm) / 10000))
-    return false;
-  return true;
-}
-
-// The figure stored for `expense` in the month `term`, or null when the month holds no
-// row of it.
 // A month box's draft: the stored number while the box is untouched (sent back as it is,
 // also a legacy figure of more than two decimals), the text once it is changed — read as a
 // Greek landlord writes it. Emptied: no figure this month (0, the month's rows removed).
@@ -112,173 +90,9 @@ const draftAmount = (draft) => {
   return readMoneyBox(draft) || 0;
 };
 
-function storedAmountOfTerm(units, expense, expenses, term) {
-  let persisted = 0;
-  let hasPersisted = false;
-  // Read back the ENTERED statement figure (inputAmount), not the
-  // sum of per-unit shares. Summing shares under-reports whenever a
-  // unit is vacant or a share rounds, so re-saving the summed value
-  // eroded the amount toward zero. Every per-unit charge for this
-  // expense+term carries the same inputAmount, so take the first.
-  // Fall back to summing shares only for legacy rows written before
-  // inputAmount existed (inputAmount == null).
-  let legacyShareSum = 0;
-  let sawLegacy = false;
-  for (const unit of units) {
-    if (!unit.monthlyCharges) continue;
-    for (const c of unit.monthlyCharges) {
-      // By the row's id; by its text for a row with no id, or with an id that
-      // names no expense, and then only if no other expense has the name
-      // (utils/expenseRows.js).
-      if (c.term === Number(term) && isRowOfExpense(c, expense, expenses)) {
-        if (c.inputAmount != null) {
-          persisted = c.inputAmount;
-          hasPersisted = true;
-        } else {
-          legacyShareSum += c.amount || 0;
-          sawLegacy = true;
-        }
-      }
-    }
-  }
-  if (!hasPersisted && sawLegacy) {
-    persisted = legacyShareSum;
-    hasPersisted = true;
-  }
-  return hasPersisted ? persisted : null;
-}
-
-// Build, for a given term, the list of expense rows the landlord should
-// see. Each row is { expenseId, name, amount, kind, allocationMethod,
-// isOwner } where kind ∈ {'variable','fixed'}.
-//   - variable: recurring with NO fixed amount → needs monthly entry.
-//     amount comes from persisted monthlyCharges (sum across units) for
-//     this term, else blank.
-//   - fixed: has a known amount (one-off or recurring-with-amount).
-// Exported for tests ONLY. These two decide, per expense and per month, whether the
-// landlord sees an editable κυμαινόμενο input, a read-only figure, or nothing at
-// all — and whether the month gets a calendar dot. Every branch is a money
-// statement, so they are pinned by an exhaustive shape matrix rather than by
-// asserting on the source text.
-export function buildRowsForTerm(building, term, isOwnerSide) {
-  const units = building?.units || [];
-  const expenses = building?.expenses || [];
-  const ownerEntries = building?.ownerMonthlyExpenses || [];
-  const rows = [];
-
-  for (const expense of expenses) {
-    if (!expense || typeof expense !== 'object') continue;
-    const tracksOwner = !!expense.trackOwnerExpense;
-    // Owner side shows owner-tracked expenses; tenant side shows all
-    // expenses (owner-tracked ones still bill tenants for their share).
-    if (isOwnerSide && !tracksOwner) continue;
-
-    // The tenant-side monthly cost of a `fixed`-allocation expense lives in
-    // `customAllocations`, NOT in `amount` — `amount` is legitimately 0 there and
-    // the rent engine still bills the per-unit figures (1_base.ts: the
-    // `total <= 0` skip explicitly exempts `fixed`). Reading `amount` alone made
-    // this panel call such an expense "variable" and render a blank input, i.e. it
-    // said «nothing entered yet» about money already on the tenants' rents, and
-    // contributed 0 to the month total while the ΧΡΕΩΣΕΙΣ breakdown underneath —
-    // computed by the server — showed the real figures. Same resolution as
-    // buildingprojection.expenseMonthlyCost and BuildingDashboard.
-    const fixedAmount = isOwnerSide
-      ? Number(expense.ownerAmount) || 0
-      : expense.allocationMethod === 'fixed'
-        ? (expense.customAllocations || []).reduce(
-            (sum, a) => sum + (Number(a?.value) || 0),
-            0
-          )
-        : Number(expense.amount) || 0;
-
-    // The κυμαινόμενο decision goes through the SHARED predicate. This file had
-    // its own hand-written copy (`expense.isRecurring && !fixedAmount`), so the
-    // explicit `isVariable` flag added 2026-08-12 had NO effect on the panel the
-    // landlord actually reads. Worst shape: `{isVariable: true, amount: 120}` with
-    // an imported charge of 78,40 for the term — the panel showed a read-only
-    // «120,00 €» and added 120 to the month total, while the breakdown below it
-    // showed 78,40. One screen, two figures, and the 120 was charged to nobody.
-    const isVariable = isVariableExpense(expense, fixedAmount);
-
-    if (isVariable) {
-      // Only surface if active for this term.
-      if (!isExpenseActiveForTerm(expense, term)) continue;
-      let persisted = 0;
-      let hasPersisted = false;
-      if (isOwnerSide) {
-        // The owner amount that was ENTERED for this month: what the statement
-        // save wrote as `source: 'expense'` entries — one per apartment, or one
-        // building-wide entry before the per-apartment split (entries from before
-        // `source` existed carry none) — added back up. NOT «the first owner
-        // entry of the month that names the expense»: the share of an empty
-        // apartment (`source: 'vacant'`) or of one its owner lives in, a fixed
-        // owner row and a credit name it too. Reading one of those pre-filled
-        // this input with a figure nobody had entered — the «Ιδιοκτήτες» total
-        // was that much too high — and the next «Αποθήκευση» sent it as the
-        // building's owner amount: new owner charges out of nothing (found
-        // 24/11/2026 on a copy of the real data: 100 → 20 → 4 € per apartment,
-        // save after save, because one per-apartment entry read back alone is a
-        // fifth of what was entered).
-        // The sum IS what was entered when the split hands out the whole amount.
-        // Custom shares that cover less than 100% still read back less than was
-        // typed — the typed owner amount is not stored: MONEY_SURFACE_MATRIX.
-        const entered = ownerEntries.filter(
-          (o) =>
-            o &&
-            Number(o.term) === Number(term) &&
-            String(o.expenseId) === String(expense._id) &&
-            (o.source || 'expense') === 'expense'
-        );
-        if (entered.length > 0) {
-          persisted =
-            Math.round(
-              entered.reduce((sum, o) => sum + (Number(o.amount) || 0), 0) * 100
-            ) / 100;
-          hasPersisted = true;
-        }
-      } else {
-        const stored = storedAmountOfTerm(units, expense, expenses, term);
-        if (stored != null) {
-          persisted = stored;
-          hasPersisted = true;
-        }
-      }
-      rows.push({
-        expenseId: String(expense._id),
-        name: expense.name,
-        type: expense.type,
-        kind: 'variable',
-        amount: hasPersisted ? persisted : '',
-        allocationMethod: expense.allocationMethod,
-        isOwner: isOwnerSide
-      });
-      // `expense.isVariable === false` at a 0 amount is the UNFINISHED expense —
-      // the state the flag was added to make distinguishable from a deliberate
-      // κυμαινόμενο one. It must still be listed: routing it through the shared
-      // predicate correctly stops calling it variable, and without this clause the
-      // old `else if (fixedAmount)` dropped it, so the expense disappeared from the
-      // panel altogether. Rendered read-only at 0 (its real amount) rather than as
-      // an input, because a fixed amount is edited in the expense dialog.
-    } else if (fixedAmount || expense.isVariable === false) {
-      if (!isExpenseActiveForTerm(expense, term)) continue;
-      // A month that holds rows of this expense (a bill recorded on it) is billed
-      // those rows INSTEAD of the configured amount (1_base.ts): the line says so.
-      const stored = isOwnerSide
-        ? null
-        : storedAmountOfTerm(units, expense, expenses, term);
-      rows.push({
-        expenseId: String(expense._id),
-        name: expense.name,
-        type: expense.type,
-        kind: 'fixed',
-        amount: stored != null ? stored : Number(fixedAmount) || 0,
-        allocationMethod: expense.allocationMethod,
-        isOwner: isOwnerSide
-      });
-    }
-  }
-  return rows;
-}
+// The month's rows are built in utils/monthRows.js (moved there unchanged: STATEMENT R4);
+// re-exported for the tests that import the builder from here.
+export { buildRowsForTerm };
 
 // Which terms (YYYYMMDDHH) have ANY data — drives the calendar dots.
 export function termsWithData(building) {
@@ -706,6 +520,25 @@ export default function BuildingExpensePanel({ building }) {
   // a row change, and fully reset (clearing dirty) only when the selected
   // month changes.
   const dirtyKeys = useRef(new Set());
+  // The stored figure each typed box was opened with. A box counts as changed only while it
+  // reads otherwise: typed back to that figure it is no change, and it follows the stored
+  // figure again (an earlier window must not send back what it was opened with).
+  const openedWith = useRef({});
+  const persistedRef = useRef({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const forget = useCallback((key) => {
+    dirtyKeys.current.delete(key);
+    delete openedWith.current[key];
+  }, []);
+  // A refused box stays a change (its text is kept, and it stops the save).
+  const isChanged = useCallback(
+    (key, draft) =>
+      dirtyKeys.current.has(key) &&
+      (isRefusedDraft(draft) ||
+        draftAmount(draft) !== (Number(openedWith.current[key]) || 0)),
+    []
+  );
   const prevTermRef = useRef(selectedTerm);
 
   const dataTerms = useMemo(() => termsWithData(building), [building]);
@@ -734,10 +567,16 @@ export default function BuildingExpensePanel({ building }) {
     for (const r of ownerRows) {
       if (r.kind === 'variable') persisted[`owner:${r.expenseId}`] = r.amount;
     }
+    // a copy: a save's answer writes the figures it sent into it (the drafts are not touched)
+    persistedRef.current = { ...persisted };
     if (monthChanged) {
       dirtyKeys.current = new Set();
+      openedWith.current = {};
       setDrafts(persisted);
       return;
+    }
+    for (const k of [...dirtyKeys.current]) {
+      if (!isChanged(k, draftsRef.current[k])) forget(k);
     }
     // Same month, rows changed: keep dirty keys as the user typed them,
     // refresh everything else from the persisted values.
@@ -748,7 +587,7 @@ export default function BuildingExpensePanel({ building }) {
       }
       return next;
     });
-  }, [selectedTerm, tenantRows, ownerRows]);
+  }, [selectedTerm, tenantRows, ownerRows, isChanged, forget]);
 
   // Authoritative per-recipient breakdown for the selected month — who is
   // charged what (each unit's renter, or the owner when vacant). Computed
@@ -780,7 +619,10 @@ export default function BuildingExpensePanel({ building }) {
 
   const handleDraftChange = useCallback((expenseId, value, isOwner) => {
     const key = `${isOwner ? 'owner' : 'tenant'}:${expenseId}`;
-    dirtyKeys.current.add(key);
+    if (!dirtyKeys.current.has(key)) {
+      dirtyKeys.current.add(key);
+      openedWith.current[key] = persistedRef.current[key];
+    }
     setDrafts((prev) => ({
       ...prev,
       // As typed: a stored figure stays a number until its box is changed (NUMBOX R5).
@@ -788,25 +630,29 @@ export default function BuildingExpensePanel({ building }) {
     }));
   }, []);
 
-  // Save the single edited variable row. The monthly-statement endpoint
-  // takes the full set for the term, so we send every variable row's
-  // current draft (the edited one plus the others' persisted values) to
-  // avoid clobbering siblings.
+  // Save the pressed row, and every other row whose box was changed (one press saves all that
+  // was typed). A row that was not changed is not sent: the server keeps what it is not sent,
+  // and a draft sent back from a window opened earlier would put back a figure another window
+  // saved, or split again by today's method a row split another way.
   const handleSaveRow = useCallback(
-    async () => {
+    async (pressed) => {
+      const keyOf = (r, isOwner) => `${isOwner ? 'owner' : 'tenant'}:${r.expenseId}`;
       const variableKeys = (rows, isOwner) =>
-        rows
-          .filter((r) => r.kind === 'variable')
-          .map((r) => `${isOwner ? 'owner' : 'tenant'}:${r.expenseId}`);
+        rows.filter((r) => r.kind === 'variable').map((r) => keyOf(r, isOwner));
       // A refused box (marked, said why under its row): the month is not saved at all.
       const keys = [...variableKeys(tenantRows, false), ...variableKeys(ownerRows, true)];
       if (keys.some((key) => isRefusedDraft(drafts[key]))) return;
+      const pressedKey = pressed ? keyOf(pressed, !!pressed.isOwner) : null;
       const buildEntries = (rows, isOwner) =>
         rows
           .filter((r) => r.kind === 'variable')
+          .filter(
+            (r) =>
+              keyOf(r, isOwner) === pressedKey ||
+              isChanged(keyOf(r, isOwner), drafts[keyOf(r, isOwner)])
+          )
           .map((r) => {
-            const key = `${isOwner ? 'owner' : 'tenant'}:${r.expenseId}`;
-            const raw = drafts[key];
+            const raw = drafts[keyOf(r, isOwner)];
             const amount = draftAmount(raw);
             return {
               expenseId: r.expenseId,
@@ -815,18 +661,32 @@ export default function BuildingExpensePanel({ building }) {
               ...(isOwner ? {} : { allocationMethod: r.allocationMethod })
             };
           });
+      const ownerExpenses = buildEntries(ownerRows, true);
+      const expenses = buildEntries(tenantRows, false);
+      const sent = [
+        ...expenses.map((e) => [keyOf(e, false), e.amount]),
+        ...ownerExpenses.map((e) => [keyOf(e, true), e.amount])
+      ].map(([key, amount]) => [key, drafts[key], amount]);
 
       try {
         setSaving(true);
         await mutation.mutateAsync({
           term: Number(selectedTerm),
-          expenses: buildEntries(tenantRows, false),
-          ownerExpenses: buildEntries(ownerRows, true)
+          expenses,
+          // left out when empty: an api from before this change reads an empty list as
+          // «every owner figure of the month removed»
+          ...(ownerExpenses.length ? { ownerExpenses } : {})
         });
-        // All variable drafts for this term were just persisted — clear
-        // the dirty set so the post-save refetch re-seeds them with the
-        // server-normalized (rounded) values rather than the raw typed ones.
-        dirtyKeys.current = new Set();
+        // What was sent is saved: from the answer on, the figure stored for each of those boxes
+        // IS the figure sent, not when the building is read again (a press before that would
+        // send them a second time). A box still reading what was sent is no change; one typed
+        // in again while the save was on its way is a change if it reads otherwise (typed back
+        // to the old figure, it is that figure that must be sent next).
+        for (const [key, raw, amount] of sent) {
+          persistedRef.current[key] = amount;
+          if (draftsRef.current[key] === raw) forget(key);
+          else if (dirtyKeys.current.has(key)) openedWith.current[key] = amount;
+        }
         toast.success(t('Monthly statement saved'));
       } catch (e) {
         toast.error(
@@ -837,7 +697,7 @@ export default function BuildingExpensePanel({ building }) {
         setSaving(false);
       }
     },
-    [drafts, selectedTerm, tenantRows, ownerRows, mutation, t]
+    [drafts, selectedTerm, tenantRows, ownerRows, mutation, t, isChanged, forget]
   );
 
   const handleYearPrev = useCallback(

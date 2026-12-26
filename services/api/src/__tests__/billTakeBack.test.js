@@ -625,11 +625,11 @@ describe('C — DELETE /bills/:id: the charge is taken back, then the bill is de
     );
     await del(row._id);
     expect(rows(DEC, OTHER_EXPENSE)).toEqual([12, 10.5, 7.5]);
-    expect(db.posts.at(-1).expenses).toEqual(
-      expect.arrayContaining([
-        { expenseId: OTHER_EXPENSE, amount: 30, description: 'TB-Νερό' }
-      ])
-    );
+    // STATEMENT (26/12/2026): the deletion posts the bill's own expense alone; the other
+    // expense is kept by the save (the line above), not by being sent back
+    expect(db.posts.at(-1).expenses).toEqual([
+      { expenseId: EXPENSE, amount: 0, description: 'TB-Ρεύμα κοινόχρηστων' }
+    ]);
   });
 
   it('a bill with a payment receipt: 422, nothing written', async () => {

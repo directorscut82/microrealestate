@@ -29,6 +29,7 @@ import {
   resolveOwnerTag
 } from '@microrealestate/common/dist/utils/ownerstatement.js';
 import type { VariableEstimatePlan } from '@microrealestate/common/dist/utils/buildingprojection.js';
+import { isVariableExpense } from '@microrealestate/common/dist/utils/variableexpense.js';
 import {
   carryOwnerPayments,
   applyCarriedSettlement,
@@ -3672,6 +3673,14 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
   // Array present = user intends to set state for this section (even if empty = clear)
   const expensesProvided = Array.isArray(expenseEntries);
   const ownerExpensesProvided = Array.isArray(ownerExpenses);
+  // A bill's save (billmanager.bridgeChargeToStatement) changes the rows of ITS expense and
+  // nothing else of what a landlord typed: the rows of the other expenses stay, an expense not
+  // in force that month included (a bill recorded on it is charged there), and no typed owner
+  // row is cleaned. It still clears the rows of an expense that no longer exists and rebuilds
+  // the owner rows the app derives itself, as any save. Honoured only for the bridge's own call
+  // (a service token); a signed-in caller's flag is ignored.
+  const onlyPosted =
+    req.body.onlyPosted === true && (req as any).user?.type === 'service';
 
   if (!expensesProvided && !ownerExpensesProvided) {
     throw new ServiceError('At least one expense entry is required', 422);
@@ -3683,6 +3692,19 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
   });
 
   _findBuilding(building, id);
+  // The building as it is stored, as `GET /buildings/:id` answers it (`.lean()`): the panel
+  // decides from it which owner boxes it shows (`panelShowsOwnerBox`). Read after the record
+  // the save writes, and of the same version.
+  const storedBuilding: any = await Collections.Building.findOne({
+    _id: id,
+    realmId: realm!._id
+  }).lean();
+  if (!storedBuilding || storedBuilding.__v !== (building as any).__v) {
+    throw refusal(
+      'Το κτίριο τροποποιήθηκε από άλλο παράθυρο. Φορτώστε ξανά τη σελίδα και δοκιμάστε πάλι.',
+      409
+    );
+  }
 
   const units = (building as any).units;
   if (!units.length) {
@@ -3846,15 +3868,16 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       // reason. This function's ownership discriminator is: expenseId is SET
       // (made sound for legacy rows by the backfill above).
       // Of the rows keyed by an expense, the save replaces those of the expenses it
-      // POSTS, and clears those of an expense that is not in force this month or no
-      // longer exists. A row of an expense in force that it does not post is a figure
-      // somebody recorded (a bill on a fixed expense): the engine bills it INSTEAD of
-      // the expense's own amount, so removing it re-prices the month. It stays.
+      // POSTS, and clears those of an expense that is not in force this month (not on a
+      // bill's save: `onlyPosted`) or no longer exists. A row of an expense in force that it
+      // does not post is a figure somebody recorded (a bill on a fixed expense): the engine
+      // bills it INSTEAD of the expense's own amount, so removing it re-prices the month.
+      // It stays.
       const isReplacedByStatement = (c: any) => {
         const expense = (building as any).expenses.id(c.expenseId);
         if (!expense) return true;
         if (listed.has(String(expense._id))) return true;
-        return !isExpenseActiveForTerm(expense, termNumber);
+        return !onlyPosted && !isExpenseActiveForTerm(expense, termNumber);
       };
       const rowsToRemove = unit.monthlyCharges.filter(
         (c: any) =>
@@ -3933,7 +3956,51 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
   // (source-blind) and re-added only the expense ones, so saving a monthly
   // statement DELETED the vacant / repair-vacant / repair owner charges for
   // that term (data loss). Scope the strip to source:'expense' only.
-  if (ownerExpensesProvided) {
+  if (ownerExpensesProvided || !onlyPosted) {
+    // The owner rows removed and rebuilt: those of the expenses this save NAMES, and, on a
+    // save that is not a bill's, those of an expense that no longer takes a typed owner
+    // figure this month (gone, not in force, no longer tracking the owner, no longer
+    // κυμαινόμενο: the panel shows no box for it, so nothing could name it) — removed
+    // with their payments kept as credits. Any other expense's owner rows stay as stored, and
+    // an empty list removes nothing: rebuilding them split them again by today's method.
+    const ownerEntries: any[] = ownerExpensesProvided ? ownerExpenses : [];
+    const ownerExpenseKey = (expenseId: unknown) => {
+      const exp = expenseId ? (building as any).expenses.id(expenseId) : null;
+      return exp ? String(exp._id) : String(expenseId);
+    };
+    const ownerNamed = new Set<string>(
+      ownerEntries
+        .filter((entry) => entry?.expenseId)
+        .map((entry) => ownerExpenseKey(entry.expenseId))
+    );
+    // The panel's owner box for this month (webapps/landlord/src/utils/monthRows.js
+    // buildRowsForTerm, owner side), read on the stored expense as GET /buildings/:id answers
+    // it, so that what the panel shows and what a save keeps are one answer for every stored
+    // shape (`isRecurring` null or absent, a figure stored as text…). Pinned to the panel's own
+    // builder by statementWritesWhatWasSent.test.js «R4 — the grid».
+    const panelShowsOwnerBox = (expense: any, term: number) => {
+      if (!expense || typeof expense !== 'object') return false;
+      if (!expense.trackOwnerExpense) return false;
+      if (!isVariableExpense(expense, Number(expense.ownerAmount) || 0)) return false;
+      if (!expense.startTerm) return false;
+      const month = Math.floor(Number(term) / 10000);
+      const start = Math.floor(Number(expense.startTerm) / 10000);
+      if (expense.isRecurring === false) return start === month;
+      if (month < start) return false;
+      if (expense.endTerm && month > Math.floor(Number(expense.endTerm) / 10000)) return false;
+      return true;
+    };
+    const takesTypedOwnerFigure = (expenseId: unknown) => {
+      const exp = expenseId ? (building as any).expenses.id(expenseId) : null;
+      const stored = exp
+        ? (storedBuilding.expenses || []).find((e: any) => String(e?._id) === String(exp._id))
+        : null;
+      return !!stored && panelShowsOwnerBox(stored, termNumber);
+    };
+    const isOwnerNamed = (e: any) =>
+      !!e?.expenseId &&
+      (ownerNamed.has(ownerExpenseKey(e.expenseId)) ||
+        (!onlyPosted && !takesTypedOwnerFigure(e.expenseId)));
     // Snapshot the landlord-recorded SETTLEMENT (payments + derived paid) on the
     // source:'expense' rows before the strip+rebuild so re-saving a statement
     // doesn't wipe recorded καταβολές. PER-UNIT now (keyed expenseId|propertyId)
@@ -3958,7 +4025,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     };
     for (const e of (building as any).ownerMonthlyExpenses as any[]) {
       const src = e.source || 'expense';
-      if (Number(e.term) !== Number(term)) continue;
+      if (Number(e.term) !== Number(term) || !isOwnerNamed(e)) continue;
       if (src === 'expense') {
         if (e.propertyId) {
           priorExpenseSettle.set(
@@ -3991,7 +4058,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     // stripped — they net by their own propertyId key.
     const idsToRemove = (building as any).ownerMonthlyExpenses
       .filter((e: any) => {
-        if (e.term !== Number(term)) return false;
+        if (e.term !== Number(term) || !isOwnerNamed(e)) return false;
         const src = e.source || 'expense';
         if (src === 'expense') return true;
         if (src === 'credit' && !e.propertyId) return true;
@@ -4013,7 +4080,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     // payments are re-applied to the unit rows largest-share-first so no money
     // is lost on the one-time migration.
     const arr = (building as any).ownerMonthlyExpenses;
-    for (const entry of ownerExpenses) {
+    for (const entry of ownerEntries) {
       if (!entry.amount || entry.amount <= 0) continue;
       const buildingExpense = (building as any).expenses.id(entry.expenseId);
       const allocationMethod =

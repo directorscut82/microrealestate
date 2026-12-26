@@ -569,10 +569,18 @@ const panelBox = (side, id) =>
   );
 const saveMonth = () =>
   click(host.querySelector(`button[aria-label="${EL.Save}"]`));
-const sentMonth = () => mockSave.mock.calls[0]?.[1];
+// STATEMENT (26/12/2026): a press sends the pressed row and the changed ones only, so the
+// owners' box is read back by pressing its own icon.
+const saveOwnerRow = () =>
+  click(
+    host.querySelector(
+      `[data-cy=ownerExpenseRow][data-expense="${O}"] button[aria-label="${EL.Save}"]`
+    )
+  );
+const sentMonth = (n = 0) => mockSave.mock.calls[n]?.[1];
 const amounts = (body) => ({
   tenants: body.expenses.map((e) => [e.expenseId, e.amount]),
-  owners: body.ownerExpenses.map((e) => [e.expenseId, e.amount])
+  owners: (body.ownerExpenses || []).map((e) => [e.expenseId, e.amount])
 });
 const headerTotal = () =>
   host.querySelectorAll('.font-display.text-headline')[1].textContent;
@@ -596,25 +604,19 @@ describe('the panel — R1 text boxes, R5 the stored figures shown and sent back
     expect(panelBox('owner', O).value).toBe('50,5');
     expect(panelBox('tenant', O).value).toBe('');
     await saveMonth();
-    expect(amounts(sentMonth())).toEqual({
-      tenants: [
-        [W, 1234.56],
-        [O, 0]
-      ],
-      owners: [[O, 50.5]]
-    });
+    // STATEMENT: the pressed row only (the others were not changed), then the owners' own
+    expect(amounts(sentMonth())).toEqual({ tenants: [[W, 1234.56]], owners: [] });
+    await saveOwnerRow();
+    expect(amounts(sentMonth(1))).toEqual({ tenants: [], owners: [[O, 50.5]] });
   });
 
   it.each([100, 0.5, 0])('%p untouched: sent back unchanged', async (n) => {
     await openPanel(panelBuilding({ water: n, owner: n }));
     await saveMonth();
-    expect(amounts(sentMonth())).toEqual({
-      tenants: [
-        [W, n],
-        [O, 0]
-      ],
-      owners: [[O, n]]
-    });
+    // STATEMENT: the pressed row only (the others were not changed), then the owners' own
+    expect(amounts(sentMonth())).toEqual({ tenants: [[W, n]], owners: [] });
+    await saveOwnerRow();
+    expect(amounts(sentMonth(1))).toEqual({ tenants: [], owners: [[O, n]] });
   });
 
   it('a legacy 1.23456 shows «1,23456» and is sent back unchanged', async () => {
@@ -624,7 +626,8 @@ describe('the panel — R1 text boxes, R5 the stored figures shown and sent back
     expect(panelBox('owner', O).value).toBe('1,23');
     await saveMonth();
     expect(amounts(sentMonth()).tenants[0]).toEqual([W, 1.23456]);
-    expect(amounts(sentMonth()).owners[0]).toEqual([O, 1.23]);
+    await saveOwnerRow();
+    expect(amounts(sentMonth(1)).owners[0]).toEqual([O, 1.23]);
   });
 
   it('in English a decimal point', async () => {
@@ -645,13 +648,8 @@ describe('the panel — R2/R3 what is typed', () => {
     await openPanel();
     await type(panelBox('tenant', W), text);
     await saveMonth();
-    expect(amounts(sentMonth())).toEqual({
-      tenants: [
-        [W, n],
-        [O, 0]
-      ],
-      owners: [[O, 50.5]]
-    });
+    // STATEMENT: the typed row; the untouched ones are no longer sent back
+    expect(amounts(sentMonth())).toEqual({ tenants: [[W, n]], owners: [] });
   });
 
   it('the owners’ box «1.234» → 1234', async () => {

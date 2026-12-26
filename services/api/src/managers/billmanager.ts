@@ -66,35 +66,24 @@ function computeDefaultTerm(bill: {
 /**
  * Bridge a confirmed bill's amount into the tenant-charge engine by calling the
  * existing saveMonthlyStatement route (which owns all allocation / owner /
- * vacant logic). CRITICAL (C6/C7): saveMonthlyStatement STRIPS every
- * monthlyCharge for the term and rebuilds from the entries passed — so we MUST
- * resend ALL existing expense entries for the term, not just the bill's, or the
- * month's other charges are silently wiped. We reuse the route (not the 400-line
- * handler as a function) via an internal self-call with a minted service token,
- * exactly as leaseExpiryScanner does for the emailer.
+ * vacant logic). The route replaces the rows of the expenses it is sent and keeps
+ * every other row of the month, so only the bill's expense is sent: sending the
+ * month's other expenses back split their rows again by today's method (B8).
+ * We reuse the route (not the 400-line handler as a function) via an internal
+ * self-call with a minted service token, exactly as leaseExpiryScanner does for
+ * the emailer.
  */
-// PURE + EXPORTED for unit testing (C6/C7 no-clobber guard). Gathers the FULL
-// set of expense entries for `term` from the building's persisted
-// monthlyCharges (grouped by expenseId, reading inputAmount — the landlord-typed
-// full figure preserved across recompute), then merges the new bill's expense.
-// saveMonthlyStatement STRIPS all term charges and rebuilds from what we pass,
-// so the returned set MUST contain every sibling or they are silently wiped.
+// PURE + EXPORTED for unit testing. The entries the bridge posts for a bill: its
+// expense alone, at the month's figure the caller computed (the sum of the month's
+// bills, TWOBILLS). `building` and `term` stay in the signature for its callers.
 export function buildStatementEntries(
-  building: any,
+  _building: any,
   expenseId: string,
   amount: number,
   description: string,
-  term: number
+  _term: number
 ): { expenseId: string; amount: number; description: string }[] {
-  const entries = monthStatementEntries(building, term);
-  // Merge (add or replace) the bill's expense at its full amount.
-  const billIdx = entries.findIndex((e) => e.expenseId === String(expenseId));
-  if (billIdx >= 0) {
-    entries[billIdx] = { expenseId: String(expenseId), amount, description };
-  } else {
-    entries.push({ expenseId: String(expenseId), amount, description });
-  }
-  return entries;
+  return [{ expenseId: String(expenseId), amount, description }];
 }
 
 /** The month's figure of one expense as the building holds it today; null when none. */
@@ -337,7 +326,9 @@ async function bridgeChargeToStatement(
   );
   const saved = await axios.post(
     `http://localhost:${port}/api/v2/buildings/${buildingId}/monthly-statement`,
-    { term, expenses },
+    // `onlyPosted`: every other row of the month stays as stored, an expense not in force
+    // that month included, and no owner row is cleaned (a bill changes its own expense only)
+    { term, expenses, onlyPosted: true },
     {
       headers: {
         authorization: `Bearer ${token}`,
