@@ -171,7 +171,7 @@ describe('buildExpensePrefill — apartment meter and fallback', () => {
     expect(p.name).toBe('');
   });
 
-  it('never pre-commits an amount, and always marks the expense recurring', () => {
+  it('never pre-commits an amount, and always marks the expense recurring and κυμαινόμενο', () => {
     const p = buildExpensePrefill({
       building: BUILDING,
       provider: 'deh',
@@ -181,6 +181,8 @@ describe('buildExpensePrefill — apartment meter and fallback', () => {
     // A salvaged total may include a prior balance — the operator types it in.
     expect(p.amount).toBe(0);
     expect(p.isRecurring).toBe(true);
+    // VARIABLE-1 V3: a bill's figure differs every month, so the next month has its box
+    expect(p.isVariable).toBe(true);
     expect(p.chargeOwnerWhenVacant).toBe(true);
   });
 });
@@ -316,15 +318,12 @@ describe('the new private types keep full parity', () => {
   });
 });
 
-describe('the prefill must not arrive pre-marked κυμαινόμενο', () => {
-  it('leaves isVariable UNSET — the form decides, and only for existing rows', () => {
-    // THE BUG (adversarial review, 2026-08-12): the prefill is deliberately
-    // `amount: 0, isRecurring: true`, which the LEGACY inference reads as "variable".
-    // The form seeded its switch from that inference for NEW rows too, so «Κυμαινόμενο
-    // ποσό» came up ON; the operator then typed the bill's amount and saved
-    // `isVariable: true` WITH an amount — billed to tenants by the allocation engine,
-    // excluded from the owner projection, and impossible to enter on the monthly
-    // statement. The prefill itself must stay silent about the flag.
+describe('the prefill arrives marked κυμαινόμενο', () => {
+  it('sets isVariable: true — a bill\u2019s figure differs every month (VARIABLE-1 V3)', () => {
+    // Was «leaves isVariable UNSET» (2026-08-12): the switch came up on from the legacy rule and
+    // the operator typed the bill's amount over it, saving `isVariable: true` WITH an amount that
+    // the engine charged every month. The api now refuses that shape (V2a), so the prefill says
+    // what the expense is: κυμαινόμενο, its next month a box.
     for (const args of [
       { building: BUILDING, provider: 'deh', billingId: 'x' },
       {
@@ -341,8 +340,7 @@ describe('the prefill must not arrive pre-marked κυμαινόμενο', () => 
       }
     ]) {
       const p = buildExpensePrefill(args);
-      expect('isVariable' in p).toBe(false);
-      expect(p.isVariable).toBeUndefined();
+      expect(p.isVariable).toBe(true);
       // …and it still carries the deliberate zero amount for the operator to fill.
       expect(p.amount).toBe(0);
     }

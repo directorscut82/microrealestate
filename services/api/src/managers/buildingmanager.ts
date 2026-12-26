@@ -1076,6 +1076,8 @@ export async function add(req: Req, res: Res) {
   if (Array.isArray(req.body.expenses)) {
     for (const e of req.body.expenses) {
       validateBooleanField(e?.isVariable, 'expenses[].isVariable');
+      validateBooleanField(e?.isRecurring, 'expenses[].isRecurring');
+      _refuseVariableContradiction(e);
       validateTypeAllocationCompatible(e?.type, e?.allocationMethod);
       validateAllocationValues(e?.customAllocations);
       validateFixedAllocations(e?.customAllocations, e?.allocationMethod);
@@ -5291,6 +5293,32 @@ export async function addUncollectedPayment(req: Req, res: Res) {
 // Expenses
 // ---------------------------------------------------------------------------
 
+// «Κυμαινόμενο ποσό» means the month's figure comes from a bill or a typed box: the screens show
+// such an expense as a box to fill in, while the rent engine charges its «Ποσό» or its «Σταθερό»
+// figures whatever the switch says. These three shapes say both at once, so they are refused.
+// Judged on the values as they will be stored (`isVariable` and `isRecurring` are refused unless
+// true or false); `isRecurring` absent is the schema's default: recurring.
+function _refuseVariableContradiction(e: any): void {
+  if (e?.isVariable !== true) return;
+  if (Number(e.amount) > 0) {
+    throw refusal(
+      'Μια δαπάνη με κυμαινόμενο ποσό δεν έχει σταθερό «Ποσό». Αφήστε το «Ποσό» 0 ή απενεργοποιήστε το «Κυμαινόμενο ποσό».',
+      422
+    );
+  }
+  if (e.allocationMethod === 'fixed') {
+    throw refusal(
+      'Η μέθοδος «Σταθερό» δεν συνδυάζεται με «Κυμαινόμενο ποσό».',
+      422
+    );
+  }
+  if (e.isRecurring === false) {
+    throw refusal(
+      'Μια μη επαναλαμβανόμενη δαπάνη δεν μπορεί να έχει κυμαινόμενο ποσό.',
+      422
+    );
+  }
+}
 export async function addExpense(req: Req, res: Res) {
   const realm = req.realm;
   const { id } = req.params;
@@ -5307,6 +5335,8 @@ export async function addExpense(req: Req, res: Res) {
     req.body.isRecurring = req.body.recurring;
     delete req.body.recurring;
   }
+  validateBooleanField(req.body.isRecurring, 'isRecurring');
+  _refuseVariableContradiction(req.body);
 
   // A non-recurring expense MUST be anchored to a specific term — otherwise
   // it has no meaning in the rent pipeline (it would never fire).
@@ -5434,6 +5464,34 @@ export async function updateExpense(req: Req, res: Res) {
   if (req.body.isRecurring === undefined && req.body.recurring !== undefined) {
     req.body.isRecurring = req.body.recurring;
     delete req.body.recurring;
+  }
+
+  // «Κυμαινόμενο ποσό» against the stored expense with the patch applied: a partial PATCH
+  // ({isVariable: true} alone, {amount: 50} alone, {isRecurring: false} alone) contradicts what
+  // is stored. Refused before the start-month checks below and BEFORE the version claim: the
+  // claim bumps __v, and the form's corrected retry would then be told that the building was
+  // changed in another window.
+  validateBooleanField(req.body.isRecurring, 'isRecurring');
+  const _stored = await Collections.Building.findOne({
+    _id: id,
+    realmId: realm!._id
+  });
+  const _storedExpense = (_stored as any)?.expenses?.id?.(expenseId);
+  if (_storedExpense) {
+    _refuseVariableContradiction({
+      isVariable:
+        req.body.isVariable !== undefined
+          ? req.body.isVariable
+          : _storedExpense.isVariable,
+      amount:
+        req.body.amount !== undefined ? req.body.amount : _storedExpense.amount,
+      allocationMethod:
+        req.body.allocationMethod || _storedExpense.allocationMethod,
+      isRecurring:
+        req.body.isRecurring !== undefined
+          ? req.body.isRecurring
+          : (_storedExpense.isRecurring ?? _storedExpense.recurring)
+    });
   }
 
   // A non-recurring expense MUST be anchored to a specific term — same

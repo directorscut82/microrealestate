@@ -168,10 +168,10 @@ describe('the building screens show the server’s Greek reason (sheet 3, B18)',
     expect(components('UnitList.js').match(SOMETHING)).toHaveLength(2);
   });
 
-  it('the expense window: a gone expense by name, else 403 and 409', () => {
+  it('the expense window: a gone expense by name, else 403, 409 and 422', () => {
     const code = components('ExpenseFormDialog.js');
     expect(code).toMatch(
-      /status === 404 && expense\?\._id\s+\? t\('The expense «\{\{name\}\}» no longer exists\. Reload the page\.', \{\s*name: expense\.name\s*\}\)\s+: greekReasonOf\(error, \{ statuses: \[403, 409\] \}\) \|\|\s+t\('Something went wrong'\)/
+      /status === 404 && expense\?\._id\s+\? t\('The expense «\{\{name\}\}» no longer exists\. Reload the page\.', \{\s*name: expense\.name\s*\}\)\s+: greekReasonOf\(error, \{ statuses: \[403, 409, 422\] \}\) \|\|\s+t\('Something went wrong'\)/
     );
     expect(code).not.toContain(
       'This expense was changed in another tab — please reopen and retry'

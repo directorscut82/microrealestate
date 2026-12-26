@@ -229,6 +229,8 @@ export function buildExpensePrefill({
         ? [{ propertyId: unitMatch.propertyId, value: 0 }]
         : [],
     isRecurring: true,
+    // A bill's expense differs every month: κυμαινόμενο, so the next month has its box.
+    isVariable: true,
     chargeOwnerWhenVacant: true,
     billingId: billingId || ''
   };

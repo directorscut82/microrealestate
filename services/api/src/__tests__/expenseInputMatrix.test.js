@@ -1735,6 +1735,27 @@ describe('LAYER B — addExpense actually CALLS these guards, before any DB acce
     ],
     ['isVariable rejects 1', { isVariable: 1 }, /must be true or false/],
     ['isVariable rejects []', { isVariable: [] }, /must be true or false/],
+    // VARIABLE-1 V2: the three shapes «Κυμαινόμενο ποσό» contradicts
+    [
+      'isVariable with an amount is refused',
+      { isVariable: true },
+      /δεν έχει σταθερό «Ποσό»/
+    ],
+    [
+      'isVariable with «Σταθερό» is refused',
+      {
+        isVariable: true,
+        amount: 0,
+        allocationMethod: 'fixed',
+        customAllocations: [{ propertyId: 'pA', value: 30 }]
+      },
+      /«Σταθερό» δεν συνδυάζεται/
+    ],
+    [
+      'isVariable on a one-off is refused',
+      { isVariable: true, amount: 0, isRecurring: false },
+      /μη επαναλαμβανόμενη/
+    ],
     [
       'type/allocationMethod compatibility is wired',
       { type: 'electricity_private', allocationMethod: 'general_thousandths' },

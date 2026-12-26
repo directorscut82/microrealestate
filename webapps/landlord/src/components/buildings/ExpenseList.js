@@ -67,6 +67,20 @@ import {
   allocationMethods,
   ALLOCATION_DESCRIPTIONS
 } from './ExpenseFormDialog';
+import {
+  expenseMonthlyCost,
+  isVariableExpense
+} from '../../utils/variableExpense';
+
+// What «Επαναλαμβανόμενη» says: the shared rule given the monthly cost, as the panel's box asks
+// it. A one-off is «Όχι». A recurring expense that is not κυμαινόμενο and costs nothing a month
+// (the switch off at 0 €: unfinished) is «Ναι» with no tooltip: nothing is charged for it.
+function recurringKind(expense) {
+  if (!expense.isRecurring) return 'once';
+  const cost = expenseMonthlyCost(expense);
+  if (isVariableExpense(expense, cost)) return 'variable';
+  return cost > 0 ? 'fixed' : 'unfinished';
+}
 
 
 export default function ExpenseList({ building, onAddRepair }) {
@@ -240,7 +254,14 @@ export default function ExpenseList({ building, onAddRepair }) {
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  <NumberFormat value={expense.amount} />
+                  {/* «Σταθερό» charges its per-flat euros, never `amount` */}
+                  <NumberFormat
+                    value={
+                      expense.allocationMethod === 'fixed'
+                        ? expenseMonthlyCost(expense)
+                        : expense.amount
+                    }
+                  />
                 </TableCell>
                 <TableCell>
                   <TooltipProvider delayDuration={200}>
@@ -268,9 +289,10 @@ export default function ExpenseList({ building, onAddRepair }) {
                           {/* Recurring status is metadata, not a primary
                               action — use quiet tinted variants, not the
                               solid-ink default (reserved for primary buttons). */}
-                          {expense.isRecurring && expense.amount > 0 ? (
+                          {recurringKind(expense) === 'fixed' ||
+                          recurringKind(expense) === 'unfinished' ? (
                             <Badge variant="pending">{t('Yes')}</Badge>
-                          ) : expense.isRecurring && !expense.amount ? (
+                          ) : recurringKind(expense) === 'variable' ? (
                             <Badge variant="pending">
                               {t('Yes')} ({t('variable')})
                             </Badge>
@@ -279,13 +301,15 @@ export default function ExpenseList({ building, onAddRepair }) {
                           )}
                         </span>
                       </TooltipTrigger>
-                      <TooltipContent side="bottom" className="max-w-[260px] text-xs">
-                        {expense.isRecurring && expense.amount > 0
-                          ? t('Fixed amount charged automatically every month.')
-                          : expense.isRecurring
-                            ? t('Variable expense — enter actual amounts each month via Monthly Statement.')
-                            : t('One-time charge: it goes on the rent of its own month only.')}
-                      </TooltipContent>
+                      {recurringKind(expense) !== 'unfinished' && (
+                        <TooltipContent side="bottom" className="max-w-[260px] text-xs">
+                          {recurringKind(expense) === 'fixed'
+                            ? t('Fixed amount charged automatically every month.')
+                            : recurringKind(expense) === 'variable'
+                              ? t('Variable expense — enter actual amounts each month via Monthly Statement.')
+                              : t('One-time charge: it goes on the rent of its own month only.')}
+                        </TooltipContent>
+                      )}
                     </Tooltip>
                   </TooltipProvider>
                   {expense.trackOwnerExpense && (

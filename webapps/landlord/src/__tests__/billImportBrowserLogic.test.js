@@ -227,7 +227,7 @@ function argsFor(kindName, providerValue, building) {
   };
 }
 
-/** Every field the create-expense form reads, plus the flag that must be absent. */
+/** Every field the create-expense form reads, the κυμαινόμενο flag included (VARIABLE-1 V3). */
 function snapshot(p) {
   return {
     name: p.name,
@@ -238,7 +238,7 @@ function snapshot(p) {
     isRecurring: p.isRecurring,
     chargeOwnerWhenVacant: p.chargeOwnerWhenVacant,
     billingId: p.billingId,
-    hasIsVariableKey: 'isVariable' in p
+    isVariable: p.isVariable
   };
 }
 
@@ -253,7 +253,8 @@ describe('buildExpensePrefill — full provider × kind × building cross-produc
           const actual = snapshot(buildExpensePrefill(args));
           const expected = {
             ...modelPrefill(args),
-            hasIsVariableKey: false
+            // VARIABLE-1 V3: a bill's expense is κυμαινόμενο (was: the flag absent)
+            isVariable: true
           };
           expect({ cell, ...actual }).toEqual({ cell, ...expected });
           cells += 1;
@@ -388,20 +389,14 @@ describe('the invariants that must hold in EVERY cell', () => {
     }
   });
 
-  it('never arrives pre-marked κυμαινόμενο, in any cell', () => {
-    // The prefill is `amount: 0, isRecurring: true`, which the LEGACY inference
-    // reads as "variable". If the flag were present here the operator would type
-    // the bill's amount and save `isVariable: true` WITH an amount — billed to
-    // tenants, excluded from the owner projection, unenterable on the statement.
+  it('arrives marked κυμαινόμενο, in every cell', () => {
+    // VARIABLE-1 V3 (was: «never arrives pre-marked»). A bill's figure differs every month, so
+    // the expense made from its card is κυμαινόμενο: next month it has its box. The hazard the
+    // old pin guarded — the bill's
+    // amount typed over the switch — is now refused by the api (V2a), nothing stored.
     for (const { cell, args } of allCells) {
       const p = buildExpensePrefill(args);
-      expect({ cell, present: 'isVariable' in p, value: p.isVariable }).toEqual(
-        {
-          cell,
-          present: false,
-          value: undefined
-        }
-      );
+      expect({ cell, value: p.isVariable }).toEqual({ cell, value: true });
     }
   });
 
@@ -680,6 +675,8 @@ describe('buildExpensePrefill — hostile sharedMatch and unitMatch shapes', () 
         'chargeOwnerWhenVacant',
         'customAllocations',
         'isRecurring',
+        // VARIABLE-1 V3
+        'isVariable',
         'name',
         'type'
       ].sort()
@@ -1472,27 +1469,21 @@ describe('isRecurringExpense — the two field spellings', () => {
   });
 });
 
-describe('the prefill × the κυμαινόμενο predicate — why the flag must stay absent', () => {
-  it('the LEGACY inference calls every prefill variable, in every cell', () => {
-    // This is the hazard, not the desired UI state: `amount: 0, isRecurring: true`
-    // is exactly the legacy signature of «κυμαινόμενο». So the create-expense form
-    // must NOT seed its switch from this inference for a NEW row — the operator
-    // would then type the bill's amount over a flag that says the amount is
-    // meaningless, and the saved row is billed to tenants while being excluded from
-    // the owner projection. The prefill's job is only to stay silent (asserted
-    // above); this pins WHY silence is not enough on its own.
+describe('the prefill × the κυμαινόμενο predicate', () => {
+  it('the rule calls every prefill variable by its flag, with or without an amount typed', () => {
+    // VARIABLE-1 V3 (was: «why the flag must stay absent»): the flag wins over the amount, so a
+    // prefill with the bill's amount typed in «Ποσό» is still κυμαινόμενο — the shape the api
+    // refuses with V2a's sentence («Μια δαπάνη με κυμαινόμενο ποσό δεν έχει σταθερό «Ποσό»…»).
     for (const kindName of KINDS) {
       const p = buildExpensePrefill(argsFor(kindName, 'deh', BUILDINGS[0][1]));
-      expect({ kindName, legacyInference: isVariableExpense(p) }).toEqual({
+      expect({ kindName, rule: isVariableExpense(p) }).toEqual({
         kindName,
-        legacyInference: true
+        rule: true
       });
-      // With the amount the operator actually types, the inference flips — which is
-      // the pre-flag behaviour the explicit boolean exists to replace.
       expect({
         kindName,
         withAmount: isVariableExpense({ ...p, amount: 120 })
-      }).toEqual({ kindName, withAmount: false });
+      }).toEqual({ kindName, withAmount: true });
     }
   });
 });

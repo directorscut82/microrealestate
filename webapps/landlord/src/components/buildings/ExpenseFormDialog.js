@@ -29,7 +29,10 @@ import { Textarea } from '../ui/textarea';
 import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
-import { isVariableExpense } from '../../utils/variableExpense';
+import {
+  expenseMonthlyCost,
+  isVariableExpense
+} from '../../utils/variableExpense';
 import { StoreContext } from '../../store';
 import {
   formatDecimal,
@@ -702,8 +705,10 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
           // so the switch came up ON and typing the bill's amount saved
           // `isVariable: true` WITH an amount: charged to tenants, excluded from the
           // projection, and unenterable on the monthly statement.
+          // With the monthly cost, as the list and the panel ask it: a legacy «Σταθερό» at
+          // 0 € charges its per-flat figures and is not κυμαινόμενο (VARIABLE-1).
           isVariable: expense?._id
-            ? isVariableExpense(expense)
+            ? isVariableExpense(expense, expenseMonthlyCost(expense))
             : (expense?.isVariable ?? false),
           startFromCurrentMonth: !expense.startTerm,
           // single_unit stores exactly one {propertyId,value} target (read as
@@ -931,6 +936,11 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
         } else if (expense?.endTerm) {
           payload.endTerm = expense.endTerm;
         }
+        // «Κυμαινόμενο ποσό» is offered for a recurring expense only, and the api refuses it
+        // on a one-off: a one-off is sent with the switch off.
+        if (payload.isRecurring === false) {
+          payload.isVariable = false;
+        }
         // Owner expense tracking
         if (!payload.trackOwnerExpense) {
           payload.ownerAmount = 0;
@@ -967,7 +977,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
             ? t('The expense «{{name}}» no longer exists. Reload the page.', {
                 name: expense.name
               })
-            : greekReasonOf(error, { statuses: [403, 409] }) ||
+            : greekReasonOf(error, { statuses: [403, 409, 422] }) ||
                 t('Something went wrong')
         );
       } finally {

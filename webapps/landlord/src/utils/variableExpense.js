@@ -15,6 +15,20 @@
  * expense whose amount had not been typed yet were the same state everywhere.
  */
 
+/**
+ * What the expense itself says it costs a month (tenant side), the monthly cost to pass to
+ * `isVariableExpense`: its «Ποσό», or for «Σταθερό» the per-flat euros as the rent engine
+ * charges them (1_base.ts: each figure on its own, a negative or unreadable one as 0).
+ */
+export function expenseMonthlyCost(expense) {
+  if (expense?.allocationMethod === 'fixed') {
+    return (expense.customAllocations || []).reduce(
+      (sum, a) => sum + Math.max(0, Number(a?.value) || 0),
+      0
+    );
+  }
+  return Number(expense?.amount) || 0;
+}
 /** True when the expense repeats month to month, under either field spelling. */
 export function isRecurringExpense(expense) {
   return !!(expense?.isRecurring ?? expense?.recurring);
