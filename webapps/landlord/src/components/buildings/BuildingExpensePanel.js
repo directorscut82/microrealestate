@@ -40,15 +40,17 @@ import moment from 'moment';
 import { forMonthSuffix } from '../../utils/lineLabels';
 import { termMonthYearGenitive } from '../../utils/greekMonths';
 import { isVariableExpense } from '../../utils/variableExpense';
-import { buildRowsForTerm, isExpenseActiveForTerm } from '../../utils/monthRows';
-import { billTermIsOutsideExpense } from '../../utils/billTerm';
+import {
+  buildRowsForTerm,
+  isExpenseActiveForTerm,
+  storedAmountOfTerm
+} from '../../utils/monthRows';
 import { billsOfMonth, paidStateKey } from '../../utils/monthBills';
 import BillSourceDialog from './BillSourceDialog';
 import {
   LuFileText,
   LuReceipt,
   LuScanLine,
-  LuAlertTriangle,
   LuTrash2
 } from 'react-icons/lu';
 import { KeptOnRents } from './ImportedBillCard';
@@ -415,9 +417,6 @@ function ExpenseRow({
 
 export default function BuildingExpensePanel({ building }) {
   const { t, lang } = useTranslation('common');
-  // Locale-aware money formatting for the warning text below (the rest of the panel
-  // renders amounts through <NumberFormat/>, which is not usable inside a t() value).
-  const formatNumber = useFormatNumber();
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
 
@@ -444,46 +443,27 @@ export default function BuildingExpensePanel({ building }) {
   });
   const [sourceDialog, setSourceDialog] = useState(null);
 
-  /**
-   * Bills attached to THIS month whose expense is not charged for it.
-   *
-   * The import dialog warns about this at the moment of import, and now the bot lane
-   * does too — but both warnings are gone the second the operator moves on, and the
-   * money stays invisible forever after. This is the persistent one: it appears in
-   * the month the bill belongs to, which is where the landlord looks when a figure
-   * seems to be missing. Live case: a ΔΕΗ bill for June on an expense starting in
-   * August — €120 recorded, €0 charged, and until now nothing on any screen said so.
-   */
-  const orphanBillsForTerm = useMemo(() => {
-    const expenses = building?.expenses || [];
-    return (Array.isArray(bills) ? bills : [])
-      .filter((b) => String(b?.term) === String(selectedTerm))
-      .map((b) => {
-        const exp = expenses.find(
-          (e) => String(e?._id) === String(b.expenseId)
-        );
-        if (!exp) return null;
-        if (!billTermIsOutsideExpense(exp, b.term)) return null;
-        return { bill: b, expense: exp };
-      })
-      .filter(Boolean);
-  }, [bills, building, selectedTerm]);
   const handleOpenBill = useCallback(
     (bill, kind) => setSourceDialog({ bill, kind }),
     []
   );
   // BILLUNDO G: a bill deleted from its month, its charge taken back by the server first.
   // The panel then shows the month as the server answers it; what a closed rent kept of
-  // that bill is said under its row (`takenBack`) until another month is chosen.
-  const [takenBack, setTakenBack] = useState(null);
+  // that bill is said under its row (`takenBack`, by month) until the page is reloaded, one
+  // entry per deleted bill: a later delete adds its own, it never replaces another's.
+  const [takenBack, setTakenBack] = useState({});
   const handleDeleteBill = useCallback(
     async (bill) => {
       const answer = await deleteBill(bill._id);
-      setTakenBack({
+      const note = {
         expenseId: String(bill.expenseId),
-        term: String(bill.term),
         kept: Array.isArray(answer?.keptOnRents) ? answer.keptOnRents : []
-      });
+      };
+      const term = String(bill.term);
+      setTakenBack((prev) => ({
+        ...prev,
+        [term]: [...(prev[term] || []), note]
+      }));
       for (const key of [
         QueryKeys.BILLS,
         QueryKeys.BUILDINGS,
@@ -500,12 +480,15 @@ export default function BuildingExpensePanel({ building }) {
     },
     [queryClient]
   );
-  const keptOf = (expenseId) =>
-    takenBack &&
-    takenBack.expenseId === String(expenseId) &&
-    takenBack.term === String(selectedTerm)
-      ? takenBack.kept
-      : undefined;
+  const keptOf = useCallback(
+    (expenseId) => {
+      const kept = (takenBack[String(selectedTerm)] || [])
+        .filter((n) => n.expenseId === String(expenseId))
+        .flatMap((n) => n.kept);
+      return kept.length ? kept : undefined;
+    },
+    [takenBack, selectedTerm]
+  );
   const isPastTerm = Number(selectedTerm) < Number(currentTerm);
   const [visibleYear, setVisibleYear] = useState(() =>
     moment().format('YYYY')
@@ -551,6 +534,42 @@ export default function BuildingExpensePanel({ building }) {
     () => buildRowsForTerm(building, selectedTerm, true),
     [building, selectedTerm]
   );
+  // A bill of the month whose expense the list above does not show (not in force this month,
+  // a one-off of another month, no start month) is charged all the same: the rent engine bills
+  // every row stored for the month (1_base.ts). Its expense is listed after the list,
+  // read-only (outside its dates only a bill charges it), with the figure stored for the month
+  // and its bills under it as under any row. Never in `tenantRows`, so never in a save. Kept
+  // after the delete of its last bill only while it says what a closed rent kept of it.
+  const billOnlyRows = useMemo(() => {
+    const listed = new Set(tenantRows.map((r) => String(r.expenseId)));
+    const expenses = building?.expenses || [];
+    const rows = [];
+    for (const expense of expenses) {
+      if (!expense || typeof expense !== 'object' || expense._id == null)
+        continue;
+      const id = String(expense._id);
+      if (listed.has(id)) continue;
+      const kept = keptOf(id) || [];
+      if (!billsOfMonth(bills, id, selectedTerm).length && !kept.length) continue;
+      listed.add(id);
+      const stored = storedAmountOfTerm(
+        building?.units || [],
+        expense,
+        expenses,
+        selectedTerm
+      );
+      rows.push({
+        expenseId: id,
+        name: expense.name,
+        type: expense.type,
+        kind: 'fixed',
+        amount: stored != null ? stored : 0,
+        allocationMethod: expense.allocationMethod,
+        isOwner: false
+      });
+    }
+    return rows;
+  }, [building, bills, selectedTerm, tenantRows, keptOf]);
 
   const hasAnyConfiguredExpense = (building?.expenses || []).length > 0;
 
@@ -719,13 +738,13 @@ export default function BuildingExpensePanel({ building }) {
 
   const tenantTotal = useMemo(
     () =>
-      tenantRows.reduce((s, r) => {
+      [...tenantRows, ...billOnlyRows].reduce((s, r) => {
         const key = `tenant:${r.expenseId}`;
         // A refused box counts nothing.
         const v = r.kind === 'variable' ? draftAmount(drafts[key]) : r.amount;
         return s + (Number(v) || 0);
       }, 0),
-    [tenantRows, drafts]
+    [tenantRows, billOnlyRows, drafts]
   );
   const ownerTotal = useMemo(
     () =>
@@ -737,6 +756,7 @@ export default function BuildingExpensePanel({ building }) {
       }, 0),
     [ownerRows, drafts]
   );
+  const tenantList = [...tenantRows, ...billOnlyRows];
 
   if (!hasAnyConfiguredExpense) {
     return (
@@ -759,27 +779,6 @@ export default function BuildingExpensePanel({ building }) {
     // month detail span the whole panel on top; the ΧΡΕΩΣΕΙΣ breakdown sits
     // entirely BELOW (was a side-by-side 2-col grid that cramped both halves).
     <div className="space-y-6">
-      {orphanBillsForTerm.length ? (
-        <div
-          className="rounded-md border border-oxide/40 bg-oxide/5 p-3 text-sm text-ink"
-          data-cy="orphanBillWarning"
-        >
-          {orphanBillsForTerm.map(({ bill, expense }) => (
-            <div key={String(bill._id)} className="flex items-start gap-2">
-              <LuAlertTriangle className="mt-0.5 size-4 shrink-0 text-oxide" />
-              <span>
-                {t(
-                  'A bill of {{amount}} is on file for «{{expense}}», but that expense is not charged this month — so it reaches no one. Adjust the expense period or the bill month.',
-                  {
-                    amount: formatNumber(Number(bill.totalAmount) || 0),
-                    expense: expense.name
-                  }
-                )}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
 
       {/* The archived document, opened from a row's pill: the bill on the left,
           the data read off it on the right. Mounted once for the whole panel —
@@ -889,13 +888,13 @@ export default function BuildingExpensePanel({ building }) {
         </div>
       )}
 
-      {tenantRows.length === 0 && ownerRows.length === 0 ? (
+      {tenantList.length === 0 && ownerRows.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">
           {t('No expenses for this period')}
         </p>
       ) : (
         <div className="space-y-1">
-          {tenantRows.length > 0 && (
+          {tenantList.length > 0 && (
             <>
               <div className="flex items-baseline justify-between mb-2 mt-1">
                 <span className="text-sm font-semibold uppercase tracking-wide text-ink-soft">
@@ -906,7 +905,7 @@ export default function BuildingExpensePanel({ building }) {
                 </span>
               </div>
               <div className="pl-4 space-y-0.5">
-                {tenantRows.map((row) => (
+                {tenantList.map((row) => (
                   <ExpenseRow
                     key={`t-${row.expenseId}`}
                     row={row}
@@ -927,7 +926,7 @@ export default function BuildingExpensePanel({ building }) {
 
           {ownerRows.length > 0 && (
             <>
-              {tenantRows.length > 0 && <div className="mt-8" />}
+              {tenantList.length > 0 && <div className="mt-8" />}
               <div className="flex items-baseline justify-between mb-2 mt-1">
                 <span className="text-sm font-semibold uppercase tracking-wide text-ink-soft">
                   {t('Owners')}

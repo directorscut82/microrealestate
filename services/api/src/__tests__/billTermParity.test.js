@@ -55,14 +55,16 @@ describe('both ingest doors carry the warning', () => {
     expect(scanner).toContain('BillTerm.billTermFitsExpense');
   });
 
-  it('the persistent surface uses the shared rule, not a third copy', () => {
-    // The import-time warnings vanish the moment the operator moves on; the money
-    // stays invisible forever after. The panel warning is the one that persists.
+  it('the persistent notice is gone: the month’s panel lists such a bill as a row, decided by what its row list does not show (OUTOFRANGE-B2)', () => {
+    // The notice said such a bill reaches no one; its rows are billed. The owner approved
+    // (26/12/2026) the bill listed under its expense in the month's panel instead.
     const panel = read(
       '../../../../webapps/landlord/src/components/buildings/BuildingExpensePanel.js'
     );
-    expect(panel).toContain("from '../../utils/billTerm'");
-    expect(panel).toContain('billTermIsOutsideExpense');
+    expect(panel).not.toContain('orphanBillWarning');
+    expect(panel).not.toContain("from '../../utils/billTerm'");
+    expect(panel).not.toContain('billTermIsOutsideExpense');
+    expect(panel).not.toContain('is on file for');
     // And it must not re-derive the comparison inline.
     expect(panel).not.toMatch(/startTerm\s*\)\s*>\s*Number\(/);
   });

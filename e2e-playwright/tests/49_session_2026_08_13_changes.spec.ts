@@ -409,15 +409,15 @@ test('F · an apartment has an Έγγραφα tab with its own upload surface', 
   });
 });
 
-test('G · the real ΔΕΗ bill lands on no surface, because its expense starts later', async ({
+test('G · the real ΔΕΗ bill is listed in its month under its expense, read-only, though its expense starts later', async ({
   page
 }) => {
-  // Not a rendering bug — a live data inconsistency worth pinning so it cannot be
-  // mistaken for one. The Bill's term is June 2026; its expense «DEH» has
-  // startTerm 2026-08, so the expense is inactive in June and no row exists for a
-  // pill to attach to. If a future change makes `confirmBills` extend the
-  // expense's startTerm (or refuse the mismatch), THIS test is the one that should
-  // start failing.
+  // A live data inconsistency: the Bill's term is June 2026; its expense «DEH» has
+  // startTerm 2026-08, so the expense is not in force in June. Until OUTOFRANGE-B2
+  // (26/12/2026) June had no statement row for it and a notice said the bill reached no
+  // one. Now June lists the expense after the month's rows, read-only (no box: outside
+  // its dates only a bill charges it), with the bill's line under it, and no notice.
+  // Checked by structure only: no name or amount of the real realm is asserted here.
   // `x._id.valueOf()`, NOT `String(x._id)`. In the mongo 4.4 shell
   // `String(someObjectId)` returns the 36-character literal `ObjectId("…")`, not the
   // 24-char hex — so comparing it to a stored id STRING can never match. The first
@@ -433,17 +433,20 @@ test('G · the real ΔΕΗ bill lands on no surface, because its expense starts 
 
   await signIn(page);
   await openJune(page);
-  // Absent from the JUNE STATEMENT, not from the page. The expense CATALOGUE at
-  // the top of the tab lists every expense of the building regardless of term —
-  // that is its job — so a page-wide text assertion here was simply wrong and
-  // failed against correct rendering. Scope to the month's statement rows.
   await expect(
     rowFor(page, EXP_DEH),
-    'not active in June → no statement row, so nowhere for its €120 to land'
+    'not in force in June, yet its June bill lists it: one statement row'
+  ).toHaveCount(1, { timeout: 20_000 });
+  await expect(
+    rowFor(page, EXP_DEH).locator('input'),
+    'read-only: no box'
   ).toHaveCount(0);
+  await expect(rowFor(page, EXP_DEH).locator('button')).toHaveCount(0);
+  const lines = blockFor(page, EXP_DEH).locator('[data-cy=expenseRowBill]');
+  await expect(lines, 'the bill’s line under the row').toHaveCount(1);
+  await expect(lines.locator('[data-cy=billDelete]')).toHaveCount(1);
+  // The owners' side is unchanged: no owner row for it.
   await expect(rowFor(page, EXP_DEH, 'owner')).toHaveCount(0);
-  // And the expense IS in the catalogue — proving the absence above is about the
-  // term, not about the expense having vanished.
-  // By either name: the landlord renamed the live expense from «DEH» to «ΔΕΗ».
-  await expect(page.getByText(/^(DEH|ΔΕΗ)$/).first()).toBeVisible();
+  // And the notice that said the bill reaches no one is gone.
+  await expect(page.locator('[data-cy=orphanBillWarning]')).toHaveCount(0);
 });
