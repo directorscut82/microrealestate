@@ -108,7 +108,12 @@ const expenseSchema = z
       .default([])
   })
   .superRefine((data, ctx) => {
-    if (!data.isRecurring && (!data.amount || data.amount <= 0)) {
+    // «Σταθερό» has no «Ποσό» (its per-flat euros are the amount, required below).
+    if (
+      !data.isRecurring &&
+      data.allocationMethod !== 'fixed' &&
+      (!data.amount || data.amount <= 0)
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Amount is required for non-recurring expenses',
@@ -733,17 +738,37 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
   const trackOwnerExpense = watch('trackOwnerExpense');
   const ownerAmount = watch('ownerAmount');
 
-  // ONE shared rule (utils/variableExpense), pinned to the same truth table the
-  // server reads. This line used to be a third independent copy of
-  // `recurring && amount === 0`.
   const isVariableFlag = watch('isVariable');
   // The amount cleared by turning «Κυμαινόμενο ποσό» on, so turning it off restores it.
   const clearedAmountRef = useRef(0);
-  const isVariable = isVariableExpense({
-    isVariable: isVariableFlag,
-    isRecurring,
-    amount
-  });
+  // The method lists follow the switch as it is shown (an absent flag shows it off), never
+  // «Ποσό»: read from the amount, «Σταθερό» vanished at 0 and the effect below then re-picked
+  // the method and emptied the per-flat figures (FORMWORDS F3, F4).
+  const isVariable = isVariableFlag === true;
+  const isFixed = allocationMethod === 'fixed';
+  // «Σταθερό»: the per-flat euros are the amount (F2), as the rent engine charges them.
+  const watchedAllocations = watch('customAllocations');
+  const monthlyCost = isFixed
+    ? expenseMonthlyCost({
+        allocationMethod,
+        customAllocations: (watchedAllocations || []).map((a) => ({
+          value: boxNumber(
+            a?.value,
+            shown?.allocations?.[String(a?.propertyId)]
+          )
+        }))
+      })
+    : amount;
+  // F1: the switch on locks «Ποσό» at 0. A box that holds another figure with the switch on
+  // (an expense stored so, which the api refuses since VARIABLE-1) stays editable, so the
+  // landlord can repair it (F5). A one-off has no switch (it is sent off): never locked.
+  const amountHeld = storedIfUntouched(watch('amount'), shown?.amount);
+  const amountLocked =
+    isRecurring &&
+    isVariable &&
+    (typeof amountHeld === 'number'
+      ? amountHeld === 0
+      : readMoneyBox(amountHeld) === null || readMoneyBox(amountHeld) === 0);
   const filteredMethods = useMemo(() => {
     const methods = getAllocationMethodsForType(
       expenseType,
@@ -941,6 +966,12 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
         if (payload.isRecurring === false) {
           payload.isVariable = false;
         }
+        // «Σταθερό» charges its per-flat euros: a NEW one carries no «Ποσό» and is not
+        // κυμαινόμενο (F2). A stored one is sent as it is stored.
+        if (!expense?._id && payload.allocationMethod === 'fixed') {
+          payload.amount = 0;
+          payload.isVariable = false;
+        }
         // Owner expense tracking
         if (!payload.trackOwnerExpense) {
           payload.ownerAmount = 0;
@@ -1133,21 +1164,30 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                 </p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="amount">{t('Amount')}</Label>
-              <Input
-                id="amount"
-                type="text"
-                inputMode="decimal"
-                aria-invalid={!!errors.amount}
-                {...register('amount')}
-              />
-              {errors.amount && (
-                <p className="text-sm text-destructive">
-                  {t(errors.amount.message)}
-                </p>
-              )}
-            </div>
+            {/* «Σταθερό»: the per-flat euros below are the amount (F2). */}
+            {!isFixed && (
+              <div className="space-y-2">
+                <Label htmlFor="amount">{t('Amount')}</Label>
+                <Input
+                  id="amount"
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={!!errors.amount}
+                  readOnly={amountLocked}
+                  className={
+                    amountLocked
+                      ? 'cursor-not-allowed opacity-60 bg-cream'
+                      : undefined
+                  }
+                  {...register('amount')}
+                />
+                {errors.amount && (
+                  <p className="text-sm text-destructive">
+                    {t(errors.amount.message)}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               <Label>{t('Allocation Method')}</Label>
               <Select
@@ -1341,7 +1381,9 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                 deliberate variable one were indistinguishable on every surface.
                 Only offered for recurring expenses: a one-off has a known amount
                 by definition (and the zod refine already requires one). */}
-            {isRecurring && (
+            {/* Not with «Σταθερό», which the api refuses with it (F2), unless the expense is
+                stored with both: then it is shown, to be turned off (F5). */}
+            {isRecurring && (!isFixed || isVariable) && (
               <div className="flex items-center gap-2">
                 <Switch
                   id="isVariable"
@@ -1378,7 +1420,7 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
               </p>
             )}
 
-            {isRecurring && amount > 0 && (
+            {isRecurring && monthlyCost > 0 && (
               <div className="flex items-center gap-2 ml-14 border-l-2 border-stone-line pl-4 py-1">
                 <Switch
                   id="startFromCurrentMonth"

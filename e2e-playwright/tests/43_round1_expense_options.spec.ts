@@ -178,11 +178,9 @@ const EXPECTED_METHODS_BY_TYPE: Record<string, readonly string[]> = {
  * filters out. THREE gates, all mirrored here:
  *   1. hasCentralHeating absent → no heating_thousandths
  *   2. hasElevator absent       → no elevator_thousandths
- *   3. isVariable (recurring AND amount 0, i.e. a κυμαινόμενο expense whose
- *      total the landlord types each month) → no `fixed`, because fixed means
- *      absolute per-unit amounts that cannot track a changing total.
- * Gate 3 bites in the dropdown-matrix test specifically: it never fills an
- * amount, so the dialog's default (recurring, amount 0) IS variable.
+ *   3. isVariable (the «Κυμαινόμενο ποσό» switch ON, never «Ποσό» 0 on its own since
+ *      FORMWORDS) → no `fixed`, because fixed means absolute per-unit amounts
+ *      that cannot track a changing total.
  */
 function expectedMethodsFor(
   typeId: string,
@@ -285,10 +283,9 @@ test('43.1 · for each of 11 expense types, allocation-method dropdown lists the
   const flags = {
     hasElevator: !!bJson.hasElevator,
     hasCentralHeating: !!bJson.hasCentralHeating,
-    // This test never fills an amount, so the dialog sits at its default
-    // (isRecurring=true, amount=0) → a κυμαινόμενο expense → `fixed` is
-    // correctly withheld. Stated explicitly so the expectation is legible.
-    isVariable: true
+    // This test never touches «Κυμαινόμενο ποσό»: «Σταθερό» is offered on a new expense
+    // whatever «Ποσό» is, and is absent only while the switch is on (FORMWORDS F3).
+    isVariable: false
   };
   await apiCtx.dispose();
 

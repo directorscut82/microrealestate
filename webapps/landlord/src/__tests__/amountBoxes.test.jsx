@@ -220,7 +220,8 @@ const addWith = async (amountText, method = 'equal') => {
   // «Σταθερό» is offered only once the expense is not κυμαινόμενο (an amount typed).
   await type(box('#amount'), method === 'fixed' ? '100' : amountText);
   await pick(1, method);
-  await type(box('#amount'), amountText);
+  // With «Σταθερό» «Ποσό» is not shown: its per-flat euros are the amount (FORMWORDS F2).
+  if (method !== 'fixed') await type(box('#amount'), amountText);
 };
 const sentAdd = () => mockAdd.mock.calls[0]?.[1];
 const sentUpdate = () => mockUpdate.mock.calls[0]?.[1];
@@ -247,7 +248,9 @@ describe('R1 — the money boxes of the form are text boxes with a decimal keypa
         customAllocations: [{ propertyId: 'p1', value: 40 }]
       })
     );
-    for (const el of [box('#amount'), box('#ownerAmount'), ...perFlat()]) {
+    // «Ποσό» is not shown with «Σταθερό» (FORMWORDS F2).
+    expect(box('#amount')).toBeNull();
+    for (const el of [box('#ownerAmount'), ...perFlat()]) {
       expect([el.type, el.inputMode]).toEqual(['text', 'decimal']);
     }
     expect(perFlat()).toHaveLength(3);

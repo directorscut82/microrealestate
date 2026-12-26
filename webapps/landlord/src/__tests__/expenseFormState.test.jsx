@@ -296,7 +296,8 @@ const press = (text) => click(button(text));
 const form = () => ({
   name: dlg().querySelector('#name').value,
   type: selects()[0].dataset.value,
-  amount: dlg().querySelector('#amount').value,
+  // «Σταθερό» shows no «Ποσό» (FORMWORDS F2).
+  amount: dlg().querySelector('#amount')?.value ?? null,
   method: selects()[1].dataset.value,
   notes: dlg().querySelector('#notes').value,
   billingId: dlg().querySelector('#billingId').value,

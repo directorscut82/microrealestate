@@ -462,16 +462,16 @@ describe('the switch of a legacy expense (the flag never set) starts as the rule
       expect({
         name,
         on:
-          dlg().querySelector('#isVariable').getAttribute('data-state') ===
+          // not shown with «Σταθερό», which cannot be κυμαινόμενο (FORMWORDS F2)
+          dlg().querySelector('#isVariable')?.getAttribute('data-state') ===
           'checked'
       }).toEqual({ name, on: now });
     }
   );
   it('«Σταθερό» at 0 €: opens off with its figures, and «Ενημέρωση» untouched saves it off', async () => {
     await openEdit('XL-fixed-0');
-    expect(dlg().querySelector('#isVariable').getAttribute('data-state')).toBe(
-      'unchecked'
-    );
+    // off: with «Σταθερό» the switch is not shown at all (FORMWORDS F2)
+    expect(dlg().querySelector('#isVariable')).toBeNull();
     expect([...dlg().querySelectorAll('[data-select]')][1].dataset.value).toBe(
       'fixed'
     );
