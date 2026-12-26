@@ -305,6 +305,11 @@ export namespace CollectionTypes {
           // The month the share is FOR when it is billed on a later month (a
           // share carried in from a month that was closed for the tenant).
           forTerm?: number;
+          // Priced from a unit's stored row of an expense (its own month's row, or a
+          // share carried in): the line stands for (unit, expense, month). Absent on
+          // a repair, on a fixed expense billed live and on every line stored before
+          // the engine wrote it. Nothing reads it yet.
+          fromRow?: boolean;
         }[]
       | [];
     paymentInstructions:

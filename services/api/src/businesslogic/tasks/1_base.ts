@@ -1251,7 +1251,8 @@ function _carriedInto(
       type: s.type,
       propertyId: s.propertyId,
       expenseId: s.expenseId,
-      forTerm: s.month
+      forTerm: s.month,
+      fromRow: true
     }));
 }
 
@@ -1452,6 +1453,7 @@ export default function taskBase(
               const _resolvedType = charge.expenseId
                 ? _expenseTypeById.get(String(charge.expenseId))
                 : undefined;
+              const _ids = _lineIds(property.propertyId, charge);
               rent.buildingCharges!.push({
                 description: charge.description || 'Building charges',
                 amount: charge.amount,
@@ -1459,7 +1461,12 @@ export default function taskBase(
                 type: _isRepair
                   ? 'repair'
                   : _resolvedType || 'monthly_charge',
-                ..._lineIds(property.propertyId, charge)
+                ..._ids,
+                // Priced from the unit's stored row of an expense: the line stands for
+                // (unit, expense, month) exactly. Nothing reads this yet (L1B-1).
+                ...(!_isRepair && _ids.propertyId && _ids.expenseId
+                  ? { fromRow: true }
+                  : {})
               });
             });
         }

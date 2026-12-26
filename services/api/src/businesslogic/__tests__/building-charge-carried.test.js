@@ -191,7 +191,8 @@ describe('a share whose month is closed for the tenant', () => {
       type: 'electricity_common',
       propertyId: 'A',
       expenseId: 'power',
-      forTerm: OCT
+      forTerm: OCT,
+      fromRow: true
     });
     // October is not touched; November's own bill holds the share; December carries it.
     expect(JSON.stringify(rentOf(now, OCT))).toBe(octoberBefore);
@@ -258,7 +259,8 @@ describe('a share whose month is open is billed on that month, as it always was'
       buildingName: 'Building 1',
       type: 'electricity_common',
       propertyId: 'A',
-      expenseId: 'power'
+      expenseId: 'power',
+      fromRow: true
     });
     expect(lines(now, DEC)).toEqual([]);
   });

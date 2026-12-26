@@ -1855,10 +1855,23 @@ function _botStoredPayments(month: AnyRecord): AnyRecord[] {
 // A5's identifiers, by ruling; nothing is added to them without one: what `_lineIds` of
 // `1_base.ts` writes on a building charge line since 29a1b92e (23/11/2026). A line priced
 // before that day carries none of them.
-const BOT_ADDED_IDENTIFIERS: { list: string; key: string; since: string }[] = [
+const BOT_ADDED_IDENTIFIERS: {
+  list: string;
+  key: string;
+  since: string;
+  // what it may come out as (a non-empty string when not said)
+  comes?: (v: unknown) => boolean;
+}[] = [
   { list: 'buildingCharges', key: 'propertyId', since: '29a1b92e' },
   { list: 'buildingCharges', key: 'expenseId', since: '29a1b92e' },
-  { list: 'buildingCharges', key: 'repairId', since: '29a1b92e' }
+  { list: 'buildingCharges', key: 'repairId', since: '29a1b92e' },
+  // the mark of a line priced from a unit's row (L1B-1, 26/12/2026): `true`, nothing else
+  {
+    list: 'buildingCharges',
+    key: 'fromRow',
+    since: 'L1B-1',
+    comes: (v) => v === true
+  }
 ];
 
 const _absent = (v: unknown): boolean => v === undefined || v === null;
@@ -1984,10 +1997,15 @@ export function _botAppendOnlyDiff(
     (path.length === 5 &&
       path[0] === 'rents' &&
       /^\d+$/.test(path[3]) &&
-      BOT_ADDED_IDENTIFIERS.some(({ list, key }) => list === path[2] && key === path[4]) &&
       was === undefined &&
-      typeof comes === 'string' &&
-      comes !== '');
+      BOT_ADDED_IDENTIFIERS.some(
+        ({ list, key, comes: valid }) =>
+          list === path[2] &&
+          key === path[4] &&
+          (valid
+            ? valid(comes)
+            : typeof comes === 'string' && comes !== '')
+      ));
   const differs = _botWalk(before, after, ['rents'], allowed);
   if (differs) return differs;
 
