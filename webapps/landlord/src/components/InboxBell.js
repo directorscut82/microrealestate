@@ -492,8 +492,16 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   // building C left `buildingId` on the suggested B, the select still listed B's
   // expenses, and confirm posted {buildingId: B, expenseId: <B's>} — the bill
   // charged a building the landlord never chose.
-  const buildingId = assignment?.buildingId || rawSuggestion?.buildingId || '';
-  const expenseId = assignment?.expenseId || match?.expenseId || '';
+  //
+  // KNOWN: what the card SENDS is what it SHOWS. `match` is the one decision (the green
+  // line, or the selects below): while it shows a match the destination is the match's,
+  // and a pick made while the card was asking is dropped (asking again, the selects are
+  // empty); while it shows the selects, the destination is his pick.
+  if (match && assignment) setAssignment(null);
+  const buildingId = match
+    ? match.buildingId
+    : assignment?.buildingId || rawSuggestion?.buildingId || '';
+  const expenseId = match ? match.expenseId : assignment?.expenseId || '';
   const selectedBuilding = (buildings || []).find(
     (b) => String(b._id) === String(buildingId)
   );
@@ -531,6 +539,10 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         expenseId,
         chargeThisMonth: charge,
         onOccupied: monthState.onOccupied,
+        // KNOWN: the EXPENSE sent is his own pick on this card (the select, or one he created
+        // here), not the suggestion's — a building picked alone leaves the suggested expense
+        // (the server refuses a suggestion the recorded bills no longer give unless chosen)
+        chosen: !match && assignment?.expenseId ? true : undefined,
         expenseName:
           match?.expenseName ||
           expenseOptions.find((e) => String(e._id) === String(expenseId))?.name
@@ -577,6 +589,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       });
     },
     onError: (err) => {
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.INBOX] });
       const standing = err?.response?.data?.existingAmounts;
       if (err?.response?.status === 409 && Array.isArray(standing)) {
         // the month turned out to be occupied: the card shows what stands there and asks

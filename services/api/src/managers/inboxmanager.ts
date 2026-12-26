@@ -38,6 +38,68 @@ import { validateObjectId } from '../validators.js';
 type Req = ServiceRequest<any, any, any>;
 type Res = ServiceResponse;
 
+const sameId = (a: unknown, b: unknown) =>
+  String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+
+/**
+ * KNOWN: a suggestion the bot took from the RECORDED bills (`recordedBillKeys`) is derived,
+ * and so is asked again whenever the bell lists or records the item — the WHOLE resolution
+ * (every tier, then the recorded bills) with the item's numbers and provider. True (stale)
+ * unless it still answers that same building and expense, by the expense's own number or
+ * through the recorded bills: the earlier bill undone, deleted or refiled with nothing else
+ * naming the expense, its expense ended or gone, a second expense now holding the number,
+ * the number now on another expense, a shared meter or a flat, an ambiguity, the item's
+ * provider unknown, a failed read. Nothing is rewritten: the item is then listed and
+ * confirmed as an unmatched one. An unmarked suggestion (an expense's own number, a shared
+ * meter, a flat) is not asked.
+ */
+export async function staleKnownMatch(
+  realmId: any,
+  item: any,
+  ctx: { numbers?: Promise<unknown[]>; buildings?: Promise<any[]> } = {}
+): Promise<boolean> {
+  const m = item?.suggestedMatch;
+  const keys = m?.recordedBillKeys;
+  if (!Array.isArray(keys) || !keys.length) return false;
+  try {
+    // (imported here: the stand-ins of billmanager in the suites of the other bell paths name
+    // only what those paths use, and they never meet a marked item)
+    const { resolveBillTarget } = await import('./billmanager.js');
+    const now = await resolveBillTarget(realmId, keys, item?.parsed?.provider, ctx);
+    // the same expense by either road: its own number (typed onto it since: the proper
+    // cure) or the recorded bills
+    return !(
+      now.expenseHit &&
+      sameId(now.expenseHit.building._id, m.buildingId) &&
+      sameId(now.expenseHit.expense._id, m.expenseId)
+    );
+  } catch {
+    return true;
+  }
+}
+
+// What the scanner stores on a bill item that speaks of the SUGGESTED expense (its dates,
+// charging through it), not of the bill itself: dropped when the item is listed unmatched.
+// Every other code is the reader's, about the document (telegramInboxScanner
+// `_parserWarningMessage`).
+const OF_THE_SUGGESTED_EXPENSE = new Set([
+  'bill-term-before-expense-start',
+  'bill-term-after-expense-end',
+  'bill-term-not-the-one-off-month',
+  'expense-has-no-start-term'
+]);
+
+/** The item as the bell lists one that arrived unmatched: no target, nothing said of one. */
+function listedUnmatched(item: any): any {
+  return {
+    ...item,
+    suggestedMatch: null,
+    warnings: (Array.isArray(item.warnings) ? item.warnings : []).filter(
+      (w: any) => !OF_THE_SUGGESTED_EXPENSE.has(String(w?.code || ''))
+    )
+  };
+}
+
 /** GET /inbox — pending items for the realm, newest first. */
 export async function list(req: Req, res: Res): Promise<void> {
   const realmId = req.realm?._id;
@@ -69,6 +131,8 @@ export async function list(req: Req, res: Res): Promise<void> {
   //
   // Only for items that already have a suggestedMatch — without a resolved
   // building+expense there is no scope to probe within.
+  // one read of the recorded bills' numbers and of the buildings for every marked item
+  const known = {};
   const withWarnings = await Promise.all(
     (items as any[]).map(async (item) => {
       // leaseImport/e9Import rows carry the FULL parser output in
@@ -82,6 +146,7 @@ export async function list(req: Req, res: Res): Promise<void> {
           importDoc: { ...item.importDoc, parsed: undefined }
         };
       }
+      if (await staleKnownMatch(realmId, item, known)) return listedUnmatched(item);
       const p = item?.parsed || {};
       const m = item?.suggestedMatch;
       if (!m?.buildingId || !m?.expenseId || !p.proposedTerm) return item;
@@ -302,6 +367,19 @@ export async function confirm(req: Req, res: Res): Promise<void> {
   } = req.body || {};
   validateObjectId(buildingId, 'buildingId');
   validateObjectId(expenseId, 'expenseId');
+  // KNOWN: the stale suggestion sent back is no destination. Refused only when the target
+  // sent IS the suggestion the recorded bills no longer give, and the landlord did not pick
+  // it on the selects (`chosen`, the boolean): another target can only have been picked (a
+  // page loaded before `chosen` existed sends none), and is taken as for any unmatched item.
+  const m = item.suggestedMatch;
+  if (
+    req.body?.chosen !== true &&
+    sameId(buildingId, m?.buildingId) &&
+    sameId(expenseId, m?.expenseId) &&
+    (await staleKnownMatch(realmId, item))
+  ) {
+    throw refusal('Δεν επιλέχθηκε δαπάνη για αυτόν τον λογαριασμό.', 422);
+  }
 
   const p = item.parsed || {};
   const billPayload = {

@@ -1057,6 +1057,9 @@ export namespace CollectionTypes {
       // `single_unit` prefill. Mutually exclusive with the shared* pair.
       unitPropertyId?: string;
       unitLabel?: string;
+      // KNOWN: the expense came from the recorded bills (the numbers asked); the bell asks
+      // them again before it shows or records the item. Mirrors inboxItem.ts.
+      recordedBillKeys?: string[];
       // 'expense' | 'sharedMeter' — the παροχή matched several candidates, so
       // nothing is proposed and the UI must say so explicitly.
       ambiguous?: string;

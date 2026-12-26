@@ -335,6 +335,11 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       // that flat — instead of splitting it across the building.
       unitPropertyId: String,
       unitLabel: String,
+      // KNOWN: the expense came from the RECORDED bills of this supply (no expense carries its
+      // number): the numbers asked. The bell asks those bills again when it lists or records
+      // the item, and shows it unmatched when they no longer give this expense. No default: an
+      // empty array would mark every suggestion.
+      recordedBillKeys: { type: [String], default: undefined },
       // 'expense' | 'sharedMeter': several candidates claim this παροχή, so no
       // target is proposed. Recorded because the card's only other message is
       // «δεν βρέθηκε δαπάνη» — the opposite of the truth, and acting on it (create

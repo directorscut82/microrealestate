@@ -267,12 +267,14 @@ export async function findExpenseByBillingId(
  */
 export async function findExpenseMatch(
   realmId: string,
-  normalizedBillingId: string
+  normalizedBillingId: string,
+  // the organisation's buildings when the caller has read them (resolveBillTarget's `ctx`)
+  loaded?: any[]
 ): Promise<{
   status: 'match' | 'ambiguous' | 'none';
   hit: { building: any; expense: any } | null;
 }> {
-  const buildings = await Collections.Building.find({ realmId }).lean();
+  const buildings: any[] = loaded ?? (await Collections.Building.find({ realmId }).lean());
 
   // Compute the current YYYYMMDDHH term — soft-deleted expenses carry
   // endTerm < current and must be skipped so a freshly imported bill does
@@ -356,13 +358,14 @@ export async function findSharedMeter(
  */
 export async function findSharedMeterMatch(
   realmId: string,
-  normalizedBillingId: string
+  normalizedBillingId: string,
+  loaded?: any[]
 ): Promise<{
   status: 'match' | 'ambiguous' | 'none';
   hit: SharedMeterHit | null;
 }> {
   if (!normalizedBillingId) return { status: 'none', hit: null };
-  const buildings = await Collections.Building.find({ realmId }).lean();
+  const buildings: any[] = loaded ?? (await Collections.Building.find({ realmId }).lean());
   const hits: {
     buildingId: string;
     buildingName: string;
@@ -450,10 +453,11 @@ export async function findUnitBySupplyNumber(
  */
 export async function findUnitMatch(
   realmId: string,
-  normalizedBillingId: string
+  normalizedBillingId: string,
+  loaded?: any[]
 ): Promise<{ status: 'match' | 'ambiguous' | 'none'; hit: UnitHit | null }> {
   if (!normalizedBillingId) return { status: 'none', hit: null };
-  const buildings = await Collections.Building.find({ realmId }).lean();
+  const buildings: any[] = loaded ?? (await Collections.Building.find({ realmId }).lean());
   type Hit = {
     buildingId: string;
     buildingName: string;
@@ -514,6 +518,84 @@ export async function findUnitMatch(
   return { status: 'none', hit: null };
 }
 
+/**
+ * KNOWN: the expense the RECORDED bills of this supply sit under. Asked only where every
+ * other answer is «none» (resolveBillTarget's end, parseBills' parse-fail path): a landlord
+ * who filed the first bill of an unknown supply under an existing expense by hand is not
+ * asked again. Derived from the stored bills, never written onto the expense: deleting or
+ * undoing that bill takes the knowledge with it (and a bell card that took its target from
+ * here asks again, inboxmanager `staleKnownMatch`).
+ *
+ * Only the bills of the bill's OWN provider count: a ΕΥΔΑΠ registry number may share its
+ * nine digits with a ΔΕΗ supply's body. No provider known → not asked.
+ *
+ * STRICT: every recorded bill of this organisation and provider carrying one of the keys
+ * (exactly or by the 9-digit body, both counted) must sit under ONE expense, and that
+ * expense must exist and be live as findExpenseMatch reads live. An ended or gone holder,
+ * or a bill with no expense, still counts as a holder: a copy of a bill filed under an
+ * ended expense must not be routed to its live successor, where the copy guard (per
+ * expense and month) cannot see it.
+ *
+ * Reads on the index {realmId, billingId}: the distinct stored numbers (one entry per
+ * number, not per bill), then the bills of the numbers that hit, then the buildings. `ctx`
+ * lets one request share the first and the last between several bills (the bell's list).
+ */
+/** Reads one request shares between several bills (the bell's list): see findExpenseByKnownBill. */
+export type KnownCtx = { numbers?: Promise<unknown[]>; buildings?: Promise<any[]> };
+
+export async function findExpenseByKnownBill(
+  realmId: string,
+  keys: (string | undefined | null)[],
+  provider: string | undefined | null,
+  ctx: KnownCtx = {}
+): Promise<{ key: string; keys: string[]; hit: { building: any; expense: any } } | null> {
+  if (typeof provider !== 'string' || !provider) return null;
+  const wanted = [
+    ...new Set(keys.map((k) => (k ? normalizeBillingId(String(k)) : '')).filter(Boolean))
+  ];
+  if (!wanted.length) return null;
+  // (a query run twice is refused by mongoose: each is read once, as a promise)
+  ctx.numbers ??= Promise.resolve(Collections.Bill.distinct('billingId', { realmId }));
+  const numbers: unknown[] = await ctx.numbers;
+  let key = '';
+  const hits = numbers.filter((v) => {
+    const n = v === null || v === undefined ? '' : normalizeBillingId(String(v));
+    const k = n && wanted.find((w) => w === n || sameSupply(n, w));
+    if (k && (!key || wanted.indexOf(k) < wanted.indexOf(key))) key = k;
+    return !!k;
+  });
+  if (!hits.length) return null;
+  // A number stored as something else than text (only a raw write makes one) cannot be read
+  // back: the model casts `$in` to text, so its bill would not be counted as a holder.
+  if (hits.some((v) => typeof v !== 'string')) return null;
+  const rows: any[] = await Collections.Bill.find(
+    { realmId, billingId: { $in: hits } },
+    { buildingId: 1, expenseId: 1, provider: 1 }
+  ).lean();
+  const own = rows.filter((r) => r.provider === provider);
+  if (!own.length) return null;
+  const holderOf = (r: any) =>
+    `${String(r.buildingId ?? '').toLowerCase()}|${String(r.expenseId ?? '').toLowerCase()}`;
+  ctx.buildings ??= Promise.resolve(Collections.Building.find({ realmId }).lean());
+  const buildings: any[] = (await ctx.buildings) || [];
+  const currentTerm = Number(orgNow().startOf('month').format('YYYYMMDDHH'));
+  const live = (holder: string) => {
+    const [buildingId, expenseId] = holder.split('|');
+    if (!buildingId || !expenseId) return null;
+    const building = buildings.find((b) => String(b._id).toLowerCase() === buildingId);
+    const expense = (building?.expenses || []).find(
+      (e: any) => String(e._id).toLowerCase() === expenseId
+    );
+    if (!expense) return null;
+    if (expense.endTerm && Number(expense.endTerm) < currentTerm) return null;
+    return { building, expense };
+  };
+  const holders = new Set(own.map(holderOf));
+  if (holders.size !== 1) return null;
+  const hit = live([...holders][0]);
+  return hit ? { key, keys: wanted, hit } : null;
+}
+
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
@@ -549,6 +631,8 @@ export async function findUnitMatch(
 export interface BillTargetResolution {
   /** The key that actually resolved, so a caller can say which number matched. */
   matchedKey?: string;
+  /** KNOWN: set only when the expense came from the recorded bills: the numbers asked. */
+  recordedBillKeys?: string[];
   expenseStatus: 'match' | 'ambiguous' | 'none';
   expenseHit: Awaited<ReturnType<typeof findExpenseMatch>>['hit'];
   sharedStatus: 'match' | 'ambiguous' | 'none' | 'skip';
@@ -560,8 +644,16 @@ export interface BillTargetResolution {
 
 export async function resolveBillTarget(
   realmId: string,
-  keys: (string | undefined | null)[]
+  keys: (string | undefined | null)[],
+  // the bill's provider: only the recorded bills of that provider are asked (KNOWN)
+  provider?: string | null,
+  // shared reads (the bell asks again for every marked item of its list): one read of the
+  // buildings for every tier of every item
+  ctx?: KnownCtx
 ): Promise<BillTargetResolution> {
+  const loaded = ctx
+    ? await (ctx.buildings ??= Promise.resolve(Collections.Building.find({ realmId }).lean()))
+    : undefined;
   const tried = new Set<string>();
   // The nothing-matched answer. It was a `let` reassigned at the end of every
   // iteration to the same literal it was initialised with — dead code the review
@@ -581,7 +673,7 @@ export async function resolveBillTarget(
     if (!key || tried.has(key)) continue;
     tried.add(key);
 
-    const expense = await findExpenseMatch(realmId, key);
+    const expense = await findExpenseMatch(realmId, key, loaded);
     if (expense.hit) {
       return {
         matchedKey: key,
@@ -605,7 +697,7 @@ export async function resolveBillTarget(
       };
     }
 
-    const shared = await findSharedMeterMatch(realmId, key);
+    const shared = await findSharedMeterMatch(realmId, key, loaded);
     if (shared.hit) {
       return {
         matchedKey: key,
@@ -629,7 +721,7 @@ export async function resolveBillTarget(
       };
     }
 
-    const unit = await findUnitMatch(realmId, key);
+    const unit = await findUnitMatch(realmId, key, loaded);
     if (unit.hit) {
       return {
         matchedKey: key,
@@ -657,6 +749,24 @@ export async function resolveBillTarget(
         unitHit: null
       };
     }
+  }
+  // KNOWN: asked only here, where every key and every tier answered «none» — a bill that
+  // matches or is ambiguous today answers as today. A failed look gives today's answer.
+  const known = await findExpenseByKnownBill(realmId, keys, provider, ctx).catch((err: any) => {
+    logger.warn(`bill match: the recorded bills could not be read (${err?.constructor?.name ?? typeof err})`);
+    return null;
+  });
+  if (known) {
+    return {
+      matchedKey: known.key,
+      recordedBillKeys: known.keys,
+      expenseStatus: 'match',
+      expenseHit: known.hit,
+      sharedStatus: 'skip',
+      sharedHit: null,
+      unitStatus: 'none',
+      unitHit: null
+    };
   }
   return nothingMatched;
 }
@@ -756,10 +866,28 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
             // AMBIGUOUS shared meter falling through here would propose
             // `single_unit` for a building-wide supply.
             if (sm.status === 'none') {
-              unitMatch = await findUnitBySupplyNumber(
+              const unit = await findUnitMatch(
                 realmId,
                 partial.billingIdNormalized
               );
+              unitMatch = unit.hit;
+              // KNOWN, as at the end of resolveBillTarget (the bot's door for a partly
+              // read bill): only when all three tiers answered «none»
+              if (unit.status === 'none') {
+                const known = await findExpenseByKnownBill(
+                  realmId,
+                  [partial.billingIdNormalized],
+                  (parseResult as any).detectedProvider
+                );
+                if (known) {
+                  existingMatch = {
+                    buildingId: String(known.hit.building._id),
+                    buildingName: known.hit.building.name,
+                    expenseId: String(known.hit.expense._id),
+                    expenseName: known.hit.expense.name
+                  };
+                }
+              }
             }
           }
         } catch (err: any) {
@@ -795,10 +923,11 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     // primary — see resolveBillTarget. ΕΥΔΑΠ prints three, and a landlord who
     // recorded the account number rather than the meter would otherwise be told
     // their own bill is unrecognised.
-    const resolution = await resolveBillTarget(realmId, [
-      bill.billingIdNormalized,
-      ...(bill.alternateBillingIds || [])
-    ]);
+    const resolution = await resolveBillTarget(
+      realmId,
+      [bill.billingIdNormalized, ...(bill.alternateBillingIds || [])],
+      bill.provider
+    );
     const matchStatus = resolution.expenseStatus;
     const match = resolution.expenseHit;
 

@@ -176,12 +176,16 @@ export interface InboxScanDeps {
      * only one number — but a ΕΥΔΑΠ bill prints three and the landlord may have
      * recorded any of them.
      */
-    alternateBillingIds?: string[]
+    alternateBillingIds?: string[],
+    /** The bill's provider: only recorded bills of that provider are asked (KNOWN). */
+    provider?: string
   ) => Promise<{
     buildingId?: string;
     buildingName?: string;
     expenseId?: string;
     expenseName?: string;
+    /** KNOWN: the target came from the recorded bills; the numbers asked (the bell asks again). */
+    recordedBillKeys?: string[];
     sharedProvider?: string;
     sharedLabel?: string;
     unitPropertyId?: string;
@@ -502,13 +506,15 @@ async function _findMatch(
   // Every OTHER identifier the bill printed. ΕΥΔΑΠ prints three and the landlord
   // may have recorded any of them; matching only the primary tells them their own
   // bill is unrecognised, with no visible cause.
-  alternateBillingIds: string[] = []
+  alternateBillingIds: string[] = [],
+  provider?: string
 ) {
   const { resolveBillTarget } = await import('../managers/billmanager.js');
-  const resolution = await resolveBillTarget(realmId, [
-    billingIdNormalized,
-    ...alternateBillingIds
-  ]);
+  const resolution = await resolveBillTarget(
+    realmId,
+    [billingIdNormalized, ...alternateBillingIds],
+    provider
+  );
   const status = resolution.expenseStatus;
   const expenseHit = resolution.expenseHit;
   if (expenseHit) {
@@ -516,7 +522,11 @@ async function _findMatch(
       buildingId: String(expenseHit.building._id),
       buildingName: expenseHit.building.name,
       expenseId: String(expenseHit.expense._id),
-      expenseName: expenseHit.expense.name
+      expenseName: expenseHit.expense.name,
+      // KNOWN: marked, so the bell asks the recorded bills again before it shows or records it
+      ...(resolution.recordedBillKeys
+        ? { recordedBillKeys: resolution.recordedBillKeys }
+        : {})
     };
   }
   // AMBIGUOUS ≠ unmatched. Several expenses claim this παροχή, so the operator
@@ -2357,7 +2367,8 @@ async function _parseAndFinish(
         suggestedMatch = await deps.findMatch(
           realm.realmId,
           bill.billingIdNormalized,
-          bill.alternateBillingIds || []
+          bill.alternateBillingIds || [],
+          bill.provider
         );
         // The bot lane hardcoded `warnings: []`, so the ONE warning the upload lane
         // gives — "this bill's month is outside its expense's active range" — was
@@ -2397,7 +2408,9 @@ async function _parseAndFinish(
         if (parsed.billingIdNormalized) {
           suggestedMatch = await deps.findMatch(
             realm.realmId,
-            parsed.billingIdNormalized
+            parsed.billingIdNormalized,
+            [],
+            parsed.provider
           );
         }
       } else if (refusal.reason === 'partialNotCompletable') {
