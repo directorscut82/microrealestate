@@ -24,8 +24,12 @@ import type { ShareOutcome } from './chargecarry.js';
 // suites that load this file, and a new export there would break every one (as orgclock does).
 import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
 import {
+  billHeldKey,
+  billHeldMonths,
   formerKeysOf,
+  isOwnerExpenseRowStale,
   matchOwnerTag,
+  ownerRowsNeedHeld,
   resolveOwnerTag
 } from '@microrealestate/common/dist/utils/ownerstatement.js';
 import type { VariableEstimatePlan } from '@microrealestate/common/dist/utils/buildingprojection.js';
@@ -3804,6 +3808,9 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     }
   }
 
+  // The expenses not in force this month whose rows a recorded bill stands for (OUTOFRANGE-A,
+  // `_expensesHeldByBills`): read once, at the first row of such an expense the save meets.
+  let heldByBills: Set<string> | null = null;
   // For each unit, remove existing monthly charges for this term, then add new ones
   for (const unit of units) {
     if (!unit.propertyId) continue;
@@ -3872,12 +3879,45 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       // bill's save: `onlyPosted`) or no longer exists. A row of an expense in force that it
       // does not post is a figure somebody recorded (a bill on a fixed expense): the engine
       // bills it INSTEAD of the expense's own amount, so removing it re-prices the month.
-      // It stays.
+      // It stays. So does a row of an expense not in force whose month a recorded bill
+      // charges (OUTOFRANGE-A): the dates decide only what the app charges by itself.
+      const notInForce = (c: any) => {
+        const expense = c.expenseId
+          ? (building as any).expenses.id(c.expenseId)
+          : null;
+        return (
+          !!expense &&
+          !listed.has(String(expense._id)) &&
+          !isExpenseActiveForTerm(expense, termNumber)
+        );
+      };
+      if (
+        !onlyPosted &&
+        !heldByBills &&
+        (unit.monthlyCharges as any[]).some(
+          (c) => c.term === Number(term) && !c.repairId && notInForce(c)
+        )
+      ) {
+        heldByBills = await _expensesHeldByBills(
+          building,
+          realm!._id,
+          termNumber,
+          ((building as any).expenses as any[]).filter(
+            (e) =>
+              !listed.has(String(e._id)) &&
+              !isExpenseActiveForTerm(e, termNumber)
+          )
+        );
+      }
       const isReplacedByStatement = (c: any) => {
         const expense = (building as any).expenses.id(c.expenseId);
         if (!expense) return true;
         if (listed.has(String(expense._id))) return true;
-        return !onlyPosted && !isExpenseActiveForTerm(expense, termNumber);
+        return (
+          !onlyPosted &&
+          !isExpenseActiveForTerm(expense, termNumber) &&
+          !heldByBills?.has(String(expense._id))
+        );
       };
       const rowsToRemove = unit.monthlyCharges.filter(
         (c: any) =>
@@ -4354,10 +4394,20 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
   // version-checked save (mirrors addExpense). The breakdown persistedVacantKeys
   // dedup + dashboard `covered` set suppress the now-duplicate live rows, so this
   // is additive, not double-counting (Step-7 checks 1+4 confirmed safe).
+  // A bill's own save posts what that bill charges; the bill is written as charging it only
+  // once this save has been read back (billmanager's confirm), so the figures it posts above 0
+  // count as a recorded bill's for the owner rows of an expense not in force (OUTOFRANGE-A).
   await _recomputeVacantOwnerCharges(
     building,
     realm!._id as string,
-    Number(term)
+    Number(term),
+    onlyPosted && expensesProvided
+      ? new Set(
+          (expenseEntries as any[])
+            .filter((entry) => entry?.expenseId && Number(entry.amount) > 0)
+            .map((entry) => String(entry.expenseId))
+        )
+      : undefined
   );
 
   (building as any).updatedDate = new Date();
@@ -4597,6 +4647,10 @@ export async function getExpenseBreakdown(req: Req, res: Res) {
   // row when the unit is occupied for the requested term. Reuses the single
   // occupiedForBreakdown set computed above from _tenantGroups (same predicate
   // the engine recipient now uses), so the filter below is sync.
+  // the expense-months recorded bills hold (OUTOFRANGE-A), read only when a row needs them
+  const heldByBills = ownerRowsNeedHeld([building])
+    ? await _billHeldMonthsOfBuilding(building, realm!._id)
+    : new Set<string>();
   const ownerEntries = ((hydrated as any).ownerMonthlyExpenses || []).filter(
     (e: any) => {
       if (Number(e.term) !== term) return false;
@@ -4614,20 +4668,18 @@ export async function getExpenseBreakdown(req: Req, res: Res) {
       // must NOT be dropped by today's occupancy (round-4-review-2 money-wrong
       // finding). A row carrying recorded payments is never dropped — recorded
       // money must survive on every settlement surface.
-      if (e.source === 'vacant' || e.source === 'owner-resident') {
-        const hasPayments =
-          Array.isArray(e.payments) &&
-          e.payments.some((p: any) => Number(p && p.amount) > 0);
-        if (hasPayments) return true;
-        const src = liveExpenseById.get(String(e.expenseId));
-        if (!src) return false; // expense gone
-        if (e.source === 'vacant' && !src.chargeOwnerWhenVacant) return false;
-        if (!isExpenseActiveForTerm(src as any, term)) return false;
-        // A TENANT occupying the unit live-bills this building expense to them
-        // — drop the stale owner row so the euro is not counted twice.
-        if (e.propertyId && occupiedForBreakdown.has(String(e.propertyId))) {
-          return false;
-        }
+      // (the shared predicate: a row of an expense not in force that month stays while the
+      // month is held by recorded bills, OUTOFRANGE-A)
+      if (
+        isOwnerExpenseRowStale(
+          e,
+          liveExpenseById.get(String(e.expenseId)),
+          !!e.propertyId && occupiedForBreakdown.has(String(e.propertyId)),
+          heldByBills,
+          building
+        )
+      ) {
+        return false;
       }
       return true;
     }
@@ -7422,12 +7474,56 @@ async function _occupiedPropertyIdsForTerm(
   return _occupiedFromOccupancyRows(tenants as any[], term);
 }
 
+// OUTOFRANGE-A: the expense-months the building's recorded bills HOLD (common `billHeldMonths`:
+// a bill recorded with a charge stands for the month and the month's stored figure is what the
+// bills charged), as `billHeldKey`s. One read of the building's bills, scoped as the take-back
+// finds them; the key compares ids in any letter case and the month as a number.
+async function _billHeldMonthsOfBuilding(
+  building: any,
+  realmId: unknown
+): Promise<Set<string>> {
+  const bills: any[] = await Collections.Bill.find(
+    { realmId: String(realmId), buildingId: String(building._id) },
+    {
+      buildingId: 1,
+      expenseId: 1,
+      term: 1,
+      chargedAmount: 1,
+      chargeableAmount: 1,
+      totalAmount: 1
+    }
+  ).lean();
+  return billHeldMonths(bills, [building]);
+}
+
+// Which of `candidates` (expenses NOT in force in `term`) have their month held by recorded
+// bills: their rows are charged (the engine bills every stored row) and stay, and their owner
+// rows are written; the dates decide only what the app charges by itself. No read when there
+// is no candidate.
+async function _expensesHeldByBills(
+  building: any,
+  realmId: unknown,
+  term: number,
+  candidates: any[]
+): Promise<Set<string>> {
+  if (!candidates.length) return new Set<string>();
+  const held = await _billHeldMonthsOfBuilding(building, realmId);
+  return new Set(
+    candidates
+      .filter((e) => held.has(billHeldKey(building._id, e._id, term)))
+      .map((e) => String(e._id))
+  );
+}
+
 // Exported for direct unit testing of the owner-row materialiser (the write
 // twin of computeOwnerEksodaByMonth's read path). Not a public route handler.
+// `charging` (a bill's own save): the expenses that save posts a figure for, which its bill
+// charges (see saveMonthlyStatement).
 export async function _recomputeVacantOwnerCharges(
   building: any,
   realmId: string,
-  term: number
+  term: number,
+  charging?: Set<string>
 ): Promise<void> {
   const expenses = (building.expenses || []) as any[];
   const optInExpenses = expenses.filter(
@@ -7795,11 +7891,42 @@ export async function _recomputeVacantOwnerCharges(
   const activeExpenses = expenses.filter((e) =>
     isExpenseActiveForTerm(e, term)
   );
+  // An expense NOT in force this month whose unit rows a recorded bill stands for
+  // (OUTOFRANGE-A, `_expensesHeldByBills`): those rows are charged to the tenants, so the
+  // owner's side of them is written as for a month in force, by the same switches. From the
+  // stored rows only (below), never from the expense's own amount; and owner-fixed, what the
+  // app charges by itself each month, is not written for such a month.
+  const heldExpenses = await (async () => {
+    const withRows = expenses.filter(
+      (e) =>
+        !isExpenseActiveForTerm(e, term) &&
+        (e.chargeOwnerWhenVacant || ownerOccupied.size > 0) &&
+        ((building.units || []) as any[]).some((u) =>
+          ((u.monthlyCharges || []) as any[]).some(
+            (c) =>
+              Number(c.term) === term &&
+              c.expenseId &&
+              String(c.expenseId) === String(e._id) &&
+              Number(c.amount) > 0
+          )
+        )
+    );
+    const posted = (e: any) => !!charging && charging.has(String(e._id));
+    const held = await _expensesHeldByBills(
+      building,
+      realmId,
+      term,
+      withRows.filter((e) => !posted(e))
+    );
+    return withRows.filter((e) => posted(e) || held.has(String(e._id)));
+  })();
   // Nothing to do if there are neither flag-on expenses NOR owner-occupied
   // units with active expenses (owner-fixed already (re)materialised above).
   if (
     optInExpenses.length === 0 &&
-    (ownerOccupied.size === 0 || activeExpenses.length === 0)
+    !heldExpenses.some((e) => e.chargeOwnerWhenVacant) &&
+    (ownerOccupied.size === 0 ||
+      (activeExpenses.length === 0 && heldExpenses.length === 0))
   ) {
     // owner-fixed rows above already consumed their priorSettle; any remaining
     // payment-carrying prior row (e.g. a now-inactive vacant expense) must not
@@ -7834,7 +7961,8 @@ export async function _recomputeVacantOwnerCharges(
   // persisted, so the owner tab under-reported (Beta showed 0,21 €, owed
   // ~48,81 €). The breakdown's persistedVacantKeys dedup (getExpenseBreakdown
   // ~3030) drops its now-duplicate live row, so no double-count.
-  for (const expense of activeExpenses) {
+  for (const expense of [...activeExpenses, ...heldExpenses]) {
+    const inForce = activeExpenses.includes(expense);
     const flagOn = !!expense.chargeOwnerWhenVacant;
     for (const unit of building.units) {
       if (!unit.propertyId) continue;
@@ -7853,6 +7981,8 @@ export async function _recomputeVacantOwnerCharges(
           c.expenseId &&
           String(c.expenseId) === String(expense._id)
       );
+      // (an expense not in force: its stored rows, or nothing)
+      if (!inForce && !stored.length) continue;
       const share: number = stored.length
         ? Math.round(
             stored.reduce(
@@ -8434,6 +8564,10 @@ export async function computeOwnerEksodaByMonth(
   // the unit is still owner-occupied (updateUnit can flip occupancyType
   // without a window-bounded owner recompute, leaving a stale row).
   const ownerOccupiedNow = _ownerOccupiedPropertyIds(building);
+  // the expense-months recorded bills hold (OUTOFRANGE-A), read only when a row needs them
+  const heldByBills = ownerRowsNeedHeld([building])
+    ? await _billHeldMonthsOfBuilding(building, realmId)
+    : new Set<string>();
 
   for (const row of (building.ownerMonthlyExpenses || []) as any[]) {
     const term = Number(row.term || 0);
@@ -8468,27 +8602,31 @@ export async function computeOwnerEksodaByMonth(
       const hasPayments = ((row.payments || []) as any[]).some(
         (p) => Number(p && p.amount) > 0
       );
-      if (!hasPayments) {
-        const src = liveExpenseById.get(String(row.expenseId));
-        if (!src) continue; // expense gone
-        // 'vacant' (truly-empty unit) requires the opt-in flag; 'owner-resident'
-        // (the owner lives there) is the resident owner's OWN cost, NOT
-        // flag-governed (mirrors 1_base ownerBilled = isOwnerOccupied || flag).
-        // Dropping owner-resident on flag-off made the dashboard read €0 while
-        // the live breakdown billed it (3-surface disagreement, June 2026).
-        if (row.source === 'vacant' && !src.chargeOwnerWhenVacant) continue;
-        if (!isExpenseActiveForTerm(src as any, term)) continue; // inactive
-        if (row.propertyId) {
-          const occ = await occupiedForTerm(term);
-          // A TENANT occupying the unit FOR THE TERM live-bills the building
-          // expense to them, so a stale 'vacant' OR 'owner-resident' owner row
-          // for that unit/term must drop (else the same euro double-counts:
-          // owner here + tenant rent). This is the ONLY occupancy drop — a
-          // current-day owner-occupancy flip is the writer's job (updateUnit
-          // recompute); a historical owner-resident liability for a term the
-          // owner DID reside in must NOT be erased by today's state
-          // (round-4-review-2 money-wrong finding).
-          if (occ.has(String(row.propertyId))) continue;
+      // (the shared predicate: a row of an expense not in force that month stays while the
+      // month is held by recorded bills, OUTOFRANGE-A; the occupancy is read only when the
+      // answer can still depend on it)
+      const src = liveExpenseById.get(String(row.expenseId));
+      if (isOwnerExpenseRowStale(row, src, false, heldByBills, building)) continue;
+      if (!hasPayments && row.propertyId) {
+        const occ = await occupiedForTerm(term);
+        // A TENANT occupying the unit FOR THE TERM live-bills the building
+        // expense to them, so a stale 'vacant' OR 'owner-resident' owner row
+        // for that unit/term must drop (else the same euro double-counts:
+        // owner here + tenant rent). This is the ONLY occupancy drop — a
+        // current-day owner-occupancy flip is the writer's job (updateUnit
+        // recompute); a historical owner-resident liability for a term the
+        // owner DID reside in must NOT be erased by today's state
+        // (round-4-review-2 money-wrong finding).
+        if (
+          isOwnerExpenseRowStale(
+            row,
+            src,
+            occ.has(String(row.propertyId)),
+            heldByBills,
+            building
+          )
+        ) {
+          continue;
         }
       }
     }

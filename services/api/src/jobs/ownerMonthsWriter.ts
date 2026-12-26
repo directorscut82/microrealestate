@@ -78,12 +78,27 @@ function _indexStored(rows: any[]): Map<string, any> {
   return index;
 }
 
-// YYYYMM0100 for every month from the earliest expense start up to `currentTerm`.
-function _termsToWrite(expenses: any[], currentTerm: number): number[] {
+// YYYYMM0100 for every month from the earliest expense start up to `currentTerm`, or from the
+// earliest unit row of an expense the building still holds when that is earlier: a bill recorded
+// for a month before its expense's start is charged there (OUTOFRANGE-A), and its owner rows are
+// written like any month's. (Rows of repairs, manual charges and gone expenses do not count.)
+function _termsToWrite(
+  expenses: any[],
+  currentTerm: number,
+  units: any[] = []
+): number[] {
   let first = Infinity;
   for (const expense of expenses) {
     const month = monthOf(expense.startTerm);
     if (month % 100 >= 1 && month % 100 <= 12 && month < first) first = month;
+  }
+  const holds = new Set(expenses.map((expense) => String(expense?._id)));
+  for (const unit of units) {
+    for (const row of unit?.monthlyCharges || []) {
+      if (!row?.expenseId || row.repairId || !holds.has(String(row.expenseId))) continue;
+      const month = monthOf(row.term);
+      if (month % 100 >= 1 && month % 100 <= 12 && month < first) first = month;
+    }
   }
   const last = monthOf(currentTerm);
   const terms: number[] = [];
@@ -114,7 +129,11 @@ async function _planBuilding(
   const copy = _copyForComputation(building);
   const rows: AppendedRow[] = [];
   let heldBack = 0;
-  for (const term of _termsToWrite(copy.expenses || [], currentTerm)) {
+  for (const term of _termsToWrite(
+    copy.expenses || [],
+    currentTerm,
+    copy.units || []
+  )) {
     await _recomputeVacantOwnerCharges(copy, realmId, term);
     for (const computed of copy.ownerMonthlyExpenses) {
       if (

@@ -361,6 +361,24 @@ export async function sendOwnerSms(req: Req, res: Res) {
         }
       ).lean()
     : [];
+  // the expense-months the organisation's recorded bills hold (OUTOFRANGE-A), read only when an
+  // owner row needs them: the SMS states what the attached statement and his account state
+  const held: Set<string> = OwnerStatement.ownerRowsNeedHeld(buildings)
+    ? OwnerStatement.billHeldMonths(
+        await Collections.Bill.find(
+          { realmId: String(realm!._id) },
+          {
+            buildingId: 1,
+            expenseId: 1,
+            term: 1,
+            chargedAmount: 1,
+            chargeableAmount: 1,
+            totalAmount: 1
+          }
+        ).lean(),
+        buildings
+      )
+    : new Set<string>();
 
   const fmt = (n: number) =>
     n.toLocaleString('el-GR', {
@@ -378,7 +396,14 @@ export async function sendOwnerSms(req: Req, res: Res) {
           return { ownerKey, error: 'placeholder owner cannot be notified' };
         }
         // Expand year-prefix terms exactly like the statement builders do.
-        const all = OwnerStatement.buildOwnerStatement(buildings, ownerKey, []);
+        const all = OwnerStatement.buildOwnerStatement(
+          buildings,
+          ownerKey,
+          [],
+          undefined,
+          'all',
+          held
+        );
         const subTerms = String(term).split(',').filter(Boolean);
         const allTerms = [
           ...new Set(all.charges.map((c: AnyRecord) => c.term))
@@ -396,7 +421,8 @@ export async function sendOwnerSms(req: Req, res: Res) {
           terms as number[],
           occupiedKeys,
           // O1: specific term filtered to zero → empty, not all-history.
-          subTerms.length ? 'none' : 'all'
+          subTerms.length ? 'none' : 'all',
+          held
         );
         if (!statement.owner) {
           return { ownerKey, error: 'owner not found' };
@@ -423,7 +449,9 @@ export async function sendOwnerSms(req: Req, res: Res) {
           buildings,
           ownerKey,
           [],
-          occupiedKeys
+          occupiedKeys,
+          'all',
+          held
         );
         // what the buildings that owe ask for (never below 0), and the credit of the ones that do not:
         // one account per building, so a credit in one never pays another's debt

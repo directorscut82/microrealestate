@@ -67,7 +67,7 @@ const UNKNOWN = 'aaaaaaaaaaaaaaaaaaaa5099'; // names no expense of the building
 let buildingManager;
 let BL;
 let Building;
-const state = { saves: 0 };
+const state = { saves: 0, bills: [] };
 
 beforeAll(async () => {
   ({ default: Building } = await import(
@@ -103,6 +103,8 @@ beforeAll(async () => {
         updateOne: () => query(null)
       },
       Tenant: { find: () => query([]) },
+      // the bills of the month (OUTOFRANGE-A: a recorded bill keeps the rows it stands for)
+      Bill: { find: () => query(state.bills) },
       ObjectId: class {
         constructor(v) {
           this.v = v;
@@ -149,6 +151,7 @@ function store(units, expenses = Object.values(X)) {
     expenses
   });
   state.saves = 0;
+  state.bills = [];
   doc.save = async () => {
     state.saves += 1;
     return doc;
@@ -260,7 +263,9 @@ describe('a save keeps the rows of the expenses it does not post', () => {
     expect(rowsOf()).toEqual([fixed]);
   });
 
-  it('rows of an expense that ended, one that has not started, and an id that names no expense go, posted or not', async () => {
+  // (OUTOFRANGE-A: «go» holds for rows no recorded bill stands for; those a bill stands for
+  // stay, below)
+  it('rows of an expense that ended, one that has not started (no bill recorded for them), and an id that names no expense go, posted or not', async () => {
     store([
       [
         PROPERTY_A,
@@ -282,6 +287,41 @@ describe('a save keeps the rows of the expenses it does not post', () => {
     ]);
     await save([]);
     expect(rowsOf().map((c) => c.expenseId)).toEqual([id('fixed')]);
+  });
+
+  it('rows of an expense that ended and of one that has not started stay while a bill recorded with a charge stands for them; posted, they are replaced', async () => {
+    const recorded = (key, amount) => ({
+      _id: `b-${key}`,
+      realmId: 'r1',
+      buildingId: BUILDING,
+      expenseId: id(key),
+      term: TERM,
+      totalAmount: amount,
+      chargedAmount: amount
+    });
+    store([
+      [
+        PROPERTY_A,
+        [row('ended', 60), row('later', 40), row('fixed', 150, { carry: true })]
+      ]
+    ]);
+    state.bills = [recorded('ended', 60), recorded('later', 40)];
+    const before = rowsOf();
+    await save([post('variable', 80)]);
+    expect(rowsOf().filter((c) => c.expenseId !== id('variable'))).toEqual(
+      before
+    );
+    await save([]);
+    expect(rowsOf().filter((c) => c.expenseId !== id('variable'))).toEqual(
+      before
+    );
+    // the bill's own save (its charge changed or taken back) names its expense: replaced
+    await save([post('later', 0)]);
+    expect(rowsOf().map((c) => c.expenseId)).toEqual([
+      id('ended'),
+      id('fixed'),
+      id('variable')
+    ]);
   });
 
   it('rows of other months, a manual charge and a repair charge stay; an ambiguous legacy row goes', async () => {

@@ -312,14 +312,17 @@ type OwnerAgg = {
 // organisation's current month (orgTerm()): every caller that passes it passes that month.
 export function _aggregateOwners(
   buildings: any[],
-  occupiedKeys?: Set<string>,
-  year?: number,
+  occupiedKeys: Set<string> | undefined,
+  year: number | undefined,
   // Realm (optional) — only used to localize the ΛΟΙΠΟΙ placeholder's
   // building/floor context suffix. Absent → Greek default (every co-owner realm
   // is Greek; matches the existing hardcoded «Λοιποί ιδιοκτήτες» label). Additive
   // so the other call sites are unaffected.
-  realm?: any,
-  upToTerm?: number
+  realm: any,
+  upToTerm: number | undefined,
+  // the expense-months the organisation's recorded bills hold (OUTOFRANGE-A, `_billHeldOf`):
+  // a share of an expense not in force there is counted
+  held: Set<string>
 ): Map<string, OwnerAgg> {
   const owners = new Map<string, OwnerAgg>();
   const occSet = occupiedKeys || new Set<string>();
@@ -550,7 +553,9 @@ export function _aggregateOwners(
           OwnerStatement.isOwnerExpenseRowStale(
             row,
             expById.get(String(row.expenseId)),
-            isOccupied
+            isOccupied,
+            held,
+            b
           )
         ) {
           continue;
@@ -1064,7 +1069,7 @@ export function _aggregateOwners(
   // owner's WHOLE history (an extra of a later year pays this year's line): read it from there,
   // line by line (one line per owner and stored row).
   const whole = year
-    ? _aggregateOwners(buildings, occupiedKeys, undefined, realm, settleTerm)
+    ? _aggregateOwners(buildings, occupiedKeys, undefined, realm, settleTerm, held)
     : null;
   for (const [key, agg] of owners) {
     const ofRow = whole
@@ -1115,6 +1120,25 @@ export function _aggregateOwners(
 // rows. One Tenant query (projected to date fields), one shared occupancy
 // algorithm (common.occupiedPropertyTermKeys). Returns an empty set when there
 // are no propertyId-scoped vacant/owner-resident rows to validate (no query).
+// The expense-months the organisation's recorded bills hold (OUTOFRANGE-A: common
+// `billHeldMonths`), for `_aggregateOwners`. One read of the organisation's bills, and none
+// when no owner row of `buildings` needs it (`ownerRowsNeedHeld`).
+async function _billHeldOf(realmId: unknown, buildings: any[]): Promise<Set<string>> {
+  if (!OwnerStatement.ownerRowsNeedHeld(buildings)) return new Set<string>();
+  const bills: any[] = await Collections.Bill.find(
+    { realmId: String(realmId) },
+    {
+      buildingId: 1,
+      expenseId: 1,
+      term: 1,
+      chargedAmount: 1,
+      chargeableAmount: 1,
+      totalAmount: 1
+    }
+  ).lean();
+  return OwnerStatement.billHeldMonths(bills, buildings);
+}
+
 export async function _occupiedKeysForBuildings(
   realmId: string,
   buildings: any[]
@@ -1200,7 +1224,8 @@ export async function ownerBarOfBuildingByYear(
     occupiedKeys,
     undefined,
     realm,
-    upToTerm
+    upToTerm,
+    await _billHeldOf(realmId, [building])
   );
   let owed = 0;
   let paid = 0;
@@ -1388,7 +1413,8 @@ export async function all(req: Req, res: Res) {
     Number.isFinite(year) ? year : undefined,
     realm,
     // the Accounting tab (?year=) is not owed-to-date: it keeps the year's totals
-    year ? undefined : orgTerm()
+    year ? undefined : orgTerm(),
+    await _billHeldOf(realm!._id, buildings as any[])
   );
   await _markAlsoRents(String(realm!._id), owners);
   const list = Array.from(owners.values())
@@ -1422,7 +1448,8 @@ export async function one(req: Req, res: Res) {
     occupiedKeys,
     undefined,
     undefined,
-    orgTerm()
+    orgTerm(),
+    await _billHeldOf(realm!._id, buildings as any[])
   );
   await _markAlsoRents(String(realm!._id), owners);
   const agg = owners.get(ownerKey);
@@ -1871,7 +1898,15 @@ async function _payNow(req: Req, res: Res) {
     String(realm!._id),
     lean as any[]
   );
-  const owners = _aggregateOwners(lean as any[], occupiedKeys);
+  const held = await _billHeldOf(realm!._id, lean as any[]);
+  const owners = _aggregateOwners(
+    lean as any[],
+    occupiedKeys,
+    undefined,
+    undefined,
+    undefined,
+    held
+  );
   const agg = owners.get(ownerKey);
   if (!agg) {
     throw refusal('Ο ιδιοκτήτης δεν υπάρχει πια. Φορτώστε ξανά τη σελίδα.', 404);
@@ -2001,7 +2036,14 @@ async function _payNow(req: Req, res: Res) {
     // submit would have. (Otherwise there is an extra: an amount is at least 0,01.)
     const freshLean = lean;
     const freshOccupied = occupiedKeys;
-    const freshOwners = _aggregateOwners(freshLean as any[], freshOccupied);
+    const freshOwners = _aggregateOwners(
+      freshLean as any[],
+      freshOccupied,
+      undefined,
+      undefined,
+      undefined,
+      held
+    );
     await _markAlsoRents(String(realm!._id), freshOwners);
     const updated = freshOwners.get(ownerKey);
     return res.json(
@@ -2163,7 +2205,14 @@ async function _payNow(req: Req, res: Res) {
     String(realm!._id),
     fresh as any[]
   );
-  const freshOwners = _aggregateOwners(fresh as any[], freshOccupied);
+  const freshOwners = _aggregateOwners(
+    fresh as any[],
+    freshOccupied,
+    undefined,
+    undefined,
+    undefined,
+    await _billHeldOf(realm!._id, fresh as any[])
+  );
   await _markAlsoRents(String(realm!._id), freshOwners);
   const updated = freshOwners.get(ownerKey);
   // reconciledTotal > 0 tells the client that part of this submit was matched

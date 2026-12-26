@@ -41,6 +41,25 @@ export async function get(params) {
   if (!realm) throw new Error(`realm ${realmId} not found`);
 
   const buildings = await Collections.Building.find({ realmId }).lean();
+  // The expense-months the organisation's recorded bills hold (OUTOFRANGE-A): a share of an
+  // expense not in force there is the owner's, as his account counts it. Read only when an owner
+  // row needs it.
+  const held = OwnerStatement.ownerRowsNeedHeld(buildings)
+    ? OwnerStatement.billHeldMonths(
+        await Collections.Bill.find(
+          { realmId },
+          {
+            buildingId: 1,
+            expenseId: 1,
+            term: 1,
+            chargedAmount: 1,
+            chargeableAmount: 1,
+            totalAmount: 1
+          }
+        ).lean(),
+        buildings
+      )
+    : new Set();
 
   // Resolve which terms to include. A 4-digit prefix (a whole year) expands to
   // the distinct terms present in this owner's charges for that year; a full
@@ -50,7 +69,14 @@ export async function get(params) {
 
   // First pass: get ALL the owner's charges (no term filter) so we can expand
   // year-prefixes to concrete terms.
-  const all = OwnerStatement.buildOwnerStatement(buildings, ownerKey, []);
+  const all = OwnerStatement.buildOwnerStatement(
+    buildings,
+    ownerKey,
+    [],
+    undefined,
+    'all',
+    held
+  );
   const allTerms = [...new Set(all.charges.map((c) => c.term))];
   let terms = [];
   if (subTerms.length === 0) {
@@ -97,7 +123,8 @@ export async function get(params) {
     terms,
     occupiedKeys,
     // O1: specific term filtered to zero → empty, not all-history.
-    subTerms.length ? 'none' : 'all'
+    subTerms.length ? 'none' : 'all',
+    held
   );
   if (!statement.owner) {
     throw new Error(`owner ${ownerKey} not found in realm ${realmId}`);
@@ -113,7 +140,9 @@ export async function get(params) {
     buildings,
     ownerKey,
     [],
-    occupiedKeys
+    occupiedKeys,
+    'all',
+    held
   );
 
   // ── Build the landlord block (issuer formatters: locale/currency) exactly

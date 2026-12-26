@@ -52,6 +52,7 @@ const NAME = Object.fromEntries(EXPENSES.map((e) => [e._id, e.name]));
 let bm;
 let billmanager;
 let ownermanager;
+let OwnerStatement;
 let BL;
 let buildRowsForTerm;
 let Building;
@@ -85,9 +86,7 @@ beforeAll(async () => {
     p.select = () => query(v);
     return p;
   };
-  const OwnerStatement = await import(
-    '../../../common/src/utils/ownerstatement.ts'
-  );
+  OwnerStatement = await import('../../../common/src/utils/ownerstatement.ts');
   const ShareBasis = await import('../../../common/src/utils/sharebasis.ts');
   // Every export the managers import, one by one (a factory that spreads the real module
   // carries the real singletons: see test-running-guide.md).
@@ -1024,13 +1023,21 @@ describe('random histories on the real model', () => {
           seen.saves++;
         }
         // the tenants' rows of an expense not named: as they were — but for an expense not in
-        // force that month, whose rows a save from the panel clears (a bill's keeps them)
+        // force that month, whose rows a save from the panel clears (a bill's keeps them), unless
+        // recorded bills hold that month (OUTOFRANGE-A: the bills an earlier test left on the
+        // month are still stored; common billHeldMonths)
         const isBill = op === 3;
+        const heldBefore = OwnerStatement.billHeldMonths(state.bills, [
+          snapshots[snapshots.length - 1]
+        ]);
+        const recorded = (expenseId) =>
+          heldBefore.has(OwnerStatement.billHeldKey(BUILDING, expenseId, TERM));
         const tenantsAfter = tenantRows();
         for (let u = 0; u < 3; u++) {
           const kept = tenantsBefore[u].filter(
             (c) =>
-              !tenantNamed.has(c.expenseId) && (isBill || active(c.expenseId))
+              !tenantNamed.has(c.expenseId) &&
+              (isBill || active(c.expenseId) || recorded(c.expenseId))
           );
           expect({
             run,

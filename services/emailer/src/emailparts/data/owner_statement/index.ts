@@ -23,10 +23,36 @@ export async function get(ownerKey: string, params: Record<string, any>) {
   const realm: any = await Collections.Realm.findById(realmId).lean();
   if (!realm) throw new Error(`realm ${realmId} not found`);
   const buildings: any[] = await Collections.Building.find({ realmId }).lean();
+  // The expense-months the organisation's recorded bills hold (OUTOFRANGE-A): a share of an
+  // expense not in force there is the owner's, as his account counts it. Read only when an owner
+  // row needs it.
+  const held: Set<string> = OwnerStatement.ownerRowsNeedHeld(buildings)
+    ? OwnerStatement.billHeldMonths(
+        await Collections.Bill.find(
+          { realmId },
+          {
+            buildingId: 1,
+            expenseId: 1,
+            term: 1,
+            chargedAmount: 1,
+            chargeableAmount: 1,
+            totalAmount: 1
+          }
+        ).lean(),
+        buildings
+      )
+    : new Set();
 
   const termParam = String(params?.term || '').trim();
   const subTerms = termParam ? termParam.split(',').filter(Boolean) : [];
-  const all = OwnerStatement.buildOwnerStatement(buildings, ownerKey, []);
+  const all = OwnerStatement.buildOwnerStatement(
+    buildings,
+    ownerKey,
+    [],
+    undefined,
+    'all',
+    held
+  );
   const allTerms = [
     ...new Set(all.charges.map((c: any) => c.term))
   ] as number[];
@@ -73,7 +99,8 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     ownerKey,
     terms,
     occupiedKeys,
-    subTerms.length ? 'none' : 'all'
+    subTerms.length ? 'none' : 'all',
+    held
   );
   if (!statement.owner) {
     throw new Error(`owner ${ownerKey} not found in realm ${realmId}`);
@@ -93,7 +120,9 @@ export async function get(ownerKey: string, params: Record<string, any>) {
     buildings,
     ownerKey,
     [],
-    occupiedKeys
+    occupiedKeys,
+    'all',
+    held
   );
   const balance = OwnerStatement.ownerStatementBalance(
     history.charges,

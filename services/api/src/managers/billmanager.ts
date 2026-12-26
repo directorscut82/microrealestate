@@ -35,6 +35,17 @@ import {
 } from './billparser/matching.js';
 import { paymentStringDocumentKey } from './billparser/eydap.js';
 import { validateObjectId } from '../validators.js';
+// The pure reading of a stored bill, shared with the statement save, the owner writer and the
+// owner readers (deep path: the barrel of common is replaced wholesale in the suites).
+import {
+  isChargedBill,
+  legacyChargedOf,
+  monthChargeOf,
+  monthFigureOf,
+  monthStatementEntries,
+  ownChargeOf,
+  sameFigure
+} from '@microrealestate/common/dist/utils/billheld.js';
 import { orgNow, orgToday } from '../utils/orgclock.js';
 import { refusal } from '../utils/refusal.js';
 import { euro, monthYearAccusative } from '../utils/greektext.js';
@@ -86,98 +97,6 @@ export function buildStatementEntries(
   return [{ expenseId: String(expenseId), amount, description }];
 }
 
-/** The month's figure of one expense as the building holds it today; null when none. */
-export function monthFigureOf(
-  building: any,
-  expenseId: string,
-  term: number
-): number | null {
-  const entry = monthStatementEntries(building, term).find(
-    (e) => e.expenseId === String(expenseId)
-  );
-  return entry ? entry.amount : null;
-}
-
-// Every expense entry of `term` as the building's rows hold it (see buildStatementEntries).
-function monthStatementEntries(
-  building: any,
-  term: number
-): { expenseId: string; amount: number; description: string }[] {
-  // H1: monthlyCharges also carry REPAIR charges (repairId set, expenseId=null —
-  // building schema defaults expenseId to null). Those must NOT be echoed as
-  // expense entries: String(null)==='null' would send {expenseId:'null'} and
-  // saveMonthlyStatement 422s "Unknown expenseId". saveMonthlyStatement owns only
-  // source:'expense' rows; repair rows are rebuilt by their own recompute. Skip them.
-  const byExpense = new Map<
-    string,
-    { inputAmount: number | null; shareSum: number; description: string }
-  >();
-  for (const unit of building.units || []) {
-    for (const c of unit.monthlyCharges || []) {
-      if (Number(c.term) !== Number(term)) continue;
-      if (!c.expenseId || (c as any).repairId) continue; // skip repair/null rows
-      const eid = String(c.expenseId);
-      const prev = byExpense.get(eid);
-      if (prev) {
-        // M1: accumulate per-unit shares so a legacy row with no inputAmount can
-        // reconstruct the FULL figure by summing shares across units — never fall
-        // back to a single unit's per-unit slice (that halves the statement).
-        prev.shareSum += Number(c.amount) || 0;
-        if (prev.inputAmount == null && c.inputAmount != null) {
-          prev.inputAmount = Number(c.inputAmount);
-        }
-      } else {
-        byExpense.set(eid, {
-          inputAmount: c.inputAmount != null ? Number(c.inputAmount) : null,
-          shareSum: Number(c.amount) || 0,
-          description: c.description || ''
-        });
-      }
-    }
-  }
-  // O6 (destructive-write audit 2026-07): for a THOUSANDTHS-allocated expense
-  // the sum of per-unit monthlyCharges (shareSum) OMITS unmanaged units'
-  // slices (they never get a monthlyCharge row), so shareSum under-reports the
-  // full figure. A legacy row (inputAmount null) reconstructed from shareSum
-  // alone would then be re-saved SHORT and permanently under-bill. When we can,
-  // scale shareSum back up by the thousandths ratio (total / managed). Rows
-  // written since inputAmount landed (22316220, Jun 2026) carry the exact
-  // figure and never hit this path.
-  const THOUSANDTHS_FIELD: Record<string, string> = {
-    general_thousandths: 'generalThousandths',
-    heating_thousandths: 'heatingThousandths',
-    elevator_thousandths: 'elevatorThousandths'
-  };
-  const reconstructLegacy = (eid: string, shareSum: number): number => {
-    const exp = (building.expenses || []).find(
-      (e: any) => String(e._id) === eid
-    );
-    const field = exp && THOUSANDTHS_FIELD[String(exp.allocationMethod)];
-    if (!field) return shareSum; // non-thousandths: shareSum is complete
-    let total = 0;
-    let managed = 0;
-    for (const u of building.units || []) {
-      const th = Number(u[field]) || 0;
-      total += th;
-      if (u.propertyId) managed += th;
-    }
-    // Scale up only when some thousandths sit on unmanaged units (managed <
-    // total) and the ratio is sound; otherwise shareSum already equals the
-    // full figure.
-    if (managed > 0 && total > managed) {
-      return Math.round(shareSum * (total / managed) * 100) / 100;
-    }
-    return shareSum;
-  };
-  return [...byExpense.entries()].map(([eid, v]) => ({
-    expenseId: eid,
-    // Prefer the landlord-typed full figure (inputAmount); else reconstruct the
-    // full statement amount for legacy rows (thousandths-aware, O6).
-    amount: v.inputAmount != null ? v.inputAmount : reconstructLegacy(eid, v.shareSum),
-    description: v.description
-  }));
-}
-
 /** A text with the shape of `billIdentityKey`'s (six parts; days and cents where they go). */
 export function isIdentityKey(key: unknown): key is string {
   return (
@@ -213,26 +132,6 @@ export function onOldMonthIndex(err: any): boolean {
   );
 }
 
-/**
- * B3 (TWOBILLS): what a bill stored before `chargedAmount` existed put into the month's
- * figure. Nothing on such a bill says whether it was charged, and the month held one bill
- * then, so: its chargeable amount (else its total) when the month's figure of the expense
- * equals that amount to the cent, else nothing (the charge was off, or the figure was
- * changed by hand since — and then the figure is not this bill's).
- */
-export function legacyChargedOf(bill: any, monthFigure: number | null): number {
-  const own = Number(
-    bill?.chargeableAmount === undefined || bill?.chargeableAmount === null
-      ? bill?.totalAmount
-      : bill.chargeableAmount
-  );
-  return monthFigure !== null &&
-    Number.isFinite(own) &&
-    Math.abs(monthFigure - own) < 0.005
-    ? own
-    : 0;
-}
-
 /** A stored bill read with `.lean()`, answered as a document is (`toObject`). */
 function storedDoc(stored: any): any {
   const doc: any = { ...stored };
@@ -243,50 +142,7 @@ function storedDoc(stored: any): any {
   return doc;
 }
 
-/** What a bill puts into its month's figure when it is charged: its chargeable amount, else its total. */
-export function ownChargeOf(bill: any): number {
-  return Number(
-    bill?.chargeableAmount === undefined || bill?.chargeableAmount === null
-      ? bill?.totalAmount
-      : bill.chargeableAmount
-  );
-}
-
-/**
- * Whether a stored bill has been charged: what it put in is more than 0; a bill stored
- * before `chargedAmount` existed by the legacy rule (B3) against the month's figure.
- */
-export function isChargedBill(bill: any, monthFigure: number | null): boolean {
-  const put =
-    bill?.chargedAmount === undefined || bill?.chargedAmount === null
-      ? legacyChargedOf(bill, monthFigure)
-      : Number(bill.chargedAmount);
-  return Number.isFinite(put) && put > 0;
-}
-
-/**
- * The month's figure of an expense, from its bills (B2): the sum of what each one charged,
- * and how many bills that sum holds. Never «the figure that is there plus this one»: a
- * confirm that is repeated, or a figure typed by hand meanwhile, gives the same sum.
- */
-export function monthChargeOf(bills: any[]): {
-  sum: number;
-  count: number;
-  stored: number;
-} {
-  let sum = 0;
-  let count = 0;
-  for (const b of bills || []) {
-    const charged = Number(b?.chargedAmount);
-    if (!Number.isFinite(charged) || charged <= 0) continue;
-    sum += charged;
-    count += 1;
-  }
-  // T3: the contributions are added as they are and the statement route rounds them, as
-  // it always did — one bill sends exactly its own amount. (Only the float noise of
-  // the addition goes, at the sixth decimal.)
-  return { sum: Math.round(sum * 1e6) / 1e6, count, stored: (bills || []).length };
-}
+export { isChargedBill, legacyChargedOf, monthChargeOf, monthFigureOf, ownChargeOf };
 
 async function bridgeChargeToStatement(
   realmId: string,
@@ -1935,7 +1791,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         const figureAfter = after ? (monthFigureOf(after, expenseId, term) ?? 0) : null;
         charged =
           figureAfter !== null &&
-          Math.abs(figureAfter - amountToChargeForMonth) <= 0.005 + 1e-9;
+          sameFigure(figureAfter, amountToChargeForMonth);
         const reason = bridgeErr
           ? bridgeErr?.response?.data?.message || bridgeErr?.message || String(bridgeErr)
           : undefined;
@@ -2338,7 +2194,7 @@ async function takeChargeBackInTurn(
     ? bridgeErr?.response?.data?.message || bridgeErr?.message || String(bridgeErr)
     : undefined;
   const reasonEl = bridgeErr?.response?.data?.el === true;
-  if (figureAfter === null || Math.abs(figureAfter - target) > 0.005 + 1e-9) {
+  if (figureAfter === null || !sameFigure(figureAfter, target)) {
     logger.error(
       `bill ${bill._id}: its charge could not be taken back (the month's figure is ${figureAfter}, not ${target}): ${reason || ''}`
     );

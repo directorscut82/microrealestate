@@ -703,9 +703,31 @@ async function ownerSettlementsAsCsv(req: Req, res: Res) {
     buildings as AnyRecord[]
   );
   // Every year's charges: what is owed from the years before is part of this file.
+  // the expense-months the organisation's recorded bills hold (OUTOFRANGE-A), read only when
+  // an owner row needs them, as the owners' page reads them
+  const held = OwnerStatement.ownerRowsNeedHeld(buildings as AnyRecord[])
+    ? OwnerStatement.billHeldMonths(
+        await Collections.Bill.find(
+          { realmId },
+          {
+            buildingId: 1,
+            expenseId: 1,
+            term: 1,
+            chargedAmount: 1,
+            chargeableAmount: 1,
+            totalAmount: 1
+          }
+        ).lean(),
+        buildings as AnyRecord[]
+      )
+    : new Set<string>();
   const owners = OwnerManager._aggregateOwners(
     buildings as AnyRecord[],
-    occupiedKeys
+    occupiedKeys,
+    undefined,
+    undefined,
+    undefined,
+    held
   );
   await OwnerManager._markAlsoRents(realmId, owners);
   const nowTerm = orgTerm();

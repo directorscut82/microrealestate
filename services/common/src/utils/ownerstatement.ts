@@ -11,6 +11,10 @@
 // mutate anything.
 
 import { ownerChargeBasis, type ShareBasis } from './sharebasis.js';
+import { billHeldKey } from './billheld.js';
+
+// The expense-months recorded bills hold (OUTOFRANGE-A), for the readers that pass `held`.
+export { billHeldKey, billHeldMonths } from './billheld.js';
 
 // Owner identity key — MUST match api/managers/ownermanager.ts ownerKeyOf.
 export function ownerKeyOf(owner: any): string {
@@ -230,6 +234,55 @@ export function occupiedPropertyTermKeys(
 //     guard below: a recorded καταβολή is USER STATE and must survive any
 //     read-time drop (mirrors carryOwnerPayments), or real money vanishes from
 //     the ledger/statement with no audit trail (round-4-review-2 finding).
+//
+// `held` and `building` (OUTOFRANGE-A): a row of an expense that is NOT in force in its month
+// is still owed when that expense-month of its building is in `held` (`billHeldMonths`: a bill
+// recorded with a charge stands for it and the month's figure is what the bills charged) AND
+// the row's own unit still holds a stored row of that expense and month above 0 (the share it
+// was derived from; the writer writes such owner rows only then). Required: a reader that does
+// not read the bills passes an empty set and gets the answer by the dates.
+// Whether a reader of `buildings` needs `held` at all: some 'vacant' / 'owner-resident' row with
+// no recorded payment belongs to an expense the building still has that is not in force in the
+// row's month. A reader reads the organisation's bills only then (the answer is the same).
+export function ownerRowsNeedHeld(buildings: any[]): boolean {
+  return (buildings || []).some((b: any) =>
+    ((b?.ownerMonthlyExpenses || []) as any[]).some((row: any) => {
+      if (!row || (row.source !== 'vacant' && row.source !== 'owner-resident')) {
+        return false;
+      }
+      if (
+        Array.isArray(row.payments) &&
+        row.payments.some((p: any) => Number(p && p.amount) > 0)
+      ) {
+        return false;
+      }
+      const expense = ((b.expenses || []) as any[]).find(
+        (e: any) => e && String(e._id) === String(row.expenseId)
+      );
+      return !!expense && !isExpenseActiveForTermMonth(expense, Number(row.term));
+    })
+  );
+}
+
+// Does the row's own unit hold a stored row of its expense and month above 0?
+function _unitHoldsExpenseRow(building: any, row: any): boolean {
+  if (!building || !row.propertyId || row.expenseId == null) return false;
+  const expenseId = String(row.expenseId).toLowerCase();
+  return ((building.units || []) as any[]).some(
+    (u) =>
+      u &&
+      String(u.propertyId) === String(row.propertyId) &&
+      ((u.monthlyCharges || []) as any[]).some(
+        (c) =>
+          c &&
+          Number(c.term) === Number(row.term) &&
+          c.expenseId != null &&
+          String(c.expenseId).toLowerCase() === expenseId &&
+          Number(c.amount) > 0
+      )
+  );
+}
+
 export function isOwnerExpenseRowStale(
   row: {
     source?: string;
@@ -239,7 +292,9 @@ export function isOwnerExpenseRowStale(
     payments?: any[];
   },
   expense: any,
-  isOccupied: boolean
+  isOccupied: boolean,
+  held: Set<string>,
+  building: any
 ): boolean {
   const src = row.source || 'expense';
   if (src !== 'vacant' && src !== 'owner-resident') return false;
@@ -253,7 +308,16 @@ export function isOwnerExpenseRowStale(
   // 'vacant' (truly-empty unit) requires the opt-in flag; 'owner-resident'
   // (resident owner's own cost) is NOT flag-governed.
   if (src === 'vacant' && !expense.chargeOwnerWhenVacant) return true;
-  if (!isExpenseActiveForTermMonth(expense, Number(row.term))) return true;
+  if (
+    !isExpenseActiveForTermMonth(expense, Number(row.term)) &&
+    !(
+      held &&
+      held.has(billHeldKey(building?._id, row.expenseId, row.term)) &&
+      _unitHoldsExpenseRow(building, row)
+    )
+  ) {
+    return true;
+  }
   // A tenant occupying the unit FOR THIS TERM live-bills the expense to them →
   // the owner row would double-count that euro. Term-anchored via the caller's
   // per-(propertyId,term) occupancy resolution.
@@ -732,14 +796,17 @@ export function buildOwnerStatement(
   buildings: any[],
   ownerKey: string,
   terms: number[],
-  occupiedKeys?: Set<string>,
+  occupiedKeys: Set<string> | undefined,
   // emptyTermsMeans: 'all' (default) — an empty terms[] matches EVERY term.
   // This is what the year-prefix-discovery first pass needs. But a caller
   // that requested a SPECIFIC month which then filtered to zero charges must
   // pass 'none' so the statement is empty, NOT the owner's entire history
   // (audit-2026-07 O1: a July notice to an owner with no July charge silently
   // rendered all-history while the subject still said "07/2026").
-  emptyTermsMeans: 'all' | 'none' = 'all'
+  emptyTermsMeans: 'all' | 'none' = 'all',
+  // the expense-months recorded bills hold (`billHeldMonths` over the organisation's bills):
+  // a share of an expense not in force there is counted (see isOwnerExpenseRowStale)
+  held: Set<string>
 ): OwnerStatementData {
   const termSet = new Set((terms || []).map((t) => Number(t)));
   const wantTerm = (t: number) =>
@@ -852,7 +919,9 @@ export function buildOwnerStatement(
           isOwnerExpenseRowStale(
             row,
             expById.get(String(row.expenseId)),
-            isOccupied
+            isOccupied,
+            held,
+            b
           )
         ) {
           continue;
