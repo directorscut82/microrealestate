@@ -68,7 +68,7 @@
   "Additional cost": "Zusätzliche Kosten",
   "Property charge": "Aufwendung auf die Miete",
   "Tax id": "Steuer-ID",
-  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} units = {{share}} €",
+  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} Anteile = {{share}} €",
   "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €": "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €",
   "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €": "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €",
   "fixed amount per unit: {{share}} €": "fixed amount per unit: {{share}} €",

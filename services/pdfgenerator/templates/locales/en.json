@@ -71,7 +71,7 @@
   "Additional cost": "Additional cost",
   "Property charge": "Property charge",
   "Tax id": "Tax ID",
-  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} units = {{share}} €",
+  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} shares = {{share}} €",
   "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €": "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €",
   "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €": "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €",
   "fixed amount per unit: {{share}} €": "fixed amount per unit: {{share}} €",

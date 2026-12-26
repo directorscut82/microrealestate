@@ -211,8 +211,9 @@ const APPROVED_EL = {
     'Οι συνολικοί όροφοι πρέπει να είναι από 1 έως 200.',
   'This expense has {{count}} months of recorded charges._one':
     'Αυτή η δαπάνη έχει {{count}} μήνα καταγεγραμμένων χρεώσεων.',
+  // approved by the owner on 26/12/2026 (FORMWORDS W3): «Ισομερής» divides by share
   '{{total}} € ÷ {{count}} units = {{share}} €_one':
-    '{{total}} € ÷ {{count}} μονάδα = {{share}} €',
+    '{{total}} € ÷ {{count}} μερίδιο = {{share}} €',
   'vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €_one':
     'μερίδιο κενής μονάδας: {{pool}} € ÷ {{count}} μονάδα = {{share}} €',
   '{{count}} need assignment': '{{count}} χρειάζονται αντιστοίχιση',
@@ -388,8 +389,8 @@ describe('a count of one is written in the singular (next-translate\'s own plura
   it('B-14b — the charge line, and its vacant-unit twin', () => {
     const key = '{{total}} € ÷ {{count}} units = {{share}} €';
     const q = { total: '50,00', share: '50,00' };
-    expect(el(key, { ...q, count: 1 })).toBe('50,00 € ÷ 1 μονάδα = 50,00 €');
-    expect(el(key, { ...q, count: 3 })).toBe('50,00 € ÷ 3 μονάδες = 50,00 €');
+    expect(el(key, { ...q, count: 1 })).toBe('50,00 € ÷ 1 μερίδιο = 50,00 €');
+    expect(el(key, { ...q, count: 3 })).toBe('50,00 € ÷ 3 μερίδια = 50,00 €');
     const twin = 'vacant-unit share: {{pool}} € ÷ {{count}} units = {{share}} €';
     const p = { pool: '50,00', share: '50,00' };
     expect(el(twin, { ...p, count: 1 })).toBe(

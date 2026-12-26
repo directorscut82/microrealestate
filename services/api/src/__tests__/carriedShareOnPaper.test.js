@@ -108,7 +108,7 @@ describe('the printed notice and receipt', () => {
     ]);
     const at = lines.findIndex((l) => l.endsWith('· για Οκτώβριο 2026'));
     expect(at).toBeGreaterThan(-1);
-    expect(lines[at + 1]).toBe('60,00 € ÷ 2 μονάδες = 30,00 €');
+    expect(lines[at + 1]).toBe('60,00 € ÷ 2 μερίδια = 30,00 €');
   });
 
   it('every month of the year, in the case «για» asks for', () => {

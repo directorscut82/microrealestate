@@ -71,7 +71,7 @@
   "Additional cost": "Έκτακτη χρέωση",
   "Tax id": "ΑΦΜ",
   "Property charge": "Δαπάνη επί του ενοικίου",
-  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} μονάδες = {{share}} €",
+  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} μερίδια = {{share}} €",
   "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €": "επιφάνεια μονάδας {{part}} τ.μ. ÷ συνολική {{whole}} τ.μ. × κόστος {{total}} € = {{share}} €",
   "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €": "χιλιοστά μονάδας {{part}} ÷ {{whole}} συνολικά × κόστος {{total}} € = {{share}} €",
   "fixed amount per unit: {{share}} €": "σταθερό ποσό ανά μονάδα: {{share}} €",

@@ -68,7 +68,7 @@
   "Additional cost": "Costo adicional",
   "Property charge": "Cargo sobre el alquiler",
   "Tax id": "NIT/CC",
-  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} units = {{share}} €",
+  "{{total}} € ÷ {{count}} units = {{share}} €": "{{total}} € ÷ {{count}} partes = {{share}} €",
   "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €": "unit surface {{part}} m² ÷ total {{whole}} m² × cost {{total}} € = {{share}} €",
   "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €": "unit thousandths {{part}} ÷ {{whole}} total × cost {{total}} € = {{share}} €",
   "fixed amount per unit: {{share}} €": "fixed amount per unit: {{share}} €",
