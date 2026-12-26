@@ -173,23 +173,27 @@ test('a PARSE FAILURE shows the reason and advice that can be followed', async (
   expect(text).toMatch(/δεν υποστηρίζεται|δεν διαβάστηκε|δεν αναγνωρίστηκε/);
 });
 
-test("WARNINGS reach the screen — a bill on a month outside its expense's dates", async ({
+test('WARNINGS reach the screen — a stored warning is shown, a stored DATES warning is not', async ({
   page
 }) => {
-  // THE DEFECT THIS EXISTS FOR. The scanner records this warning and GET /inbox
-  // returns it (the handler returns the lean doc), and InboxBell never read
-  // `item.warnings` — so it lived in the database and nowhere the landlord could see
-  // it. Which is the same absent-representation failure the warning itself announces:
-  // when a bill's month falls outside its expense's active range, the engine charges
-  // that expense for no month at all and the amount lands on no surface.
+  // THE DEFECT THIS EXISTS FOR. The scanner records a warning and GET /inbox returns it
+  // (the handler returns the lean doc), and InboxBell never read `item.warnings` — so it
+  // lived in the database and nowhere the landlord could see it.
   // THE SCHEMA SHAPE. The first version seeded a bare string, which a direct mongo
   // insert accepts because it bypasses mongoose validation — so this test was GREEN
   // against a shape the application can never write. Meanwhile the real scanner pushed
   // the same bare string and mongoose rejected the entire document, destroying every
   // Telegram bill that earned a warning. The test lied in the direction that hid it.
-  // OUTOFRANGE-B1 (O1, 26/12/2026): the scanner's sentence no longer ends «γι' αυτό δεν θα
-  // χρεωθεί σε κανέναν» (false: a recorded bill IS charged); the true half is what it writes.
-  const warning =
+  // OUTOFRANGE-B1 (26/12/2026): the sentence about the bill's month and the expense's
+  // dates is no longer the one stored when the bill arrived (the codes `bill-term-…`):
+  // the card works it out for the expense that is chosen NOW, as the import window does
+  // (spec 120 pins that on the test organisation). So a stored dates warning must NOT be
+  // printed here (this item has no expense chosen: no sentence at all), while every other
+  // stored warning still is. The first run of this test on the NAS after that change
+  // failed for exactly this: it still expected the stored dates sentence.
+  const shown =
+    'Η δαπάνη «ΔΕΗ» δεν έχει μήνα έναρξης — δεν χρεώνεται σε κανέναν μήνα.';
+  const notShown =
     'Η δαπάνη «ΔΕΗ» ξεκινά τον Αύγουστο 2026, ενώ ο λογαριασμός αφορά τον Ιούνιο 2026.';
   seedItem(`{
     parsed: {
@@ -200,7 +204,10 @@ test("WARNINGS reach the screen — a bill on a month outside its expense's date
       proposedTerm: NumberInt(2026060100)
     },
     suggestedMatch: null,
-    warnings: [{ level: 'warn', code: 'bill-term-before-expense-start', message: '${warning.replace(/'/g, '\\u0027')}' }]
+    warnings: [
+      { level: 'warn', code: 'expense-has-no-start-term', message: '${shown.replace(/'/g, '\\u0027')}' },
+      { level: 'warn', code: 'bill-term-before-expense-start', message: '${notShown.replace(/'/g, '\\u0027')}' }
+    ]
   }`);
   await signIn(page);
   await openBell(page);
@@ -210,9 +217,9 @@ test("WARNINGS reach the screen — a bill on a month outside its expense's date
   });
   await expect(page.locator('[data-cy=inboxItemWarnings]')).toBeVisible();
   const text = await page.locator('body').innerText();
-  // The whole sentence, because the useful part is WHY: which expense, which month.
-  expect(text).toContain(warning);
-  expect(text).toContain('ΔΕΗ');
+  // The whole sentence, because the useful part is WHY: which expense.
+  expect(text).toContain(shown);
+  expect(text).not.toContain(notShown);
 });
 
 test('an AMBIGUOUS expense match does NOT read as «nothing matched»', async ({
