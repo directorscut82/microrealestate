@@ -58,10 +58,7 @@ async function openAddDialog(page: import('@playwright/test').Page) {
   await expect(page.locator('[role=dialog]')).toBeVisible({ timeout: 10_000 });
 }
 
-function dialogCombobox(
-  page: import('@playwright/test').Page,
-  index: number
-) {
+function dialogCombobox(page: import('@playwright/test').Page, index: number) {
   return page.locator('[role=dialog] button[role=combobox]').nth(index);
 }
 
@@ -159,17 +156,107 @@ function failOnExpenseWrite(
 // `expectedMethodsFor()` below applies the same gating so the spec tracks the
 // real contract, and 43.1b asserts the gating itself rather than ignoring it.
 const EXPECTED_METHODS_BY_TYPE: Record<string, readonly string[]> = {
-  heating: ['heating_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  elevator: ['elevator_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  cleaning: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  water_common: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  electricity_common: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  insurance: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  management_fee: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  garden: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  repairs_fund: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  pest_control: ['general_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'],
-  other: ['general_thousandths', 'heating_thousandths', 'elevator_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit']
+  heating: [
+    'heating_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  elevator: [
+    'elevator_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  cleaning: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  water_common: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  electricity_common: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  insurance: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  management_fee: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  garden: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  repairs_fund: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  pest_control: [
+    'general_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ],
+  other: [
+    'general_thousandths',
+    'heating_thousandths',
+    'elevator_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ]
 };
 
 /**
@@ -251,10 +338,9 @@ async function findExpenseIdByName(
     Authorization: `Bearer ${seed.token}`,
     organizationid: seed.realmId
   };
-  const r = await apiCtx.get(
-    `${GATEWAY}/api/v2/buildings/${seed.buildingId}`,
-    { headers }
-  );
+  const r = await apiCtx.get(`${GATEWAY}/api/v2/buildings/${seed.buildingId}`, {
+    headers
+  });
   if (r.status() !== 200) return null;
   const b = (await r.json()) as {
     expenses?: Array<{ _id: string; name: string }>;
@@ -263,7 +349,9 @@ async function findExpenseIdByName(
   return e?._id || null;
 }
 
-test('43.1 · for each of 11 expense types, allocation-method dropdown lists the correct subset', async ({ page }) => {
+test('43.1 · for each of 11 expense types, allocation-method dropdown lists the correct subset', async ({
+  page
+}) => {
   test.setTimeout(240_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -273,7 +361,12 @@ test('43.1 · for each of 11 expense types, allocation-method dropdown lists the
   // from the day the gating shipped.
   const bResp = await apiCtx.get(
     `${GATEWAY}/api/v2/buildings/${seed.buildingId}`,
-    { headers: { Authorization: `Bearer ${seed.token}`, organizationid: seed.realmId } }
+    {
+      headers: {
+        Authorization: `Bearer ${seed.token}`,
+        organizationid: seed.realmId
+      }
+    }
   );
   expect(bResp.status(), 'read building flags').toBe(200);
   const bJson = (await bResp.json()) as {
@@ -303,11 +396,17 @@ test('43.1 · for each of 11 expense types, allocation-method dropdown lists the
       `type=${typeId} dropdown count (flags: elevator=${flags.hasElevator}, centralHeating=${flags.hasCentralHeating})`
     ).toBe(expectedMethods.length);
     for (const m of expectedMethods) {
-      expect(labels.some((l) => METHOD_LABEL_REGEX[m].test(l)), `type=${typeId} method ${m} present`).toBe(true);
+      expect(
+        labels.some((l) => METHOD_LABEL_REGEX[m].test(l)),
+        `type=${typeId} method ${m} present`
+      ).toBe(true);
     }
     const allMethods = Object.keys(METHOD_LABEL_REGEX);
     for (const m of allMethods.filter((x) => !expectedMethods.includes(x))) {
-      expect(labels.some((l) => METHOD_LABEL_REGEX[m].test(l)), `type=${typeId} forbidden method ${m} absent`).toBe(false);
+      expect(
+        labels.some((l) => METHOD_LABEL_REGEX[m].test(l)),
+        `type=${typeId} forbidden method ${m} absent`
+      ).toBe(false);
     }
   }
   await page.keyboard.press('Escape');
@@ -378,10 +477,9 @@ test('43.1b · building feature flags GATE the thousandths methods (both directi
       on.some((l) => METHOD_LABEL_REGEX.heating_thousandths.test(l)),
       'central heating ON → «Χιλιοστά Θέρμανσης» must be offered'
     ).toBe(true);
-    expect(
-      on.length,
-      'flipping the flag adds exactly ONE option'
-    ).toBe(off.length + 1);
+    expect(on.length, 'flipping the flag adds exactly ONE option').toBe(
+      off.length + 1
+    );
   } finally {
     // Restore the shared seed exactly as found — this realm is shared by every
     // other spec in the suite.
@@ -392,7 +490,9 @@ test('43.1b · building feature flags GATE the thousandths methods (both directi
   }
 });
 
-test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reopen pre-selects method)', async ({ page }) => {
+test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reopen pre-selects method)', async ({
+  page
+}) => {
   test.setTimeout(360_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -432,7 +532,17 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
   await signIn(page);
   await gotoExpensesTab(page, seed.realmName, seed.buildingId);
 
-  const allMethods = ['general_thousandths', 'heating_thousandths', 'elevator_thousandths', 'equal', 'by_surface', 'fixed', 'custom_ratio', 'custom_percentage', 'single_unit'] as const;
+  const allMethods = [
+    'general_thousandths',
+    'heating_thousandths',
+    'elevator_thousandths',
+    'equal',
+    'by_surface',
+    'fixed',
+    'custom_ratio',
+    'custom_percentage',
+    'single_unit'
+  ] as const;
   const createdIds: string[] = [];
   try {
     for (const method of allMethods) {
@@ -440,14 +550,38 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
       await openAddDialog(page);
       await fillCommon(page, name, 60);
 
-      const typeForMethod = method === 'heating_thousandths' ? 'heating' : method === 'elevator_thousandths' ? 'elevator' : 'other';
-      await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX[typeForMethod]);
-      await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX[method]);
+      const typeForMethod =
+        method === 'heating_thousandths'
+          ? 'heating'
+          : method === 'elevator_thousandths'
+            ? 'elevator'
+            : 'other';
+      await pickOption(
+        page,
+        dialogCombobox(page, 0),
+        TYPE_LABEL_REGEX[typeForMethod]
+      );
+      await pickOption(
+        page,
+        dialogCombobox(page, 1),
+        METHOD_LABEL_REGEX[method]
+      );
 
-      if (method === 'custom_percentage' || method === 'custom_ratio' || method === 'fixed') {
-        const valueInput = page.locator('[role=dialog] input[name="customAllocations.0.value"]');
+      if (
+        method === 'custom_percentage' ||
+        method === 'custom_ratio' ||
+        method === 'fixed'
+      ) {
+        const valueInput = page.locator(
+          '[role=dialog] input[name="customAllocations.0.value"]'
+        );
         await expect(valueInput).toBeVisible({ timeout: 5_000 });
-        const v = method === 'custom_percentage' ? 100 : method === 'custom_ratio' ? 1 : 60;
+        const v =
+          method === 'custom_percentage'
+            ? 100
+            : method === 'custom_ratio'
+              ? 1
+              : 60;
         await valueInput.fill(String(v));
       }
       if (method === 'single_unit') {
@@ -456,7 +590,9 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
       }
 
       const postPromise = page.waitForResponse(
-        (r) => r.url().includes(`/api/v2/buildings/${seed.buildingId}/expenses`) && r.request().method() === 'POST',
+        (r) =>
+          r.url().includes(`/api/v2/buildings/${seed.buildingId}/expenses`) &&
+          r.request().method() === 'POST',
         { timeout: 20_000 }
       );
       await clickSave(page);
@@ -467,7 +603,9 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
       ).toBe(200);
       await waitDialogClosed(page);
 
-      const row = page.locator('tr', { has: page.locator(`td:text-is("${name}")`) });
+      const row = page.locator('tr', {
+        has: page.locator(`td:text-is("${name}")`)
+      });
       await expect(row).toBeVisible({ timeout: 10_000 });
       // Anchor on the Edit aria-label so we don't accidentally click
       // Delete (row has 2+ buttons). The realm renders el for the bot
@@ -477,16 +615,23 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
         .locator('button[aria-label="Edit"], button[aria-label="Επεξεργασία"]')
         .first()
         .click();
-      await expect(page.locator('[role=dialog]')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[role=dialog]')).toBeVisible({
+        timeout: 10_000
+      });
       // The form needs a tick to populate via the `values: expense ? {...}`
       // RHF reset path. Wait for the Allocation Method trigger to show
       // the persisted method (not the placeholder) before reading.
       await expect
-        .poll(() => readTriggerLabel(dialogCombobox(page, 1)), { timeout: 8_000 })
+        .poll(() => readTriggerLabel(dialogCombobox(page, 1)), {
+          timeout: 8_000
+        })
         .toMatch(METHOD_LABEL_REGEX[method]);
       const methodLabel = await readTriggerLabel(dialogCombobox(page, 1));
       expect(methodLabel).toMatch(METHOD_LABEL_REGEX[method]);
-      await page.locator('[role=dialog]').getByRole('button', { name: /^(Cancel|Άκυρο)$/ }).click();
+      await page
+        .locator('[role=dialog]')
+        .getByRole('button', { name: /^(Cancel|Άκυρο)$/ })
+        .click();
       await waitDialogClosed(page);
 
       const id = await findExpenseIdByName(apiCtx, seed, name);
@@ -506,7 +651,9 @@ test('43.2 · save round-trip for each of 9 allocation methods (server 200 + reo
   }
 });
 
-test('43.3 · F4-expense · single_unit save without picked unit fails client-side', async ({ page }) => {
+test('43.3 · F4-expense · single_unit save without picked unit fails client-side', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -519,9 +666,17 @@ test('43.3 · F4-expense · single_unit save without picked unit fails client-si
     await openAddDialog(page);
     await fillCommon(page, name, 50);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.single_unit);
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.single_unit
+    );
     await clickSave(page);
-    await expect(page.locator('[role=dialog] p.text-destructive').filter({ hasText: /Pick a unit to bill/ })).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page
+        .locator('[role=dialog] p.text-destructive')
+        .filter({ hasText: /Pick a unit to bill/ })
+    ).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('[role=dialog]')).toBeVisible();
   } finally {
     detach();
@@ -537,7 +692,9 @@ test('43.3 · F4-expense · single_unit save without picked unit fails client-si
   }
 });
 
-test('43.4 · F2-expense · single_unit with target → 200, reopen pre-selects unit', async ({ page }) => {
+test('43.4 · F2-expense · single_unit with target → 200, reopen pre-selects unit', async ({
+  page
+}) => {
   test.setTimeout(180_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -550,7 +707,11 @@ test('43.4 · F2-expense · single_unit with target → 200, reopen pre-selects 
     await openAddDialog(page);
     await fillCommon(page, name, 75);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.single_unit);
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.single_unit
+    );
 
     await dialogCombobox(page, 2).click();
     const firstOpt = page.locator('[role=option]').first();
@@ -559,18 +720,27 @@ test('43.4 · F2-expense · single_unit with target → 200, reopen pre-selects 
     await firstOpt.click();
 
     const postPromise = page.waitForResponse(
-      (r) => r.url().includes(`/api/v2/buildings/${seed.buildingId}/expenses`) && r.request().method() === 'POST'
+      (r) =>
+        r.url().includes(`/api/v2/buildings/${seed.buildingId}/expenses`) &&
+        r.request().method() === 'POST'
     );
     await clickSave(page);
     expect((await postPromise).status()).toBe(200);
     await waitDialogClosed(page);
 
-    const row = page.locator('tr', { has: page.locator(`td:text-is("${name}")`) });
+    const row = page.locator('tr', {
+      has: page.locator(`td:text-is("${name}")`)
+    });
     await expect(row).toBeVisible({ timeout: 10_000 });
     await row.locator('button').first().click();
     await expect(page.locator('[role=dialog]')).toBeVisible();
-    expect(await readTriggerLabel(dialogCombobox(page, 2))).toBe(expectedUnitLabel);
-    await page.locator('[role=dialog]').getByRole('button', { name: /^(Cancel|Άκυρο)$/ }).click();
+    expect(await readTriggerLabel(dialogCombobox(page, 2))).toBe(
+      expectedUnitLabel
+    );
+    await page
+      .locator('[role=dialog]')
+      .getByRole('button', { name: /^(Cancel|Άκυρο)$/ })
+      .click();
     await waitDialogClosed(page);
     createdId = await findExpenseIdByName(apiCtx, seed, name);
   } finally {
@@ -579,7 +749,9 @@ test('43.4 · F2-expense · single_unit with target → 200, reopen pre-selects 
   }
 });
 
-test('43.5 · custom_percentage with rows summing to 99% fails client-side', async ({ page }) => {
+test('43.5 · custom_percentage with rows summing to 99% fails client-side', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -591,17 +763,29 @@ test('43.5 · custom_percentage with rows summing to 99% fails client-side', asy
     await openAddDialog(page);
     await fillCommon(page, `E2E-Round1-pct99-${Date.now()}`, 50);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.custom_percentage);
-    await page.locator('[role=dialog] input[name="customAllocations.0.value"]').fill('99');
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.custom_percentage
+    );
+    await page
+      .locator('[role=dialog] input[name="customAllocations.0.value"]')
+      .fill('99');
     await clickSave(page);
-    await expect(page.locator('[role=dialog] p.text-destructive').filter({ hasText: /Percentages must sum to 100/i })).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page
+        .locator('[role=dialog] p.text-destructive')
+        .filter({ hasText: /Percentages must sum to 100/i })
+    ).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('[role=dialog]')).toBeVisible();
   } finally {
     detach();
   }
 });
 
-test('43.6 · custom_ratio with all-zero rows fails client-side', async ({ page }) => {
+test('43.6 · custom_ratio with all-zero rows fails client-side', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -613,16 +797,26 @@ test('43.6 · custom_ratio with all-zero rows fails client-side', async ({ page 
     await openAddDialog(page);
     await fillCommon(page, `E2E-Round1-ratio0-${Date.now()}`, 50);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.custom_ratio);
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.custom_ratio
+    );
     await clickSave(page);
-    await expect(page.locator('[role=dialog] p.text-destructive').filter({ hasText: /At least one unit must have a non-zero ratio/i })).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page
+        .locator('[role=dialog] p.text-destructive')
+        .filter({ hasText: /At least one unit must have a non-zero ratio/i })
+    ).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('[role=dialog]')).toBeVisible();
   } finally {
     detach();
   }
 });
 
-test('43.7 · F6-expense · custom_percentage with empty customAllocations fails client-side', async ({ page }) => {
+test('43.7 · F6-expense · custom_percentage with empty customAllocations fails client-side', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeed(apiCtx);
@@ -634,7 +828,11 @@ test('43.7 · F6-expense · custom_percentage with empty customAllocations fails
     await openAddDialog(page);
     await fillCommon(page, `E2E-Round1-F6-${Date.now()}`, 50);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.custom_percentage);
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.custom_percentage
+    );
     await clickSave(page);
     // The invariant that matters: the form REFUSES to submit (failOnExpenseWrite
     // above throws on any POST) and says why. Which message appears depends on
@@ -647,12 +845,10 @@ test('43.7 · F6-expense · custom_percentage with empty customAllocations fails
     // that HAS a unit, so it could never pass. Accept either — both are the
     // guard working. 43.5 pins the sum message specifically.
     await expect(
-      page
-        .locator('[role=dialog] p.text-destructive')
-        .filter({
-          hasText:
-            /Custom allocations require at least one positive entry|Percentages must sum to 100|Τα ποσοστά πρέπει να αθροίζουν/i
-        })
+      page.locator('[role=dialog] p.text-destructive').filter({
+        hasText:
+          /Custom allocations require at least one positive entry|Percentages must sum to 100|Τα ποσοστά πρέπει να αθροίζουν/i
+      })
     ).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('[role=dialog]')).toBeVisible();
   } finally {
@@ -660,7 +856,9 @@ test('43.7 · F6-expense · custom_percentage with empty customAllocations fails
   }
 });
 
-test('43.8 · F5-expense · switching custom_percentage→single_unit resets customAllocations', async ({ page }) => {
+test('43.8 · F5-expense · switching custom_percentage→single_unit resets customAllocations', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -672,11 +870,21 @@ test('43.8 · F5-expense · switching custom_percentage→single_unit resets cus
     await openAddDialog(page);
     await fillCommon(page, `E2E-Round1-F5-${Date.now()}`, 50);
     await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.custom_percentage);
-    const v0 = page.locator('[role=dialog] input[name="customAllocations.0.value"]');
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.custom_percentage
+    );
+    const v0 = page.locator(
+      '[role=dialog] input[name="customAllocations.0.value"]'
+    );
     await expect(v0).toBeVisible({ timeout: 5_000 });
     await v0.fill('100');
-    await pickOption(page, dialogCombobox(page, 1), METHOD_LABEL_REGEX.single_unit);
+    await pickOption(
+      page,
+      dialogCombobox(page, 1),
+      METHOD_LABEL_REGEX.single_unit
+    );
 
     // The unit picker is a THIRD combobox that only mounts once
     // allocationMethod === 'single_unit', and the reset-on-method-change effect
@@ -690,17 +898,25 @@ test('43.8 · F5-expense · switching custom_percentage→single_unit resets cus
       'the single_unit picker mounts after the method switch'
     ).toBeVisible({ timeout: 10_000 });
     await expect
-      .poll(() => readTriggerLabel(dialogCombobox(page, 2)), { timeout: 10_000 })
+      .poll(() => readTriggerLabel(dialogCombobox(page, 2)), {
+        timeout: 10_000
+      })
       .toMatch(/Select a unit|Επιλέξτε μονάδα|Επιλέξτε|Select/i);
     await clickSave(page);
-    await expect(page.locator('[role=dialog] p.text-destructive').filter({ hasText: /Pick a unit to bill/ })).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page
+        .locator('[role=dialog] p.text-destructive')
+        .filter({ hasText: /Pick a unit to bill/ })
+    ).toBeVisible({ timeout: 5_000 });
     await expect(page.locator('[role=dialog]')).toBeVisible();
   } finally {
     detach();
   }
 });
 
-test('43.9 · isRecurring toggle exposes startFromCurrentMonth child input', async ({ page }) => {
+test('43.9 · isRecurring toggle exposes startFromCurrentMonth child input', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -710,14 +926,22 @@ test('43.9 · isRecurring toggle exposes startFromCurrentMonth child input', asy
   await openAddDialog(page);
   await fillCommon(page, `E2E-Round1-recurring-${Date.now()}`, 80);
   await pickOption(page, dialogCombobox(page, 0), TYPE_LABEL_REGEX.other);
-  await expect(page.locator('[role=dialog] #startFromCurrentMonth')).toBeVisible({ timeout: 5_000 });
+  await expect(
+    page.locator('[role=dialog] #startFromCurrentMonth')
+  ).toBeVisible({ timeout: 5_000 });
   await page.locator('[role=dialog] #isRecurring').click();
-  await expect(page.locator('[role=dialog] #startFromCurrentMonth')).toHaveCount(0, { timeout: 3_000 });
+  await expect(
+    page.locator('[role=dialog] #startFromCurrentMonth')
+  ).toHaveCount(0, { timeout: 3_000 });
   await page.locator('[role=dialog] #isRecurring').click();
-  await expect(page.locator('[role=dialog] #startFromCurrentMonth')).toBeVisible({ timeout: 3_000 });
+  await expect(
+    page.locator('[role=dialog] #startFromCurrentMonth')
+  ).toBeVisible({ timeout: 3_000 });
 });
 
-test('43.10 · trackOwnerExpense toggle exposes ownerAmount field with default 0', async ({ page }) => {
+test('43.10 · trackOwnerExpense toggle exposes ownerAmount field with default 0', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -725,14 +949,18 @@ test('43.10 · trackOwnerExpense toggle exposes ownerAmount field with default 0
   await signIn(page);
   await gotoExpensesTab(page, seed.realmName, seed.buildingId);
   await openAddDialog(page);
-  await expect(page.locator('[role=dialog] #ownerAmount')).toHaveCount(0, { timeout: 3_000 });
+  await expect(page.locator('[role=dialog] #ownerAmount')).toHaveCount(0, {
+    timeout: 3_000
+  });
   await page.locator('[role=dialog] #trackOwnerExpense').click();
   const ownerAmount = page.locator('[role=dialog] #ownerAmount');
   await expect(ownerAmount).toBeVisible({ timeout: 3_000 });
   await expect(ownerAmount).toHaveValue('0');
 });
 
-test('43.11 · F3-expense · chargeOwnerWhenVacant Switch is ENABLED (vacant-owner billing shipped; no longer "coming soon")', async ({ page }) => {
+test('43.11 · F3-expense · chargeOwnerWhenVacant Switch is ENABLED (vacant-owner billing shipped; no longer "coming soon")', async ({
+  page
+}) => {
   test.setTimeout(120_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -754,7 +982,9 @@ test('43.11 · F3-expense · chargeOwnerWhenVacant Switch is ENABLED (vacant-own
   ).toHaveCount(0);
 });
 
-test('43.12 · edit existing expense round-trips fields; toggling trackOwnerExpense off resets ownerAmount=0 server-side', async ({ page }) => {
+test('43.12 · edit existing expense round-trips fields; toggling trackOwnerExpense off resets ownerAmount=0 server-side', async ({
+  page
+}) => {
   test.setTimeout(180_000);
   const apiCtx = await request.newContext();
   const seed = await ensureSeedRichBuilding(apiCtx);
@@ -778,13 +1008,17 @@ test('43.12 · edit existing expense round-trips fields; toggling trackOwnerExpe
         ownerAmount: 42,
         startTerm: (() => {
           const d = new Date();
-          return Number(`${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}0100`);
+          return Number(
+            `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}0100`
+          );
         })()
       }
     }
   );
   expect([200, 201]).toContain(created.status());
-  const seedBody = (await created.json()) as { expenses: Array<{ _id: string; name: string }> };
+  const seedBody = (await created.json()) as {
+    expenses: Array<{ _id: string; name: string }>;
+  };
   const expenseId = seedBody.expenses.find((e) => e.name === name)?._id;
   expect(expenseId).toBeTruthy();
 
@@ -792,28 +1026,51 @@ test('43.12 · edit existing expense round-trips fields; toggling trackOwnerExpe
   try {
     await signIn(page);
     await gotoExpensesTab(page, seed.realmName, seed.buildingId);
-    const row = page.locator('tr', { has: page.locator(`td:text-is("${name}")`) });
+    const row = page.locator('tr', {
+      has: page.locator(`td:text-is("${name}")`)
+    });
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.locator('button').first().click();
-    await expect(page.locator('[role=dialog]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[role=dialog]')).toBeVisible({
+      timeout: 10_000
+    });
 
     await expect(page.locator('[role=dialog] input#name')).toHaveValue(name);
     await expect(page.locator('[role=dialog] input#amount')).toHaveValue('70');
-    await expect(page.locator('[role=dialog] input#ownerAmount')).toHaveValue('42');
+    await expect(page.locator('[role=dialog] input#ownerAmount')).toHaveValue(
+      '42'
+    );
 
     await page.locator('[role=dialog] #trackOwnerExpense').click();
-    await expect(page.locator('[role=dialog] #ownerAmount')).toHaveCount(0, { timeout: 3_000 });
+    await expect(page.locator('[role=dialog] #ownerAmount')).toHaveCount(0, {
+      timeout: 3_000
+    });
 
     const patchPromise = page.waitForResponse(
-      (r) => r.url().includes(`/api/v2/buildings/${seed.buildingId}/expenses/${expenseId}`) && r.request().method() === 'PATCH'
+      (r) =>
+        r
+          .url()
+          .includes(
+            `/api/v2/buildings/${seed.buildingId}/expenses/${expenseId}`
+          ) && r.request().method() === 'PATCH'
     );
     await clickSave(page);
     expect((await patchPromise).status()).toBe(200);
     await waitDialogClosed(page);
 
-    const after = await apiCtx.get(`${GATEWAY}/api/v2/buildings/${seed.buildingId}`, { headers });
+    const after = await apiCtx.get(
+      `${GATEWAY}/api/v2/buildings/${seed.buildingId}`,
+      { headers }
+    );
     expect(after.status()).toBe(200);
-    const body = (await after.json()) as { expenses?: Array<{ _id: string; name: string; ownerAmount?: number; trackOwnerExpense?: boolean }> };
+    const body = (await after.json()) as {
+      expenses?: Array<{
+        _id: string;
+        name: string;
+        ownerAmount?: number;
+        trackOwnerExpense?: boolean;
+      }>;
+    };
     const persisted = (body.expenses || []).find((e) => e._id === expenseId);
     expect(persisted).toBeTruthy();
     expect(persisted!.trackOwnerExpense).toBe(false);
