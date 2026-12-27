@@ -174,7 +174,7 @@ function makeDeps({ parseDelayMs = 0, parseResult } = {}) {
     ],
     downloadFile: async () => {
       events.push('download');
-      return { buffer: Buffer.from('x'), fileName: 'bill.pdf' };
+      return { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'bill.pdf' };
     },
     parseBill: async () => {
       events.push('parse:start');

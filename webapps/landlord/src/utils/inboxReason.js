@@ -24,11 +24,38 @@ export function missingPartsOf(item) {
     : [];
 }
 
+/**
+ * CARD C1, C2: the title of a refused bill's card by its code; any other code, or none (a row
+ * stored before the code, a code this screen does not know), keeps «Unreadable».
+ */
+export function refusalTitle(item, t) {
+  switch (item?.readReason) {
+    case 'notSupported':
+      return t('Unsupported provider');
+    case 'interrupted':
+      return t('Reading interrupted');
+    default:
+      return t('Unreadable');
+  }
+}
 /** The bell's sentence for a refused bill's code; null when the row carries none. */
 export function refusalText(item, t) {
   switch (item?.readReason) {
-    case 'notSupported':
-      return t('The provider is not supported yet. Record the bill manually in the expense.');
+    case 'notSupported': {
+      // CARD C1: named when the scanner kept a provider the app writes the name of
+      const name = providerLabel(item.parsed?.provider);
+      return typeof name === 'string' && name
+        ? t('The provider {{provider}} is not supported yet. Record the bill manually in the expense.', {
+            provider: name
+          })
+        : t('The provider is not supported yet. Record the bill manually in the expense.');
+    }
+    case 'otherProvider':
+      return t(
+        'Not a ΔΕΗ, ΕΥΔΑΠ or NOVA bill, which the app reads. If it is a bill of another provider, record it manually in the expense.'
+      );
+    case 'noText':
+      return t('No text was read in the photo. Send the bill as a PDF file or a clearer photo.');
     case 'notRecognised':
       return t(
         'Not recognised as a ΔΕΗ, ΕΥΔΑΠ or NOVA bill. If it is a bill, send it as a PDF file or a clearer photo.'

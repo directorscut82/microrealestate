@@ -35,7 +35,7 @@ import {
 import { Fragment, useCallback, useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
-import { missingPartsOf, refusalText } from '../utils/inboxReason';
+import { missingPartsOf, refusalText, refusalTitle } from '../utils/inboxReason';
 import BillReadFields from './buildings/BillReadFields';
 import { bellMonthOf, cardState } from '../utils/monthBills';
 import {
@@ -746,8 +746,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     return (
       <div className="p-4 space-y-2 border-b last:border-b-0">
         <div className="flex items-baseline gap-2">
-          <span className="text-sm font-medium text-muted-foreground">
-            {t('Unreadable')}
+          <span className="text-sm font-medium text-muted-foreground" data-cy="inboxRefusalTitle">
+            {refusalTitle(item, t)}
           </span>
           <span className="text-[11px] border rounded px-1.5 text-muted-foreground">
             Telegram

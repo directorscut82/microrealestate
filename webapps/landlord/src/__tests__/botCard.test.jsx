@@ -201,7 +201,7 @@ describe('C — a card with nothing read: the reason the chat was told, «Από
       sourceFileName: 'TB-letter.pdf'
     });
     expect(textOf('[data-cy="inboxRefusal"]')).toEqual([sentence]);
-    expect(text()).toContain('Μη αναγνώσιμο');
+    expect(text()).toContain(readReason === 'notSupported' ? 'Μη υποστηριζόμενος πάροχος' : 'Μη αναγνώσιμο');
     expect(text()).not.toMatch(/Στείλτε καθαρότερη λήψη|totalAmount/);
     expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toEqual(['Απόρριψη']);
   });

@@ -149,14 +149,21 @@ export default function BillReadFields({
 
           <dt className="text-muted-foreground">{t('Supply number')}</dt>
           <dd className="min-w-0 whitespace-nowrap font-mono text-xs tabular-nums">
-            {parsed.billingId}
+            {/* CARD C5: a part not read shows «—», as «Ποσό» does */}
+            {String(parsed.billingId ?? '').trim() ? parsed.billingId : '—'}
           </dd>
 
           <dt className="text-muted-foreground">{t('Period')}</dt>
           <dd className="min-w-0 whitespace-nowrap tabular-nums">
-            {parsed.periodStart ? moment(parsed.periodStart).format('L') : '—'}
-            {' – '}
-            {parsed.periodEnd ? moment(parsed.periodEnd).format('L') : '—'}
+            {!parsed.periodStart && !parsed.periodEnd ? (
+              '—'
+            ) : (
+              <>
+                {parsed.periodStart ? moment(parsed.periodStart).format('L') : '—'}
+                {' – '}
+                {parsed.periodEnd ? moment(parsed.periodEnd).format('L') : '—'}
+              </>
+            )}
           </dd>
 
           {/* Issue date was simply absent from this card, though the parser

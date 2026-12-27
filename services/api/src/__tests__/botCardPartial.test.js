@@ -223,6 +223,11 @@ const FULL = {
 // the bell's sentence of a code (InboxBell: these keys), as the Greek landlord reads it
 const BELL = {
   notSupported: EL['The provider is not supported yet. Record the bill manually in the expense.'],
+  notSupportedNamed: (provider) =>
+    EL['The provider {{provider}} is not supported yet. Record the bill manually in the expense.'].replace('{{provider}}', provider),
+  otherProvider:
+    EL['Not a ΔΕΗ, ΕΥΔΑΠ or NOVA bill, which the app reads. If it is a bill of another provider, record it manually in the expense.'],
+  noText: EL['No text was read in the photo. Send the bill as a PDF file or a clearer photo.'],
   notRecognised:
     EL['Not recognised as a ΔΕΗ, ΕΥΔΑΠ or NOVA bill. If it is a bill, send it as a PDF file or a clearer photo.'],
   partialNotCompletable: (provider) =>
@@ -341,12 +346,29 @@ describe('A — a ΔΕΗ bill read in part keeps what was read', () => {
 });
 
 describe('C — one reason, the same in the chat and in the bell', () => {
-  it('gas (the parser names a provider the app does not read)', async () => {
+  it('gas (the parser names a provider the app does not read): named as the app writes it (CARD C1)', async () => {
     const { row, chat } = await send({
       parseResult: { success: false, error: 'Ο πάροχος ΕΠΑ δεν υποστηρίζεται ακόμα', rawText: BILL_TEXT, detectedProvider: 'epa', partial: {} },
       photo: true
     });
     expect(row.readReason).toBe('notSupported');
+    expect(row.parsed).toEqual({ provider: 'epa' });
+    expect(chat).toBe(
+      'Ελήφθη, αλλά ο πάροχος ΕΠΑ δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.'
+    );
+    expect(BELL.notSupportedNamed('ΕΠΑ')).toBe(
+      'Ο πάροχος ΕΠΑ δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.'
+    );
+    expect(chat).toBe(chatOf(BELL.notSupportedNamed('ΕΠΑ')));
+  });
+
+  it('an unsupported provider whose name is not known: today\'s two sentences (CARD C1)', async () => {
+    const { row, chat } = await send({
+      parseResult: { success: false, error: 'Μη υποστηριζόμενος πάροχος', rawText: BILL_TEXT, partial: {} },
+      photo: true
+    });
+    expect(row.readReason).toBe('notSupported');
+    expect(row.parsed).toEqual({});
     expect(chat).toBe(
       'Ελήφθη, αλλά ο πάροχος δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.'
     );
@@ -354,6 +376,21 @@ describe('C — one reason, the same in the chat and in the bell', () => {
       'Ο πάροχος δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.'
     );
     expect(chat).toBe(chatOf(BELL.notSupported));
+  });
+
+  it('CARD C3, C4, C6: a PDF\'s own text of no provider read, a photo with no text, a file that is neither', async () => {
+    const pdf = await send({
+      parseResult: { success: false, error: 'Δεν αναγνωρίστηκε ο πάροχος', rawText: BILL_TEXT.replace(/ΔΕΗ/g, 'ΔΕΥΑ'), textSource: 'pdf-text', partial: {} }
+    });
+    expect(pdf.row.readReason).toBe('otherProvider');
+    expect(pdf.chat).toBe(chatOf(BELL.otherProvider));
+    const blank = await send({ parseResult: { success: false, error: 'Δεν αναγνωρίστηκε ο πάροχος', rawText: '', textSource: 'image-ocr', partial: {} }, photo: true });
+    expect(blank.row.readReason).toBe('noText');
+    expect(blank.chat).toBe(chatOf(BELL.noText) + PHOTO);
+    // note.txt: the default download is the letter «x», neither a PDF nor a picture; the reader throws
+    const note = await send({ parseResult: { then: (_, fail) => fail(new Error('Input buffer contains unsupported image format')) } });
+    expect(note.row.readReason).toBe('notRecognised');
+    expect(note.chat).toBe(chatOf(BELL.notRecognised));
   });
 
   it('nothing recognised (a letter): never «a better photo will not help», never «record the bill»', async () => {

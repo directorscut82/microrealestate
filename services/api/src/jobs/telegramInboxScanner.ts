@@ -1116,22 +1116,30 @@ export function _parserWarningMessage(
  * (InboxBell, through its locale keys) both turn into a sentence, so the two cannot give
  * opposite advice. Read from what crosses the boundary of the parser: its provider, its error
  * text (the coverage refusal is a sentence, billparser/index.ts) and its `partial`.
- *  - notSupported: a provider the app does not read (gas): a better file will not help;
+ *  - notSupported: a provider the app does not read (gas): a better file will not help; its
+ *    code kept when the app writes its name (CARD C1);
  *  - partial: the text of a ΔΕΗ BILL (it prints its consumption period: a payment receipt
  *    never does) with only amount / period / supply unread, and the supply read or else the
  *    amount and the period: what was read is shown, and the landlord records it from the
  *    building (ΔΕΗ only — a ΕΥΔΑΠ / NOVA partial holds only what is OWED, a previous balance
  *    included);
  *  - partialNotCompletable: a ΕΥΔΑΠ / NOVA bill read in part;
- *  - notRecognised: anything else (a letter, a receipt, a blurred photo).
+ *  - otherProvider: a PDF's own text, 300 characters or more, of no provider read (CARD C3);
+ *  - noText: a picture in which not one letter or digit was read (CARD C4);
+ *  - notRecognised: anything else (a letter, a receipt, a blurred photo, a file that is neither
+ *    a PDF nor a picture: CARD C6).
+ * (The start-up sweep stores a fifth code of its own, 'interrupted': CARD C2.)
  */
 export type BillRefusal =
-  | { reason: 'notSupported' | 'notRecognised' }
+  | { reason: 'notSupported'; provider?: string }
+  | { reason: 'notRecognised' | 'otherProvider' | 'noText' }
   | { reason: 'partialNotCompletable'; provider: 'eydap' | 'nova' }
   | { reason: 'partial'; missing: string[] };
 
 // the parts a partly read bill may lack, in the order they are named
 const COMPLETABLE = ['billingId', 'totalAmount', 'period'];
+// CARD C1: the unsupported providers the app writes the name of (as PROVIDER_LABEL in the bell)
+const NOT_SUPPORTED_NAME: Record<string, string> = { epa: 'ΕΠΑ' };
 
 export function _refusalOf(parseResult: any): BillRefusal {
   const provider = parseResult?.detectedProvider;
@@ -1139,7 +1147,26 @@ export function _refusalOf(parseResult: any): BillRefusal {
     provider === 'epa' ||
     /δεν υποστηρίζεται|Μη υποστηριζόμενος/i.test(String(parseResult?.error || ''))
   ) {
-    return { reason: 'notSupported' };
+    // CARD C1: named only by a name the app writes (an own-property look: «constructor» is none)
+    return Object.prototype.hasOwnProperty.call(NOT_SUPPORTED_NAME, provider)
+      ? { reason: 'notSupported', provider }
+      : { reason: 'notSupported' };
+  }
+  // CARD C4: a picture in which the reader found not one letter or digit
+  if (
+    parseResult?.textSource === 'image-ocr' &&
+    !/[\p{L}\p{N}]/u.test(String(parseResult?.rawText ?? ''))
+  ) {
+    return { reason: 'noText' };
+  }
+  // CARD C3: a PDF's own text, a whole document's worth, of no provider the app reads: a
+  // better file will not help (a scanned PDF is OCR'd like a photo: «send it as a PDF» stays)
+  if (
+    parseResult?.textSource === 'pdf-text' &&
+    looksLikeFullBillText(parseResult?.rawText) &&
+    !['deh', 'eydap', 'nova'].includes(provider)
+  ) {
+    return { reason: 'otherProvider' };
   }
   const p = parseResult?.partial;
   if (!p || !looksLikeFullBillText(parseResult?.rawText)) return { reason: 'notRecognised' };
@@ -1214,6 +1241,30 @@ const NOT_SUPPORTED =
   'Ελήφθη, αλλά ο πάροχος δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.';
 const NOT_RECOGNISED =
   'Ελήφθη, αλλά δεν αναγνωρίστηκε ως λογαριασμός ΔΕΗ, ΕΥΔΑΠ ή NOVA. Αν είναι λογαριασμός, στείλτε τον ως αρχείο PDF ή καθαρότερη φωτογραφία.';
+// CARD: the owner's words (26/12/2026, W3), letter for letter
+const OTHER_PROVIDER =
+  'Ελήφθη, αλλά δεν είναι λογαριασμός ΔΕΗ, ΕΥΔΑΠ ή NOVA, τους οποίους διαβάζει η εφαρμογή. Αν είναι λογαριασμός άλλου παρόχου, καταχωρήστε τον χειροκίνητα στη δαπάνη.';
+const NO_TEXT =
+  'Ελήφθη, αλλά δεν διαβάστηκε κανένα κείμενο στη φωτογραφία. Στείλτε τον λογαριασμό ως αρχείο PDF ή μια καθαρότερη φωτογραφία.';
+
+/** A PDF or a picture, by its first bytes (CARD C6): only those can be a bill the reader failed on. */
+function _isPdfOrPicture(buffer: Buffer | undefined): boolean {
+  const b = buffer && buffer.length ? buffer : Buffer.alloc(0);
+  const at = (offset: number, sig: string) =>
+    b.length >= offset + sig.length && b.subarray(offset, offset + sig.length).toString('latin1') === sig;
+  return (
+    at(0, '%PDF') ||
+    at(0, '\xff\xd8\xff') || // JPEG
+    at(0, '\x89PNG') ||
+    at(0, 'GIF8') ||
+    (at(0, 'RIFF') && at(8, 'WEBP')) ||
+    at(0, 'II*\x00') || // TIFF
+    at(0, 'MM\x00*') ||
+    // ISO media is a picture only by a still-picture brand: a video or a sound shares `ftyp`
+    (at(4, 'ftyp') &&
+      ['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'avif', 'avis'].some((brand) => at(8, brand)))
+  );
+}
 
 /** The sentence of the chat for a refused bill: the bell says the same reason (BOTCARD C). */
 export function _refusalChatText(
@@ -1224,7 +1275,14 @@ export function _refusalChatText(
   const forPhoto = (text: string) => (photo ? text + PHOTO_HINT : text);
   switch (refusal.reason) {
     case 'notSupported':
-      return NOT_SUPPORTED;
+      return refusal.provider &&
+        Object.prototype.hasOwnProperty.call(NOT_SUPPORTED_NAME, refusal.provider)
+        ? `Ελήφθη, αλλά ο πάροχος ${NOT_SUPPORTED_NAME[refusal.provider]} δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.`
+        : NOT_SUPPORTED;
+    case 'otherProvider':
+      return OTHER_PROVIDER;
+    case 'noText':
+      return forPhoto(NO_TEXT);
     case 'partialNotCompletable':
       return forPhoto(
         `Ελήφθη ο λογαριασμός ${PROVIDER_NAME[refusal.provider]}, αλλά διαβάστηκε μόνο εν μέρει. Στείλτε τον ως αρχείο PDF ή καθαρότερη φωτογραφία, ή καταχωρήστε τον χειροκίνητα στη δαπάνη.`
@@ -2415,6 +2473,10 @@ async function _parseAndFinish(
         }
       } else if (refusal.reason === 'partialNotCompletable') {
         parsed = { provider: refusal.provider };
+      } else if (refusal.reason === 'notSupported' && refusal.provider) {
+        // CARD C1: the provider's code, to name it in the bell; nothing it read (no reader
+        // of that provider stands behind a figure)
+        parsed = { provider: refusal.provider };
       }
     }
     const expenseId = (suggestedMatch as any)?.expenseId;
@@ -2491,6 +2553,8 @@ async function _parseAndFinish(
       `telegram-inbox: reading item ${itemId} failed (${err?.constructor?.name ?? typeof err})`
     );
     parseError = `Η ανάλυση απέτυχε απρόσμενα. ${_manualFallback('bill')}`;
+    // CARD C6: a file that is neither a PDF nor a picture is no bill the reader failed on
+    if (!_isPdfOrPicture(file.buffer)) refusal = { reason: 'notRecognised' };
   }
 
   // Archive the source bytes to B2 at ingest (best-effort — a failure returns
@@ -2737,6 +2801,8 @@ export async function sweepStalledProcessing(
         $set: {
           status: 'pending',
           parseError: `Η ανάγνωση διακόπηκε (επανεκκίνηση υπηρεσίας). ${_manualFallback(item.kind)}`,
+          // CARD C2: the bell's title knows the case by this code, never by the sentence
+          readReason: 'interrupted',
           updatedDate: new Date()
         }
       }

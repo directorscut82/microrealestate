@@ -1038,7 +1038,14 @@ export namespace CollectionTypes {
     };
     parseError?: string;
     /** BOTCARD C: why a refused bill was refused; absent on a full read and on older rows. */
-    readReason?: 'notSupported' | 'notRecognised' | 'partial' | 'partialNotCompletable';
+    readReason?:
+      | 'notSupported'
+      | 'notRecognised'
+      | 'partial'
+      | 'partialNotCompletable'
+      | 'otherProvider'
+      | 'noText'
+      | 'interrupted';
     suggestedMatch?: {
       // All optional: an `ambiguous` suggestion names no target at all, and a
       // meter-only hit has expenseId '' with no expenseName.
