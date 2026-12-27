@@ -434,6 +434,19 @@ describe('PHOTO-1: once a worker was ready, the main thread never reads (F2, F3,
     expect(await failure(ocr.ocrImage(pics.small))).toEqual(
       failedShape('stopped')
     );
+    // every failure leaves its own lines, the second as the first (S3 b)
+    const stopped = expect.stringMatching(
+      /stopped during a reading.*given to a new worker/
+    );
+    const failedLine = expect.stringMatching(
+      /stopped during a reading.*the reading failed/
+    );
+    expect(billReaderWarnings()).toEqual([
+      stopped,
+      failedLine,
+      stopped,
+      failedLine
+    ]);
     configureReaderForTest({ fresh: false });
     expect(await ocr.ocrImage(pics.small)).toBe(
       await ocr.readersHere.ocrImage(pics.small)
@@ -487,7 +500,9 @@ describe('PHOTO-1: once a worker was ready, the main thread never reads (F2, F3,
       after.inline - before.inline,
       after.failed - before.failed
     ]).toEqual([0, 2]);
+    // each failed reading logged, not once per process (S3 b)
     expect(billReaderWarnings()).toEqual([
+      expect.stringMatching(/did not answer.*the reading failed/),
       expect.stringMatching(/did not answer.*the reading failed/)
     ]);
     configureReaderForTest({ fresh: false });
@@ -715,19 +730,46 @@ describe('PHOTO-1: the worker ends with the process', () => {
        const text = await ocrImage(fs.readFileSync(${JSON.stringify(pic)}));
        console.log('TEXT ' + JSON.stringify(text));`
     );
-    const tsx = createRequire(import.meta.url).resolve('tsx/cli');
-    const child = spawn(process.execPath, [tsx, script], {
-      cwd: API_DIR,
-      env: { ...process.env, LOGGER_LEVEL: 'info' }
-    });
+    // tsx's own hooks loaded into ONE process: its CLI would start the script in a second
+    // process, which a kill of the first leaves running (and holding this run open).
+    const require = createRequire(import.meta.url);
+    const child = spawn(
+      process.execPath,
+      [
+        '--require',
+        require.resolve('tsx/preflight'),
+        '--import',
+        pathToFileURL(require.resolve('tsx')).href,
+        script
+      ],
+      {
+        cwd: API_DIR,
+        env: { ...process.env, LOGGER_LEVEL: 'info' }
+      }
+    );
     let out = '';
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (out += d));
+    // Two limits: the answer within 150 s (a first reading loads the models), then the end
+    // within 10 s of it. A process held open by its idle worker fails here in seconds, not
+    // at the run's own limit (S3 a).
+    let ended;
     const code = await new Promise((resolve) => {
-      const limit = setTimeout(() => {
+      let limit = setTimeout(() => {
         child.kill('SIGKILL');
-        resolve('still running after 150 s');
+        resolve('no answer after 150 s');
       }, 150000);
+      const onData = (d) => {
+        out += d;
+        if (!ended && /TEXT /.test(out)) {
+          ended = true;
+          clearTimeout(limit);
+          limit = setTimeout(() => {
+            child.kill('SIGKILL');
+            resolve('still running 10 s after its answer');
+          }, 10000);
+        }
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
       child.on('exit', (c) => {
         clearTimeout(limit);
         resolve(c);

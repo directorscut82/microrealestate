@@ -84,13 +84,6 @@ let seq = 0;
 const counts = { inWorker: 0, inline: 0, starts: 0, retried: 0, failed: 0 };
 const exitOf = new WeakMap<Worker, Promise<void>>();
 const stoppedOnPurpose = new WeakSet<Worker>();
-const logged = new Set<string>();
-
-function logOnce(cause: string, text: string) {
-  if (logged.has(cause)) return;
-  logged.add(cause);
-  logger.warn(`bill reader: ${text}`);
-}
 
 /**
  * Do one reading in the worker (or, when the first worker could not start, in place with
@@ -138,10 +131,10 @@ async function readOne<T>(
     const answer = await ask(worker, op, args);
     if ('lost' in answer) {
       if (answer.lost === 'stopped' && attempt === 1) {
+        // Each one logged: they are rare, and a second one weeks later must leave its line.
         if (!answer.onPurpose) {
-          logOnce(
-            'stopped',
-            `${answer.text}; the reading is given to a new worker`
+          logger.warn(
+            `bill reader: ${answer.text}; the reading is given to a new worker`
           );
         }
         counts.retried++;
@@ -160,7 +153,7 @@ async function readOne<T>(
 // into its own Greek (the window «Μη αναγνώσιμο», the bot's «Η ανάλυση απέτυχε απρόσμενα»).
 function failed(cause: string, text: string): Error {
   counts.failed++;
-  logOnce(`failed-${cause}`, `${text}; the reading failed`);
+  logger.warn(`bill reader: ${text}; the reading failed (${cause})`);
   return new Error(`OCR reading failed: ${text}`);
 }
 
@@ -353,7 +346,7 @@ export function readerStatus() {
 
 /**
  * For the tests: the next worker's file and limits (none: the reader's own), and unless
- * `fresh: false` the process taken as new (no worker ready yet, not in place, logs anew).
+ * `fresh: false` the process taken as new (no worker ready yet, not in place).
  */
 export function configureReaderForTest(
   o: {
@@ -372,7 +365,6 @@ export function configureReaderForTest(
     // A worker still alive is this «process»'s ready worker; none: nothing was ready yet.
     everReady = current !== null;
     inPlace = false;
-    logged.clear();
   }
 }
 
