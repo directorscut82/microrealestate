@@ -14,6 +14,7 @@ export default function ShortcutButton({
   onClick,
   disabled,
   className,
+  labelClassName,
   dataCy,
   ...rest
 }) {
@@ -39,7 +40,7 @@ export default function ShortcutButton({
       {Icon ? (
         <Icon className="size-[18px] text-ink-muted shrink-0 group-hover:text-sea transition-colors duration-base ease-out-quart" />
       ) : null}
-      <span className="line-clamp-2 px-1">{label}</span>
+      <span className={cn('line-clamp-2 px-1', labelClassName)}>{label}</span>
     </button>
   );
 }
