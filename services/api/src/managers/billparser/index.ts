@@ -473,7 +473,7 @@ export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
       // → water_common split by χιλιοστά; an apartment → water_private on that
       // unit alone). A parser that guessed would file a whole building's water on
       // one flat, or split one flat's water across the building.
-      const parsed = parseEydapBill(text);
+      const parsed = parseEydapBill(text, textSource);
       return { ...parsed, rawText: text, textSource, detectedProvider: 'eydap' };
     }
     case 'nova': {

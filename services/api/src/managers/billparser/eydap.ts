@@ -449,7 +449,11 @@ function integerLines(lines: string[]): number[] {
     .map((l) => parseInt(l, 10));
 }
 
-export function parseEydapBill(text: string): BillParseResult {
+/** `source`: where the text came from (index.ts parseBillPdf's `textSource`); AMOUNT-1 reads it. */
+export function parseEydapBill(
+  text: string,
+  source?: BillParseResult['textSource']
+): BillParseResult {
   if (!text) {
     return {
       success: false,
@@ -546,7 +550,7 @@ export function parseEydapBill(text: string): BillParseResult {
   // «ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :» has no space before the bracket on the real bill.
   const payable = amountAfterLabel(lines, /ΠΛΗΡΩΤΕΟ\s*\(?ΕΥΡ[ΩО]?\)?\s*:?|ΠΛΗΡΩΤΕΟ/i);
   const subtotal = amountAfterLabel(lines, /ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i);
-  const totalAmount = payable ?? subtotal;
+  let totalAmount = payable ?? subtotal;
   if (totalAmount === null || !(totalAmount > 0)) missing.push('totalAmount');
 
   // The current-period breakdown. Each is optional — a bill may legitimately omit
@@ -777,6 +781,8 @@ export function parseEydapBill(text: string): BillParseResult {
   const documentNumberRaw = text.match(DOCUMENT_NUMBER)?.[1] || null;
 
   // The scannable payment string, accepted only if it corroborates.
+  const amountAgrees = (cents: number) =>
+    totalAmount === null || Math.abs(cents / 100 - totalAmount) <= 0.01;
   const paymentString = (() => {
     for (const raw of lines) {
       const m = raw.match(PAYMENT_STRING);
@@ -789,8 +795,7 @@ export function parseEydapBill(text: string): BillParseResult {
       const docOk = documentNumberRaw
         ? normalizeBillingId(documentNumberRaw).startsWith(docPart)
         : true;
-      const amountOk =
-        totalAmount === null || Math.abs(cents / 100 - totalAmount) <= 0.01;
+      const amountOk = amountAgrees(cents);
       const dueOk =
         !dueDate ||
         dueYmd ===
@@ -805,6 +810,20 @@ export function parseEydapBill(text: string): BillParseResult {
     }
     return null;
   })();
+  // AMOUNT-1: the amount printed again in the string's cents. When strings were read and none
+  // agrees, the label took another row's figure (a tilted, curled or side-on photo): the amount
+  // is NOT READ, whatever the string's other parts say, and the bill is read only in part.
+  // Only on text the recogniser read: a PDF's own text layer is the document's own figures, and
+  // there a page holding nothing but a string sits apart from the page that prints the amount.
+  const recognised = source === 'image-ocr' || source === 'pdf-ocr';
+  const stringCents = lines
+    .map((l) => l.match(PAYMENT_STRING)?.[1])
+    .filter((v): v is string => !!v)
+    .map((v) => parseInt(v.slice(16, 25), 10));
+  if (recognised && totalAmount !== null && stringCents.length && !stringCents.some(amountAgrees)) {
+    totalAmount = null;
+    missing.push('totalAmount');
+  }
   const mark = text.match(MARK)?.[1] || null;
   const tariff = text.match(TARIFF)?.[1] || null;
   const recipient = parseRecipient(lines);
