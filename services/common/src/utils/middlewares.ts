@@ -38,11 +38,24 @@ interface AsyncRequestHandler {
     req: Express.Request,
     res: Express.Response,
     next: Express.NextFunction
-  ): Promise<void | never | Express.Response>;
+  ): Promise<void | never | Express.Response> | void | Express.Response;
 }
 
 export function asyncWrapper(cb: AsyncRequestHandler): Express.Handler {
-  return (req, res, next) => cb(req, res, next).catch(next);
+  return (req, res, next) => {
+    let result: unknown;
+    try {
+      result = cb(req, res, next);
+    } catch (error) {
+      // what express's own router does with a handler that throws
+      return next(error);
+    }
+    // A handler that is not async returns nothing (or the response): calling `.catch` on
+    // it threw AFTER the answer had gone, and the error handler then tried to answer again.
+    if (typeof (result as Promise<unknown> | undefined)?.catch === 'function') {
+      return (result as Promise<unknown>).catch(next);
+    }
+  };
 }
 
 export function errorHandler(
