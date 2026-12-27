@@ -829,13 +829,17 @@ export async function openBuildingMonth(
   month: MonthRef
 ): Promise<void> {
   await page.goto(`el/${enc(realmName)}/buildings/${buildingId}`);
-  await page.locator('[data-cy=expensesTab]').click();
+  // The listener is set BEFORE the tab is opened: the tab asks for its default month (the
+  // current one) by itself, and a press on a month that is already chosen asks for nothing.
+  // Set after the tab's click, the listener lost that answer now and then and waited a minute
+  // for one that never came (spec 107 on the NAS, 27/12/2026).
   const answered = page.waitForResponse(
     (r) =>
       r.url().includes(`/expense-breakdown?term=${month.term}`) &&
       r.request().method() === 'GET',
     { timeout: 60_000 }
   );
+  await page.locator('[data-cy=expensesTab]').click();
   await page.locator(`[data-cy="expenseMonth-${month.term}"]`).click();
   expect((await answered).status(), '«Χρεώσεις» of the month').toBe(200);
 }
