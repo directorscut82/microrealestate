@@ -1088,6 +1088,8 @@ export namespace CollectionTypes {
     ackChatId?: string;
     telegramMessageId?: number;
     telegramFileId?: string;
+    /** REREAD: times the start-up sweep began reading this bill again after a restart (once). */
+    readAttempts?: number;
     irisCodeBase64?: string;
     /** BOTCARD F: which box the card draws the payment code in. */
     paymentCodeKind?: 'qr' | 'barcode';

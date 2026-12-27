@@ -384,6 +384,10 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
   ackChatId: String,
   telegramMessageId: Number,
   telegramFileId: String,
+  // (REREAD) how many times the start-up sweep began reading this bill again after a restart
+  // cut its reading: stored before the reading again, and it is done ONCE (api
+  // telegramInboxScanner.ts `_rereadAtStartup`). Absent: never.
+  readAttempts: Number,
   irisCodeBase64: String,
   // BOTCARD F: 'qr' (IRIS) | 'barcode' (ΕΥΔΑΠ, NOVA) — which box the card draws the picture in
   paymentCodeKind: String,

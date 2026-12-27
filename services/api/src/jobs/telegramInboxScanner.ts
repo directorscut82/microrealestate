@@ -2687,19 +2687,11 @@ export async function runInboxPollOnce(
  * τώρα…» forever, which reads as progress rather than as failure — the
  * absent-representation shape, where the landlord waits instead of acting.
  *
- * This does NOT retry the parse — and the reason is a design choice, not a platform limit.
- * An earlier version of this comment claimed the file «is not re-fetchable because Telegram's
- * links expire». That is wrong and worth correcting, because it would stop the next reader
- * from implementing the better behaviour: `file_path` expires after about an hour, but
- * `file_id` does not, and the row stores `telegramFileId` — so getFile can mint a fresh link
- * and the parse COULD be retried from here.
- *
- * Not doing it yet, deliberately: a retry inside the sweep needs the realm's bot token and
- * the download path, which makes the sweep a second ingest lane with its own failure modes,
- * and the visible fallback below is already correct rather than merely acceptable. The row
- * becomes 'pending' with an explicit reason — exactly how a parse FAILURE already behaves —
- * so the landlord can enter the bill by hand or re-send it. Worth revisiting if stalls turn
- * out to be common; the data needed is already on the row.
+ * The PERIODIC sweep does not retry the parse: a reader may still be working there. The
+ * START-UP sweep reads a bill again ONCE (REREAD, below): `file_path` expires after about an
+ * hour, but `file_id` does not, and the row stores `telegramFileId`, so getFile mints a fresh
+ * link. Everything else becomes 'pending' with an explicit reason — exactly how a parse
+ * FAILURE already behaves — so the landlord can enter the bill by hand or re-send it.
  *
  * STALE_MS is generously above the worst observed parse (a 3-page PDF at ~50s/page plus
  * download) so a slow-but-live job is never mistaken for a dead one.
@@ -2748,6 +2740,123 @@ function _manualFallback(kind: string | undefined): string {
   return 'Καταχωρήστε τον λογαριασμό χειροκίνητα ή στείλτε τον ξανά.';
 }
 
+/** (REREAD) The owner's sentence (W2, 26/12/2026): the message of a bill being read again. */
+const REREAD_TEXT = 'Η ανάγνωση διακόπηκε από επανεκκίνηση. Τη διαβάζω ξανά…';
+
+/**
+ * (REREAD) A row the start-up sweep reads again: a bill (a row older than `kind` is one, by the
+ * schema's default) holding what its job is rebuilt from, and never read again before. A
+ * counter of any other value (1, a number as text, '') is not «never»: today's sentence.
+ */
+function _rereadable(item: any): boolean {
+  return (
+    (item.kind == null || item.kind === 'bill') &&
+    typeof item.telegramFileId === 'string' &&
+    item.telegramFileId !== '' &&
+    typeof item.telegramMessageId === 'number' &&
+    !!item.ackChatId &&
+    (item.readAttempts == null || item.readAttempts === 0)
+  );
+}
+
+/** (REREAD) The job of a first reading, rebuilt from the row the tick wrote (`_handleUpdate`). */
+function _jobFromRow(
+  item: any,
+  realm: TelegramRealmConfig,
+  file: { buffer: Buffer },
+  deps: InboxScanDeps
+): ParseJob {
+  const safeName = item.sourceFileName || 'telegram-file';
+  // The tick names a photo `photo-<message id>.jpg`; the outcome's photo hint reads msg.photo.
+  const photo = safeName === `photo-${item.telegramMessageId}.jpg`;
+  return {
+    realm,
+    file,
+    msg: {
+      message_id: item.telegramMessageId,
+      chat: { id: Number(item.ackChatId) },
+      ...(photo
+        ? { photo: [{ file_id: item.telegramFileId }] }
+        : {
+            document: {
+              file_id: item.telegramFileId,
+              file_name: item.sourceFileName,
+              mime_type: item.sourceMimeType
+            }
+          })
+    },
+    safeName,
+    itemId: String(item._id),
+    ackMessageId: item.ackMessageId ?? null,
+    docClass: 'bill',
+    deps
+  };
+}
+
+/**
+ * (REREAD) Read again, at start-up, a bill whose reading the restart cut, on the SAME row: true
+ * when queued (the row stays 'processing' and ends as any reading ends), false when the caller
+ * is to give today's sentence and card.
+ *
+ * ONCE, and the stored counter is the promise of it: it is written BEFORE anything else, so a
+ * process killed after it (in the download, in the reading) leaves a row the next start does
+ * not read a third time, and a counter that could not be stored means no reading again. What
+ * cuts a reading is often the reading itself running the container out of memory: reading it
+ * again without end would restart the app in a loop.
+ */
+async function _rereadAtStartup(
+  item: any,
+  realm: TelegramRealmConfig | undefined,
+  deps: InboxScanDeps
+): Promise<boolean> {
+  // the bot switched off, its token gone, the organisation deleted
+  if (!realm) return false;
+  const itemId = String(item._id);
+  try {
+    // a compare-and-set on the counter as it was read: two sweeps never both win it
+    const res = await Collections.InboxItem.updateOne(
+      { _id: item._id, status: 'processing', readAttempts: item.readAttempts ?? null },
+      { $set: { readAttempts: 1, updatedDate: new Date() } }
+    );
+    if (!res.matchedCount) return false;
+    // the row as this sweep now holds it: if it is released below, the release matches it
+    item.readAttempts = 1;
+  } catch (err: any) {
+    logger.warn(
+      `telegram-inbox: the counter of item ${itemId} was not stored (${err?.message || err}) — not read again`
+    );
+    return false;
+  }
+  // Owned from here on, as a queued row is, so a sweep that finds it later leaves it to this
+  // reader however long the download takes; a sweep whose find came before the counter is
+  // held off by the counter its release filters on.
+  ownedItemIds.add(itemId);
+  if (item.ackMessageId) {
+    try {
+      await deps.editReply?.(realm.botToken, item.ackChatId, item.ackMessageId, REREAD_TEXT);
+    } catch (err: any) {
+      logger.warn(
+        redactTelegramToken(`telegram-inbox: could not update the ack for ${itemId}: ${err?.message || err}`, realm.botToken)
+      );
+    }
+  }
+  let file: { buffer: Buffer } | null = null;
+  try {
+    file = await deps.downloadFile(realm.botToken, item.telegramFileId);
+  } catch (err: any) {
+    logger.warn(
+      redactTelegramToken(`telegram-inbox: the file of item ${itemId} was not given again: ${err?.message || err}`, realm.botToken)
+    );
+  }
+  if (!file) {
+    ownedItemIds.delete(itemId);
+    return false;
+  }
+  logger.info(`telegram-inbox: item ${itemId} is read again after the restart`);
+  await enqueueParse(_jobFromRow(item, realm, file, deps));
+  return true;
+}
+
 export async function sweepStalledProcessing(
   now: Date = new Date(),
   // Startup passes 0: in a process that has just booted, `ownedItemIds` is empty, so any
@@ -2764,6 +2873,8 @@ export async function sweepStalledProcessing(
   hooks: {
     editReply?: InboxScanDeps['editReply'];
     botTokenFor?: (realmId: string) => Promise<string | null>;
+    // (REREAD) the reading again's deps: Telegram, the reader (the real ones when omitted)
+    deps?: Partial<InboxScanDeps>;
   } = {}
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - staleMs);
@@ -2788,15 +2899,54 @@ export async function sweepStalledProcessing(
   // overwhelmingly one realm's backlog, and each miss costs a Realm read plus an AES
   // decrypt. `null` is cached too, so a realm whose token is gone is not retried 50 times.
   const tokenCache = new Map<string, string | null>();
+  // (REREAD) At start-up ONLY — the staleMs 0 of the boot, see above: a row the periodic
+  // sweep meets may still be held by a live reader. In their order of arrival, which the
+  // find does not promise: the queue reads them one after the other.
+  const atStartup = staleMs === 0;
+  if (atStartup) {
+    const arrival = (x: any) => new Date(x.createdDate ?? x.updatedDate ?? 0).getTime() || 0;
+    stalled.sort((a, b) => arrival(a) - arrival(b));
+  }
+  let rereadDeps: InboxScanDeps | null = null;
+  let realmsOn: Promise<TelegramRealmConfig[]> | null = null;
+  let reread = 0;
   for (const item of stalled) {
+    if (atStartup && _rereadable(item)) {
+      if (!rereadDeps) {
+        rereadDeps = {
+          ..._defaultDeps(),
+          ...(hooks.editReply ? { editReply: hooks.editReply } : {}),
+          ...hooks.deps
+        };
+      }
+      // the organisations whose bot is on, as the poller reads them: one look per sweep
+      if (!realmsOn) realmsOn = rereadDeps.findTelegramRealms().catch(() => []);
+      const realm = (await realmsOn).find((r) => r.realmId === String(item.realmId));
+      if (await _rereadAtStartup(item, realm, rereadDeps)) {
+        reread++;
+        continue;
+      }
+    }
     // `status: 'processing'` in the FILTER, not just in the find. The find and this write
     // are separate round-trips, and the worker can finish in between: an unconditional
     // update then stamps «η ανάγνωση διακόπηκε» onto a row that parsed perfectly well, and
     // because the bell tests `parseError` before it renders the normal card, a correctly
     // read bill turns into an error card with no confirm button. Same predicate as
     // `_updateInboxItem`, for the same reason.
+    // (REREAD) And the counter as this sweep saw it: a row another sweep has claimed since
+    // (a second start-up sweep, or a periodic one whose find came before the claim) is
+    // being read again, and is left to that reader. Only a counter that can still be claimed
+    // (absent, null, 0) is guarded: any other value is never claimed, and a guard on it
+    // (cast by the model) could miss a row nobody reads, which would then say «reading»
+    // for ever.
     const res = await Collections.InboxItem.updateOne(
-      { _id: item._id, status: 'processing' },
+      {
+        _id: item._id,
+        status: 'processing',
+        ...(item.readAttempts == null || item.readAttempts === 0
+          ? { readAttempts: item.readAttempts ?? null }
+          : {})
+      },
       {
         $set: {
           status: 'pending',
@@ -2850,6 +3000,9 @@ export async function sweepStalledProcessing(
   }
   if (released) {
     logger.info(`telegram-inbox: released ${released} stalled item(s)`);
+  }
+  if (reread) {
+    logger.info(`telegram-inbox: ${reread} item(s) cut by the restart are read again`);
   }
   // The COUNT RELEASED, not the count considered. The two differ exactly when a row was
   // skipped or won the race, and reporting the larger number would claim work that did
