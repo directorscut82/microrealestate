@@ -83,8 +83,14 @@ beforeAll(async () => {
             // would pass with the guard deleted. Same class as the mock-factory `...real`
             // trap: the stub has to be able to say NO.
             const row = inboxDocs.find((d) =>
+              // (a field asked as null matches an absent one, as mongo does: the sweep's
+              // counter guard of REREAD)
               Object.entries(filter).every(([k, v]) =>
-                k === '_id' ? String(d._id) === String(v) : d[k] === v
+                k === '_id'
+                  ? String(d._id) === String(v)
+                  : v === null
+                    ? d[k] == null
+                    : d[k] === v
               )
             );
             if (row) Object.assign(row, update.$set);

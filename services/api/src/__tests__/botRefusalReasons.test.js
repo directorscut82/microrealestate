@@ -114,7 +114,11 @@ beforeAll(async () => {
         // honours the whole filter: the sweep's `status: 'processing'` guard can say no
         updateOne: async (filter, update) => {
           const row = INBOX.find((d) =>
-            Object.entries(filter).every(([k, v]) => (k === '_id' ? String(d._id) === String(v) : d[k] === v))
+            // (a field asked as null matches an absent one, as the database does: the sweep's
+            // counter guard of REREAD)
+            Object.entries(filter).every(([k, v]) =>
+              k === '_id' ? String(d._id) === String(v) : v === null ? d[k] == null : d[k] === v
+            )
           );
           if (row) Object.assign(row, update.$set);
           return { matchedCount: row ? 1 : 0 };
