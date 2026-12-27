@@ -49,6 +49,7 @@ import { parseE9 as _parseE9 } from '../managers/e9parser.js';
 import { classifyAgainstExisting as _classifyLease } from '../managers/pdfimportmanager.js';
 import { recognize as _recognizeVoice } from '../managers/voiceasrclient.js';
 import { createNotice as _createNotice } from './noticeHelpers.js';
+import { botIdOf, isCurrentBot, notePoll as _notePoll, pollOutcomeOf, takeOver, type PollOutcome } from '../managers/telegramstatus.js';
 import type { VoiceSession } from '../managers/voicesession.js';
 import {
   outcomeText as _outcomeText,
@@ -140,9 +141,10 @@ export interface InboxScanDeps {
   /** Realms with telegram.selected + botToken + adminChatId set (decrypted). */
   findTelegramRealms: () => Promise<TelegramRealmConfig[]>;
   /** Last consumed update_id for the realm (0 if none). */
-  getOffset: (realmId: string) => Promise<number>;
+  getOffset: (realmId: string, botId?: string | null) => Promise<number>;
   /** Persist the new last-consumed update_id. */
-  setOffset: (realmId: string, lastUpdateId: number) => Promise<void>;
+  // (ALIVE A7b) `botId`: the bot the pass polled (the number before «:» of its token)
+  setOffset: (realmId: string, lastUpdateId: number, botId?: string | null) => Promise<void>;
   /** Telegram Bot API getUpdates: a long poll of `pollSeconds`, aborted by `signal`. */
   getUpdates: (
     botToken: string,
@@ -150,6 +152,11 @@ export interface InboxScanDeps {
     pollSeconds?: number,
     signal?: AbortSignal
   ) => Promise<TgUpdate[]>;
+  /**
+   * (ALIVE) The record of one getUpdates (the bot's state in Settings and the bell). The pass
+   * does not wait for it, and nothing it does (a throw, a rejection, no answer) reaches the poll.
+   */
+  notePoll?: (realmId: string, outcome: PollOutcome, at: Date, botId?: string | null) => Promise<void>;
   /** Download a Telegram file by file_id; null when refused (too big, gone). */
   downloadFile: (
     botToken: string,
@@ -380,22 +387,45 @@ async function _findTelegramRealms(): Promise<TelegramRealmConfig[]> {
   return out;
 }
 
-async function _getOffset(realmId: string): Promise<number> {
+// (ALIVE A7b) An offset is a position in ONE bot's sequence of update ids: it carries that bot
+// (`botId`), and is only read and written for the bot the organisation has now. A document
+// from before has no bot: it is taken as the current bot's, and its first write adds it.
+async function _getOffset(realmId: string, botId?: string | null): Promise<number> {
   const doc: any = await Collections.TelegramOffset.findOne({
     realmId
   }).lean();
+  // another bot's position: this bot starts from its beginning
+  if (botId && doc?.botId !== undefined && doc.botId !== botId) return 0;
   return doc?.lastUpdateId || 0;
 }
 
 async function _setOffset(
   realmId: string,
-  lastUpdateId: number
+  lastUpdateId: number,
+  botId?: string | null
 ): Promise<void> {
-  await Collections.TelegramOffset.updateOne(
-    { realmId },
-    { $set: { lastUpdateId, updatedDate: new Date() } },
-    { upsert: true }
-  );
+  const $set = { lastUpdateId, updatedDate: new Date(), ...(botId ? { botId } : {}) };
+  if (!botId) {
+    await Collections.TelegramOffset.updateOne({ realmId }, { $set }, { upsert: true });
+    return;
+  }
+  try {
+    await Collections.TelegramOffset.updateOne(
+      { realmId, $or: [{ botId }, { botId: { $exists: false } }] },
+      { $set },
+      { upsert: true }
+    );
+  } catch (err: any) {
+    // the stored offset is another bot's (the unique realmId refused the upsert): a pass of the
+    // OLD bot, in flight when the token was changed, writes nothing; the bot of the
+    // organisation now takes the document over (a backup restored, a token changed by hand):
+    // its number, 0 and a fresh status in one write (A7c), then this bot's own position
+    if (err?.code !== 11000) throw err;
+    if (await isCurrentBot(realmId, botId)) {
+      await takeOver(realmId, botId);
+      await Collections.TelegramOffset.updateOne({ realmId, botId }, { $set });
+    }
+  }
 }
 
 async function _getUpdates(
@@ -1354,6 +1384,7 @@ export function _defaultDeps(): InboxScanDeps {
     getOffset: _getOffset,
     setOffset: _setOffset,
     getUpdates: _getUpdates,
+    notePoll: _notePoll,
     downloadFile: _downloadFile,
     parseBill: parseBillPdf,
     findRecordedCopy: _findRecordedCopy,
@@ -1665,9 +1696,18 @@ export async function scanTelegramInbox(
     if (signal?.aborted) break;
     result.realms++;
     try {
-      const last = await deps.getOffset(realm.realmId);
+      const bot = botIdOf(realm.botToken);
+      const last = await deps.getOffset(realm.realmId, bot);
       const asked = performance.now();
-      const updates = await deps.getUpdates(realm.botToken, last + 1, pollSeconds, signal);
+      let updates: TgUpdate[];
+      try {
+        updates = await deps.getUpdates(realm.botToken, last + 1, pollSeconds, signal);
+      } catch (err) {
+        // a poll ended by the loop's stop is no failure of Telegram's
+        if (!signal?.aborted) _recordPoll(deps, realm.realmId, pollOutcomeOf(err), bot);
+        throw err;
+      }
+      _recordPoll(deps, realm.realmId, { ok: true }, bot);
       if (!updates.length) {
         // An empty list sooner than T − 3 s: the server did not hold the long poll, and
         // taking that as an idle pass would ask again every 0,5 s. Judged in the loop only
@@ -1697,7 +1737,7 @@ export async function scanTelegramInbox(
       let stored = last;
       for (const u of updates) {
         if (committed > stored) {
-          await deps.setOffset(realm.realmId, committed);
+          await deps.setOffset(realm.realmId, committed, bot);
           stored = committed;
         }
         try {
@@ -1777,12 +1817,12 @@ export async function scanTelegramInbox(
         }
       }
       if (committed > stored) {
-        await deps.setOffset(realm.realmId, committed);
+        await deps.setOffset(realm.realmId, committed, bot);
       }
       // NO PROGRESS: read back what is STORED, not what was meant to be. A write that
       // resolved without saving would otherwise make every 0,5 s pass handle the same
       // updates again. (An update held on purpose for a retry is already an error.)
-      const after = await deps.getOffset(realm.realmId);
+      const after = await deps.getOffset(realm.realmId, bot);
       if (after <= last) {
         result.stalled = (result.stalled || 0) + 1;
         logger.warn(
@@ -1810,6 +1850,15 @@ export async function scanTelegramInbox(
     }
   }
   return result;
+}
+
+/** (ALIVE) Hands a poll's outcome to `notePoll` without waiting for it or hearing from it. */
+function _recordPoll(deps: InboxScanDeps, realmId: string, outcome: PollOutcome, botId: string | null): void {
+  try {
+    deps.notePoll?.(realmId, outcome, deps.now(), botId)?.catch?.(() => {});
+  } catch {
+    // a recorder that throws at once changes nothing of the poll
+  }
 }
 
 /** A 429's `retry_after` (seconds): a finite number or a text of digits; anything else 0. */

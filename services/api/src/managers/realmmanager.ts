@@ -16,6 +16,7 @@ import {
   LOCALES
 } from '../validators.js';
 import { refusal } from '../utils/refusal.js';
+import { botIdOf, resetPollStatus, vetTelegramSave } from './telegramstatus.js';
 
 // Wave-24 B8: a permissive RFC-5322-ish email regex. We don't need full
 // 822/5322 grammar — most callers send well-formed addresses; this is
@@ -296,6 +297,16 @@ export async function add(req: Req, res: Res) {
   }
 
   if (newRealm.thirdParties?.telegram?.botToken) {
+    // (ALIVE) a new organisation's token is a new token: the same two refusals as a save
+    const refused = await vetTelegramSave({
+      realmId: newRealm._id,
+      token: String(newRealm.thirdParties.telegram.botToken),
+      tokenChanged: true,
+      on: newRealm.thirdParties.telegram.selected === true,
+      switchedOn: true,
+      decrypt: Crypto.decrypt
+    });
+    if (refused) throw refusal(refused.text, refused.status);
     newRealm.thirdParties.telegram.botToken = Crypto.encrypt(
       newRealm.thirdParties.telegram.botToken
     );
@@ -621,17 +632,49 @@ export async function update(req: Req, res: Res) {
     }
   }
 
+  // (ALIVE) the token as it will be stored, in clear, and whether this save changes it or
+  // switches Telegram on: what the two refusals and the bot's recorded state depend on
+  let telegramToken = '';
+  let telegramTokenChanged = false;
+  // (ALIVE A7) a token of ANOTHER bot: the stored offset is the old bot's sequence of update ids
+  let telegramBotChanged = false;
+  const telegramWasOn = previousRealm.thirdParties?.telegram?.selected === true;
   if (req.body.thirdParties?.telegram) {
     const botTokenUpdated = !!req.body.thirdParties.telegram.botTokenUpdated;
     const previousBotToken = previousRealm.thirdParties?.telegram?.botToken;
-    if (botTokenUpdated || !previousBotToken) {
-      updatedRealm.thirdParties.telegram.botToken = req.body.thirdParties
-        .telegram.botToken
-        ? Crypto.encrypt(req.body.thirdParties.telegram.botToken)
+    let previousClear = '';
+    if (previousBotToken) {
+      try {
+        previousClear = Crypto.decrypt(previousBotToken);
+      } catch {
+        // unreadable: any token typed is a change
+      }
+    }
+    const typed = req.body.thirdParties.telegram.botToken;
+    // the dots the form shows for a stored token are not a token: the stored one is kept
+    if ((botTokenUpdated || !previousBotToken) && !(previousBotToken && typed === SECRET_PLACEHOLDER)) {
+      updatedRealm.thirdParties.telegram.botToken = typed
+        ? Crypto.encrypt(typed)
         : '';
+      telegramToken = typed ? String(typed) : '';
+      telegramTokenChanged = !!typed && telegramToken !== previousClear;
+      telegramBotChanged = telegramTokenChanged && botIdOf(telegramToken) !== botIdOf(previousClear);
     } else {
       updatedRealm.thirdParties.telegram.botToken = previousBotToken;
+      telegramToken = previousClear;
     }
+  }
+  const telegramOn = updatedRealm.thirdParties?.telegram?.selected === true;
+  if (req.body.thirdParties?.telegram) {
+    const refused = await vetTelegramSave({
+      realmId: previousRealm._id,
+      token: telegramToken,
+      tokenChanged: telegramTokenChanged,
+      on: telegramOn,
+      switchedOn: telegramOn && !telegramWasOn,
+      decrypt: Crypto.decrypt
+    });
+    if (refused) throw refusal(refused.text, refused.status);
   }
 
   // Mail readers (inbox auto-detect). Encrypt clientSecret/refreshToken when the
@@ -722,7 +765,11 @@ export async function update(req: Req, res: Res) {
   // findOne and save (optimistic concurrency control on __v). Surface that
   // as a 409 instead of leaking it as a generic 500.
   try {
-    res.json(_escapeSecrets(await previousRealm.save()));
+    const saved = await previousRealm.save();
+    if (telegramTokenChanged || (telegramOn && !telegramWasOn)) {
+      await resetPollStatus(String(previousRealm._id), { offset: telegramBotChanged, botId: botIdOf(telegramToken) });
+    }
+    res.json(_escapeSecrets(saved));
   } catch (err: any) {
     if (err && err.name === 'VersionError') {
       throw refusal(

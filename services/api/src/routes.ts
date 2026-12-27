@@ -11,6 +11,7 @@ import * as ownerManager from './managers/ownermanager.js';
 import * as propertyManager from './managers/propertymanager.js';
 import * as realmManager from './managers/realmmanager.js';
 import * as rentManager from './managers/rentmanager.js';
+import * as telegramStatus from './managers/telegramstatus.js';
 import { Middlewares, Service, ServiceError } from '@microrealestate/common';
 import express from 'express';
 import multer from 'multer';
@@ -161,6 +162,12 @@ export default function routes(): express.Router {
     Middlewares.asyncWrapper(realmManager.remove as any)
   );
   router.use('/realms', realmsRouter);
+
+  // (ALIVE) the state of the organisation's bot, for the line in Settings › Third-parties
+  router.get(
+    '/telegram/status',
+    Middlewares.asyncWrapper(telegramStatus.status as any)
+  );
 
   const dashboardRouter = express.Router();
   dashboardRouter.get(

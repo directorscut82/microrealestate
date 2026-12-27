@@ -15,7 +15,8 @@ export const QueryKeys = {
   TEMPLATES: 'templates',
   RENTS: 'rents',
   LEASES: 'leases',
-  VOICE_SAMPLES: 'voiceSamples'
+  VOICE_SAMPLES: 'voiceSamples',
+  TELEGRAM_STATUS: 'telegramStatus'
 };
 
 // Owner-debt ledger (καταβολές ιδιοκτητών). Owners are aggregated server-side
@@ -83,6 +84,12 @@ export async function updateOrganization(organization) {
     `/realms/${organization._id}`,
     organization
   );
+  return response.data;
+}
+
+// (ALIVE) the state of the selected organisation's bot: { state, lastPollAt?, since? }
+export async function fetchTelegramStatus() {
+  const response = await apiFetcher().get('/telegram/status');
   return response.data;
 }
 

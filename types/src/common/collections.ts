@@ -812,6 +812,15 @@ export namespace CollectionTypes {
     realmId: string;
     lastUpdateId: number;
     updatedDate?: Date;
+    // (ALIVE) the last successful getUpdates; a failure: what failed ('token': Telegram refused
+    // the token, 'http': another status of Telegram's, 'network': no answer of Telegram's), its
+    // status, and when this run of failures began
+    lastPollAt?: Date;
+    pollError?: 'token' | 'http' | 'network';
+    pollErrorStatus?: number;
+    pollFailingSince?: Date;
+    // (ALIVE A7b) the bot lastUpdateId counts in: the number before «:» of its token
+    botId?: string;
   };
 
   export type InboxItemSource = 'telegram' | 'upload' | 'system';
@@ -990,7 +999,9 @@ export namespace CollectionTypes {
       | 'backup-failed'
       // a confirmed bot payment whose outcome is not known; an outcome the chat could not be told
       | 'bot-payment-unknown'
-      | 'bot-payment-undeliverable';
+      | 'bot-payment-undeliverable'
+      // (ALIVE) a run of failed polls of the bot that has lasted ten minutes
+      | 'telegram-bot-down';
     message: string;
     link: string;
   };

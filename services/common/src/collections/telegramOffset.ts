@@ -10,7 +10,16 @@ const TelegramOffsetSchema =
   new mongoose.Schema<CollectionTypes.TelegramOffset>({
     realmId: { type: String, ref: Realm, required: true },
     lastUpdateId: { type: Number, required: true, default: 0 },
-    updatedDate: Date
+    updatedDate: Date,
+    // (ALIVE) the poller's record of its getUpdates (managers/telegramstatus.ts notePoll):
+    // the last success; for a failure, what failed and since when this run of failures lasts
+    lastPollAt: Date,
+    pollError: { type: String, enum: ['token', 'http', 'network'] },
+    pollErrorStatus: Number,
+    pollFailingSince: Date,
+    // (ALIVE A7b) the bot `lastUpdateId` counts in (the number before «:» of its token, never
+    // the token): absent on a document from before, added by its first write
+    botId: String
   });
 
 TelegramOffsetSchema.index({ realmId: 1 }, { unique: true });

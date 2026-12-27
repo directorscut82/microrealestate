@@ -14,6 +14,7 @@ import { greekReasonOf } from '../../utils/serverReason';
 import Link from '../Link';
 import { StoreContext } from '../../store';
 import VoiceSamplesCard from './VoiceSamplesCard';
+import TelegramBotStatus from './TelegramBotStatus';
 import { toast } from 'sonner';
 import useTranslation from 'next-translate/useTranslation';
 
@@ -95,6 +96,8 @@ const isRangeIssue = (error) => ['too_small', 'too_big'].includes(error?.type);
 
 // the bot records rent payments only when the stored switch is exactly true
 const savedRecordOf = (o) => o?.thirdParties?.telegram?.recordRentPayments === true;
+// (ALIVE) the bot's line is about the SAVED settings: Telegram on with a token, as stored
+const savedBotOf = (o) => o?.thirdParties?.telegram?.selected === true && !!o?.thirdParties?.telegram?.botToken;
 // (EXEC-1b-B3) the Telegram part of the form: what a flip of the bot's switch sends as the form shows
 const TELEGRAM_FIELDS = ['telegramActive', 'telegramBotToken', 'telegramAdminChatId', 'telegramRecordRentPayments'];
 
@@ -118,6 +121,7 @@ export default function ThirdPartiesForm({ organization }) {
       setAnswered(updatedOrganization);
       updateStoreOrganization(store, updatedOrganization);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ORGANIZATIONS] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.TELEGRAM_STATUS] });
     },
     // said when the request fails, not on every render that follows it
     onError: (error) => {
@@ -494,6 +498,7 @@ export default function ThirdPartiesForm({ organization }) {
             </Link>
             <div className="space-y-2 mt-2"><Label htmlFor="telegramBotToken">{t('Bot token')}</Label><Input id="telegramBotToken" type="password" autoComplete="off" placeholder="123456:ABC-DEF..." {...register('telegramBotToken')} /></div>
             <div className="space-y-2 mt-2"><Label htmlFor="telegramAdminChatId">{t('Admin chat ID')}</Label><Input id="telegramAdminChatId" autoComplete="off" {...register('telegramAdminChatId')} /></div>
+            <TelegramBotStatus organizationId={(answered || organization)?._id} enabled={savedBotOf(answered || organization)} />
             <div className="mt-4">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="telegramRecordRentPayments">{t('Record rent payments from the bot')}</Label>
