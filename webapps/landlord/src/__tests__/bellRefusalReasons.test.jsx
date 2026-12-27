@@ -60,8 +60,8 @@ const TODAY = {
   notRecognised: 'Δεν αναγνωρίστηκε ως λογαριασμός ΔΕΗ, ΕΥΔΑΠ ή NOVA. Αν είναι λογαριασμός, στείλτε τον ως αρχείο PDF ή καθαρότερη φωτογραφία.',
   interrupted: 'Η ανάγνωση διακόπηκε (επανεκκίνηση υπηρεσίας). Καταχωρήστε τον λογαριασμό χειροκίνητα ή στείλτε τον ξανά.',
   failed: 'Η ανάλυση απέτυχε απρόσμενα. Καταχωρήστε τον λογαριασμό χειροκίνητα ή στείλτε τον ξανά.',
-  // the box of a refusal, as it was
-  box: 'text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive',
+  // the box of a refusal, as it was, and a sentence of one long word broken (BELL390)
+  box: 'text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive break-words',
   titleClass: 'text-sm font-medium text-muted-foreground'
 };
 

@@ -32,7 +32,14 @@ import {
   SelectTrigger,
   SelectValue
 } from './ui/select';
-import { Fragment, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill } from '../utils/billExpensePrefill';
 import { missingPartsOf, refusalText, refusalTitle } from '../utils/inboxReason';
@@ -92,6 +99,17 @@ const PROVIDER_LABEL = {
   nova: 'NOVA'
 };
 
+// BELL390: at 435 px and narrower the screen holds no 420 px panel (the panel: the screen less
+// 8 px a side), and a row of a card that does not fit then wraps: a time goes under its title,
+// buttons under their text, right-aligned. From 436 px every row is as it always was (at 1280 px
+// a long title or the charge switch shares its row by wrapping inside it).
+const WRAP_NARROW = 'max-[435px]:flex-wrap';
+const RIGHT_NARROW = 'max-[435px]:ml-auto';
+// On a narrow screen the building's select shows a long name whole on several lines, as the
+// expense's does, instead of «…»; from 436 px it keeps its one line, as before.
+const BUILDING_SELECT_NARROW =
+  'max-[435px]:h-auto max-[435px]:min-h-10 max-[435px]:py-1.5 max-[435px]:text-left max-[435px]:[&>span]:line-clamp-none';
+
 // Icon per server notice code — falls back to the bell for unknown codes so a
 // future server-side code renders sensibly before the client catches up.
 const NOTICE_ICON = {
@@ -110,6 +128,58 @@ const NOTICE_ICON = {
 // (EXEC-1b-B2) the notices whose message is the bot's chat message, written one fact a line
 const KEEPS_LINES = new Set(['bot-payment-unknown', 'bot-payment-undeliverable']);
 
+// (BELL390) An amount of a notice's text as the server writes it: a figure («1.234,56»,
+// «300,00», «300», «-50,00»), ONE plain space, «€» (noticeScanner `_eur`; the bot's notices
+// write a no-break space, which never breaks). The character before it is kept apart so that
+// the figure is never the tail of a word.
+const NOTICE_AMOUNT = /(^|[^\p{L}\p{N}])([-−]?\d+(?:\.\d{3})*(?:,\d+)? €)/gu;
+/**
+ * A notice's text on a narrow screen, with each amount in a span that keeps the figure and its
+ * «€» on one line (the narrow panel put «€» alone at the start of the next line). The text
+ * itself (its `textContent`, a copy of it) is the server's; a text with no amount, and every
+ * text on a wide screen, is the lone string it always was: a text cut into several nodes is
+ * drawn a fraction of a pixel differently (the font's kerning and contextual forms stop at each
+ * cut), so the spans exist only where they are needed.
+ */
+export function keepAmountsWhole(text, narrow) {
+  if (!narrow) return text;
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(NOTICE_AMOUNT)) {
+    const at = m.index + m[1].length;
+    if (at > last) parts.push(text.slice(last, at));
+    parts.push(
+      <span key={at} className="whitespace-nowrap">
+        {m[2]}
+      </span>
+    );
+    last = at + m[2].length;
+  }
+  if (!parts.length) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/** (BELL390) true at 435 px and narrower, where the panel is narrower than its 420 px. */
+function useNarrowScreen() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia('(max-width: 435px)');
+    const update = () => setNarrow(query.matches);
+    update();
+    // (an old phone's browser has only the older pair of names: without this the hook would throw
+    // there, and a throw in an effect takes the whole page down)
+    if (query.addEventListener) query.addEventListener('change', update);
+    else if (query.addListener) query.addListener(update);
+    return () => {
+      if (query.removeEventListener) query.removeEventListener('change', update);
+      else if (query.removeListener) query.removeListener(update);
+    };
+  }, []);
+  return narrow;
+}
+
 /*
  * NoticeCard — a kind:'notice' InboxItem. The message arrives server-composed
  * in Greek (the same string that went to Telegram), so it renders as-is, NOT
@@ -119,6 +189,7 @@ const KEEPS_LINES = new Set(['bot-payment-unknown', 'bot-payment-undeliverable']
  */
 export function NoticeCard({ item, onGone, onNavigate }) {
   const { t } = useTranslation('common');
+  const narrow = useNarrowScreen();
   const router = useRouter();
   const organization = router.query?.organization;
   const queryClient = useQueryClient();
@@ -185,7 +256,7 @@ export function NoticeCard({ item, onGone, onNavigate }) {
             KEEPS_LINES.has(item.notice?.code) ? ' whitespace-pre-line' : ''
           }`}
         >
-          {message}
+          {keepAmountsWhole(message, narrow)}
         </div>
       </div>
       {error && (
@@ -193,11 +264,11 @@ export function NoticeCard({ item, onGone, onNavigate }) {
           {error}
         </div>
       )}
-      <div className="flex items-center justify-between gap-2">
+      <div className={`flex items-center justify-between gap-2 ${WRAP_NARROW}`}>
         <span className="text-[11px] text-muted-foreground">
           {moment(item.createdDate).fromNow()}
         </span>
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${RIGHT_NARROW}`}>
           <Button
             variant="ghost"
             size="sm"
@@ -314,7 +385,7 @@ export function ImportDocCard({ item, onGone, onNavigate }) {
   if (item.parseError) {
     return (
       <div className="p-4 space-y-2 border-b last:border-b-0">
-        <div className="flex items-baseline gap-2">
+        <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
           {/* Same uppercase as the pending card — the two are states of ONE
               card family and must not read as different kinds. */}
           <span className="text-sm font-medium uppercase text-muted-foreground">
@@ -331,7 +402,7 @@ export function ImportDocCard({ item, onGone, onNavigate }) {
           {item.parseError}
         </div>
         {item.sourceFileName && (
-          <div className="text-xs text-muted-foreground font-mono">
+          <div className="text-xs text-muted-foreground font-mono break-words">
             {item.sourceFileName}
           </div>
         )}
@@ -354,7 +425,7 @@ export function ImportDocCard({ item, onGone, onNavigate }) {
       className="p-4 space-y-2 border-b last:border-b-0"
       data-cy="inboxDocCard"
     >
-      <div className="flex items-baseline gap-2">
+      <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
         <span className="text-sm font-semibold uppercase">
           {isLease ? t('Lease declaration') : t('E9 declaration')}
         </span>
@@ -394,11 +465,11 @@ export function ImportDocCard({ item, onGone, onNavigate }) {
           {error}
         </div>
       )}
-      <div className="flex items-center justify-between gap-2">
+      <div className={`flex items-center justify-between gap-2 ${WRAP_NARROW}`}>
         <span className="text-[11px] text-muted-foreground">
           {t('Nothing is imported until you review it.')}
         </span>
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${RIGHT_NARROW}`}>
           <Button
             variant="ghost"
             size="sm"
@@ -745,7 +816,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   if (item.parseError && !partial) {
     return (
       <div className="p-4 space-y-2 border-b last:border-b-0">
-        <div className="flex items-baseline gap-2">
+        <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
           <span className="text-sm font-medium text-muted-foreground" data-cy="inboxRefusalTitle">
             {refusalTitle(item, t)}
           </span>
@@ -757,14 +828,14 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           </span>
         </div>
         <div
-          className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive"
+          className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive break-words"
           data-cy="inboxRefusal"
         >
           {/* BOTCARD C: the reason the chat was told; a row from before it, as it was */}
           {refusalText(item, t) || unreadableText(item.parseError, t)}
         </div>
         {item.sourceFileName && (
-          <div className="text-xs text-muted-foreground font-mono">
+          <div className="text-xs text-muted-foreground font-mono break-words">
             {item.sourceFileName}
           </div>
         )}
@@ -791,7 +862,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         className="p-4 space-y-3 border-b last:border-b-0"
         data-cy="inboxPartialCard"
       >
-        <div className="flex items-baseline gap-2">
+        <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
           <span className="text-sm font-semibold uppercase">
             {PROVIDER_LABEL[parsed.provider] || parsed.provider || t('Bill')}
           </span>
@@ -818,7 +889,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         {match ? (
           <div className="flex items-center gap-1.5 rounded-md bg-success/10 text-success text-xs px-2.5 py-1.5">
             <LuCheck className="size-3.5 shrink-0" />
-            <span>
+            <span className="min-w-0">
               {t('Matches')}:{' '}
               <span className="font-semibold">
                 {match.buildingName} · {match.expenseName}
@@ -847,7 +918,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       className="p-4 space-y-3 border-b last:border-b-0"
       data-cy="inboxBillCard"
     >
-      <div className="flex items-baseline gap-2">
+      <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
         <span className="text-sm font-semibold uppercase">
           {PROVIDER_LABEL[parsed.provider] || parsed.provider || t('Bill')}
         </span>
@@ -915,7 +986,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           expense name and the month, the same way `parseError` is. */}
       {(storedWarnings.length > 0 || datesReason) && (
         <div
-          className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs dark:border-amber-800 dark:bg-amber-950/30"
+          // (BELL390: a sentence naming an expense of one long word breaks inside the box)
+          className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs dark:border-amber-800 dark:bg-amber-950/30 [&_*]:min-w-0"
           data-cy="inboxItemWarnings"
         >
           <BillDatesWarning
@@ -941,7 +1013,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       {match ? (
         <div className="flex items-center gap-1.5 rounded-md bg-success/10 text-success text-xs px-2.5 py-1.5">
           <LuCheck className="size-3.5 shrink-0" />
-          <span>
+          <span className="min-w-0">
             {t('Matches')}:{' '}
             <span className="font-semibold">
               {match.buildingName} · {match.expenseName}
@@ -982,7 +1054,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
                 setAssignment({ buildingId: val, expenseId: '' })
               }
             >
-              <SelectTrigger className="flex-1">
+              <SelectTrigger className={`flex-1 ${BUILDING_SELECT_NARROW}`}>
                 <SelectValue placeholder={t('Select a building')} />
               </SelectTrigger>
               <SelectContent>
@@ -1057,7 +1129,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3">
+      <div className={`flex items-center justify-between gap-3 ${WRAP_NARROW}`}>
         <Label
           htmlFor={`inbox-charge-${item._id}`}
           className="flex items-center gap-2 text-xs cursor-pointer text-muted-foreground"
@@ -1071,7 +1143,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
             ? t('Charge tenants for {{month}}', { month: chargeMonth })
             : t('Charge tenants this month')}
         </Label>
-        <div className="flex gap-2">
+        <div className={`flex gap-2 ${RIGHT_NARROW}`}>
           <Button
             variant="ghost"
             size="sm"
@@ -1200,7 +1272,20 @@ export default function InboxBell() {
           ) : null}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[420px] p-0">
+      {/* BELL390: never wider than the screen less 8 px a side (420 px where it has room) and
+          never below its bottom edge: the list scrolls. The sizes are the ones Radix measures
+          (collision padding included); at 1280 px they leave the panel as it was. On a narrow
+          screen a figure of a bill's fields (BillReadFields' `dd`, kept on one line for the
+          wide panel) may break where it has a space: at 360 px the period «01/12/2026 –
+          20/12/2026» does not fit beside its label and goes on two lines. A word longer than
+          its line (a name typed with no space, a file name) breaks, at every width, where it
+          used to run out of the panel: in the cards' text, and in a select's chosen value
+          (`anywhere`, which lets the value's box shrink: a select's box is a flex row). */}
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(420px,var(--radix-popover-content-available-width))] flex-col break-words p-0 max-[435px]:[&_dd]:whitespace-normal [&_[role=combobox]>span]:[overflow-wrap:anywhere]"
+      >
         <div className="flex items-baseline justify-between border-b px-4 py-3">
           <span className="font-medium">{t('Notifications')}</span>
           {billCount > 0 && (
