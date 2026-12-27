@@ -18,6 +18,13 @@ import React from 'react';
 // Synthetic data only.
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
+// Every test drives the real dialog through many renders. In the whole suite at full
+// parallelism on a loaded laptop (27/12/2026, load average 120-190 on 10 cores) the slowest
+// test took 3.5 s and an R3 test (21 openings, 11 saves) 12.2 s: jest's 5 s default cut
+// the R3 test, and its body, still clicking, then broke every test after it (16 failures).
+// The limits are 3 × those.
+jest.setTimeout(11000);
+const R3_LIMIT = 37000;
 // The Radix Switch measures itself; jsdom has no ResizeObserver.
 global.ResizeObserver = class {
   observe() {}
@@ -433,7 +440,7 @@ describe('R3 — the per-unit figures and the unit of the stored expense, whatev
         await press(EL.Update);
         expect([other, mockUpdate.mock.calls[0]?.[1]]).toEqual([other, first]);
       }
-    });
+    }, R3_LIMIT);
   }
 });
 
