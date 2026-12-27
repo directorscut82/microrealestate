@@ -34,9 +34,13 @@ async function _createService() {
   const ort = await import('onnxruntime-web');
 
   // WASM threading: WORKS in Node 20 on Alpine (verified on NAS, contradicts
-  // Microsoft's compat matrix). 4 threads → 2.6× speedup. Cap at 3 to leave
-  // headroom for concurrent api request handling under production contention.
-  ort.env.wasm.numThreads = 3;
+  // Microsoft's compat matrix). All four cores of the NAS (THREADS, 27/12/2026): the cap at 3
+  // dated from when a reading ran on the api's own thread and had to leave it a core; since
+  // PHOTO-1 the reading runs in a worker and the api's thread only waits. Measured there with
+  // three: a phone photo keeps three cores at 100 % for a minute while an ordinary request
+  // waits 0,2 s at most. The readings do not depend on the number (70 pictures, three against
+  // four threads: every result equal).
+  ort.env.wasm.numThreads = 4;
 
   const detBuf = readFileSync(path.join(MODELS_DIR, 'PP-OCRv6_det_small.onnx'));
   const recBuf = readFileSync(
