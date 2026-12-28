@@ -1,9 +1,10 @@
 import { logger, ServiceError } from '@microrealestate/common';
 import { refusal } from '../../utils/refusal.js';
-import type { BillParseResult, PartialBillFields } from './types.js';
+import type { BillParseResult, ParsedBill, PartialBillFields } from './types.js';
+import { usableLayout, type TextLayout } from './amountrow.js';
 import { isValidRF } from './matching.js';
-import { parseDehBill } from './deh.js';
-import { parseEydapBill } from './eydap.js';
+import { dehAmountNotRead, parseDehBill } from './deh.js';
+import { eydapAmountNotRead, parseEydapBill } from './eydap.js';
 import { looksLikeNovaBill, parseNovaBill, paymentBarcodeOf } from './nova.js';
 
 export { normalizeBillingId } from './types.js';
@@ -384,8 +385,98 @@ export function salvageGenericFields(text: string): PartialBillFields {
   return out;
 }
 
+// the reader's fall-back to text alone, and a page it read with no usable box, said once per process
+let warnedNoBoxes = false;
+let warnedBadBoxes = false;
+
+/**
+ * AMOUNT-2: one picture's text and, where the reader gives them, its lines' boxes (each marked
+ * with its `page`), from ONE reading. A reader that gives no boxes: the text alone, as before.
+ */
+async function readPicture(
+  png: Buffer,
+  page: number
+): Promise<{ text: string; layout?: TextLayout }> {
+  const ocr = await import('./ocr.js');
+  if (typeof ocr.ocrImageLines !== 'function') {
+    if (!warnedNoBoxes) {
+      warnedNoBoxes = true;
+      logger.warn('the bill reader gave no line boxes: amounts are paired by text order');
+    }
+    return { text: await ocr.ocrImage(png) };
+  }
+  const { text, layout } = await ocr.ocrImageLines(png);
+  const lines = Array.isArray(layout) && layout.length ? layout : [null];
+  const marked = lines.map((b) => (b ? { ...b, page } : null));
+  // R14: the boxes are handed over even when none is usable: the parsers then read no amount.
+  // (Only a warning is decided here: a box this look cannot read is the second reader's matter,
+  // and today's reading of the page must not depend on it: D2.)
+  let usable = true;
+  try {
+    usable = !/\S/.test(text) || !!usableLayout(text.split('\n'), marked);
+  } catch {
+    usable = false;
+  }
+  if (!usable && !warnedBadBoxes) {
+    warnedBadBoxes = true;
+    logger.warn('the bill reader gave no usable line boxes for a page it read: its amounts are not read');
+  }
+  return { text, layout: marked };
+}
+
+/**
+ * AMOUNT-G: the second reader (the figure on its label's own row, by the boxes, amountrow.ts)
+ * CHECKS today's reading; it never replaces it. The value is today's, read by today's code; an
+ * amount is KEPT only when the second reader, run on the same lines and boxes, accepts the SAME
+ * amount to the cent: the payable, and what the tenants are charged (the share, or the payable
+ * where the bill states no separate share). An amount not kept is not read: the bill is read only
+ * in part, as today's parser marks a bill whose amount it could not read (`notRead`), never with
+ * the payable charged in place of an unread share. So no figure can come out that today's code
+ * would not give, and a bill today's code refuses or reads in part is returned as it is.
+ */
+export function keptWhenSecondAgrees(
+  today: BillParseResult,
+  second: BillParseResult,
+  notRead: (bill: ParsedBill) => BillParseResult
+): BillParseResult {
+  if (!today.success || !today.bill) return today;
+  const cents = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : NaN);
+  const charged = (b: ParsedBill) => b.chargeableAmount ?? b.totalAmount;
+  const agrees =
+    second.success &&
+    !!second.bill &&
+    cents(second.bill.totalAmount) === cents(today.bill.totalAmount) &&
+    cents(charged(second.bill)) === cents(charged(today.bill));
+  return agrees ? today : notRead(today.bill);
+}
+
+function checked(
+  today: BillParseResult,
+  layout: TextLayout | undefined,
+  second: (layout: TextLayout) => BillParseResult,
+  notRead: (bill: ParsedBill) => BillParseResult
+): BillParseResult {
+  // a PDF's own text layer has no boxes: today's reading stands, unchecked, as before
+  if (!layout) return today;
+  // today refused it or read it in part: today's result, the second reader not even asked
+  const bill = today.success ? today.bill : undefined;
+  if (!bill) return today;
+  // D2: the second reader only checks. Whatever it does, throws or returns what is no reading,
+  // is «not confirmed»: the amount is not read, today's every other field stands.
+  try {
+    return keptWhenSecondAgrees(today, second(layout), notRead);
+  } catch (err: any) {
+    logger.warn(
+      `the second bill reader failed on a page (${err?.constructor?.name ?? typeof err}): its amounts are not read`
+    );
+    return notRead(bill);
+  }
+}
+
 export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
   let text: string;
+  // the lines' boxes of a page read by the recogniser (none for a PDF's text layer)
+  let layout: TextLayout | undefined;
   /**
    * WHICH of the three routes produced `text`. Only this function knows, and the card
    * needs it: a figure lifted verbatim from a PDF's own text layer is trustworthy in a
@@ -421,21 +512,27 @@ export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
       .join('')
       .replace(/\s/g, '').length;
     if (realTextLen < 50) {
-      const { rasterizePdfToImages, ocrImage } = await import('./ocr.js');
+      const { rasterizePdfToImages } = await import('./ocr.js');
       const pages = await rasterizePdfToImages(buffer);
       const pageTexts: string[] = [];
-      for (const png of pages) {
-        pageTexts.push(await ocrImage(png));
+      const pageLayouts: (TextLayout | undefined)[] = [];
+      for (const [k, png] of pages.entries()) {
+        const read = await readPicture(png, k);
+        pageTexts.push(read.text);
+        pageLayouts.push(read.layout);
       }
       text = pageTexts.join(PAGE_BREAK);
+      // PAGE_BREAK puts one line of its own between two pages
+      if (pageLayouts.length && pageLayouts.every(Boolean)) {
+        layout = pageLayouts.flatMap((l, k) => (k ? [null, ...l!] : l!));
+      }
       // A scanned PDF is OCR'd exactly like a photograph, so it must NOT be presented
       // as a text-layer read — the figures carry the same OCR risk.
       textSource = 'pdf-ocr';
     }
   } else {
     // Image file (JPEG/PNG/WEBP) — OCR in-process via paddleocr + WASM.
-    const { ocrImage } = await import('./ocr.js');
-    text = await ocrImage(buffer);
+    ({ text, layout } = await readPicture(buffer, 0));
     textSource = 'image-ocr';
   }
 
@@ -457,7 +554,8 @@ export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
   switch (provider) {
     case 'deh': {
       // Slice 6 — surface the raw text so the confirm step can build matchKeys.
-      const parsed = parseDehBill(text);
+      // AMOUNT-G: today's reading, checked by the second reader on the same lines and boxes
+      const parsed = checked(parseDehBill(text), layout, (l) => parseDehBill(text, l), dehAmountNotRead);
       return { ...parsed, rawText: text, textSource, detectedProvider: 'deh' };
     }
     case 'eydap': {
@@ -473,7 +571,13 @@ export async function parseBillPdf(buffer: Buffer): Promise<BillParseResult> {
       // → water_common split by χιλιοστά; an apartment → water_private on that
       // unit alone). A parser that guessed would file a whole building's water on
       // one flat, or split one flat's water across the building.
-      const parsed = parseEydapBill(text, textSource);
+      // AMOUNT-G: today's reading, checked by the second reader on the same lines and boxes
+      const parsed = checked(
+        parseEydapBill(text, textSource),
+        layout,
+        (l) => parseEydapBill(text, textSource, l),
+        eydapAmountNotRead
+      );
       return { ...parsed, rawText: text, textSource, detectedProvider: 'eydap' };
     }
     case 'nova': {

@@ -1,9 +1,21 @@
 import {
   BillParseResult,
+  ParsedBill,
   PartialBillFields,
   normalizeBillingId
 } from './types.js';
 import { isValidRF } from './matching.js';
+import {
+  DEH_TOTAL,
+  agreed,
+  amountRowSettings,
+  columnValueLines,
+  distinctBoxes,
+  linePages,
+  rowValueLine,
+  usableLayout,
+  type TextLayout
+} from './amountrow.js';
 
 function parseGreekAmount(raw: string): number | null {
   // O3 (destructive-write audit 2026-07): last-separator-wins, mirroring
@@ -116,7 +128,9 @@ function findLabelledValue(
   maxLookahead = 3,
   // Optional extra test the candidate must pass (e.g. "is not a freephone
   // number"). Applied to BOTH the same-line and lookahead branches.
-  accept?: (candidate: string) => boolean
+  accept?: (candidate: string) => boolean,
+  // AMOUNT-G (D5): told the line of the label the value was read for (its value is unchanged)
+  at?: { line: number }
 ): string | null {
   const ok = (candidate: string | undefined | null): boolean =>
     !!candidate && (!accept || accept(candidate));
@@ -137,13 +151,19 @@ function findLabelledValue(
     // supply pattern is) can't match a leading space.
     const after = lines[i].slice(hit.index + hit[0].length).trim();
     const sameLine = after.match(valuePattern);
-    if (sameLine && ok(sameLine[0])) return sameLine[0];
+    if (sameLine && ok(sameLine[0])) {
+      if (at) at.line = i;
+      return sameLine[0];
+    }
     for (let j = i + 1; j <= i + maxLookahead && j < lines.length; j++) {
       const line = lines[j].trim();
       if (!line) continue;
       if (DEH_INTERLEAVED_LABELS.test(line)) continue;
       const m = line.match(valuePattern);
-      if (m && ok(m[0])) return m[0];
+      if (m && ok(m[0])) {
+        if (at) at.line = i;
+        return m[0];
+      }
       // A non-empty, non-label line that does NOT hold the expected value shape
       // means we have walked out of this label's column. Stop rather than keep
       // hunting for a plausible-looking value that belongs to another field.
@@ -210,7 +230,50 @@ function isPlausibleSupplyNumber(value: string): boolean {
 }
 const DATE_VALUE = /\d{2}\/\d{2}\/\d{4}/;
 
-export function parseDehBill(text: string): BillParseResult {
+/** The amount code printed under the RF, its whole box: «000000084,50 4». */
+const AMOUNT_CODE = /^\s*(\d{6,12}),(\d{2})\s+\d\s*$/;
+
+/**
+ * AMOUNT-2: on a page read with boxes, every print of «Συνολικό ποσό πληρωμής» gives the total
+ * in its own box after it, else the total alone on its row; every «ΠΟΣΟ ΠΛΗΡΩΜΗΣ» gives the one
+ * directly under it (R17); the amount code gives it too, but only the code printed UNDER the RF
+ * (the same column rule, the RF's box as its label): another document's code is never a source.
+ * R11: only a total as ΔΕΗ prints one, «*x€». The total is accepted only when the bill confirms
+ * it: F3 (AMOUNT-G), every source lies on the page of the bill's own supply number, `idLine`'s
+ * (another page neither confirms nor contradicts it); F2, a source is a box (two labels or a row and
+ * a column reaching one box, two boxes overlapping on the page, are one source); R12, they agree to
+ * the cent; R15 (the owner's setting), at least two of them.
+ */
+function amountOnRows(text: string, layout: TextLayout, idLine: number): number | null {
+  const lines = text.split('\n');
+  const found: { n: number; k: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const hit = lines[i].match(/Συνολικό ποσό πληρωμής/i);
+    if (!hit || hit.index === undefined) continue;
+    const own = lines[i].slice(hit.index + hit[0].length, hit.index + hit[0].length + 48).trim();
+    const j = DEH_TOTAL.test(own) ? i : rowValueLine(lines, layout, i, 'total', DEH_TOTAL);
+    const n = j < 0 ? null : parseGreekAmount(j === i ? own : lines[j]);
+    if (n !== null) found.push({ n, k: j });
+  }
+  for (const k of columnValueLines(lines, layout, /ΠΟΣΟ\s+ΠΛΗΡΩΜΗΣ/i, /Συνολικ/i, DEH_TOTAL)) {
+    const n = parseGreekAmount(lines[k]);
+    if (n !== null) found.push({ n, k });
+  }
+  for (const k of columnValueLines(lines, layout, /RF\d{15,30}/, /^$/, AMOUNT_CODE)) {
+    const m = lines[k].match(AMOUNT_CODE)!;
+    found.push({ n: parseInt(m[1], 10) + parseInt(m[2], 10) / 100, k });
+  }
+  if (!found.length) return null;
+  // F3 (AMOUNT-G): the bill's page is the page its supply number was read on: the amounts and the
+  // identity come from one page, and a figure of another page of the document confirms nothing
+  const pages = linePages(lines);
+  const page = idLine < 0 ? -1 : pages[idLine];
+  const sources = distinctBoxes(found.filter((f) => pages[f.k] === page), layout);
+  if (sources.length < 2 && amountRowSettings.dehAmountNeedsSecondSource) return null;
+  return agreed(sources.map((f) => f.n));
+}
+
+export function parseDehBill(text: string, layout?: TextLayout | null): BillParseResult {
   // Extract billing ID - handle both full and abbreviated forms:
   // "Αριθμός παροχής 9 99935585-03 2"   (label and value on ONE line)
   // "Αρ. παροχής: 9 99935585-03 2"
@@ -238,18 +301,25 @@ export function parseDehBill(text: string): BillParseResult {
   // accents; this is hardening for the next scan, not a fix for a seen failure.)
   const SUPPLY_LABEL = /(?:Αριθμ[όο]ς[ \t]+παροχ[ήη]ς|Αρ\.?[ \t]*παροχ[ήη]ς)[ \t]*:?/i;
   let billingId: string | null = null;
+  // F3 (AMOUNT-G, D5): the line of the labelled field the supply number was read from (-1: not told)
+  const supplyAt = { line: -1 };
   const sameLineSupply = text.match(
     /(?:Αριθμ[όο]ς[ \t]+παροχ[ήη]ς|Αρ\.?[ \t]*παροχ[ήη]ς[ \t]*:?)[ \t]+([\d][\d \t-]+\d)/i
   );
   if (sameLineSupply && isPlausibleSupplyNumber(sameLineSupply[1])) {
     billingId = sameLineSupply[1].trim();
+    // (the label and its value on one line: the pattern crosses no line)
+    if (sameLineSupply.index !== undefined) {
+      supplyAt.line = text.slice(0, sameLineSupply.index).split('\n').length - 1;
+    }
   } else {
     const nextLineSupply = findLabelledValue(
       text,
       SUPPLY_LABEL,
       DEH_SUPPLY_VALUE,
       3,
-      isPlausibleSupplyNumber
+      isPlausibleSupplyNumber,
+      supplyAt
     );
     billingId = nextLineSupply ? nextLineSupply.trim() : null;
   }
@@ -263,17 +333,25 @@ export function parseDehBill(text: string): BillParseResult {
 
   // Extract total amount - try multiple patterns
   let totalAmount: number | null = null;
+  // AMOUNT-2: a page read with boxes takes the figure on the label's own row (amountrow.ts)
+  // R14: a page the recogniser read with no usable box: the total is not read
+  const boxed = Array.isArray(layout);
+  const rowLayout = boxed ? usableLayout(text.split('\n'), layout) : null;
+  // F3 (AMOUNT-G): the line the supply number was read on, from its labelled field (D5: not the
+  // first line that merely mentions the number)
+  const idLine = billingId ? supplyAt.line : -1;
+  if (rowLayout) totalAmount = amountOnRows(text, rowLayout, idLine);
 
   // Pattern 1: "Συνολικό ποσό πληρωμής" line
-  const totalMatch = text.match(
-    /Συνολικό ποσό πληρωμής\s*\*?\s*([\d\s,.]+)\s*€/i
-  );
+  const totalMatch = boxed
+    ? null
+    : text.match(/Συνολικό ποσό πληρωμής\s*\*?\s*([\d\s,.]+)\s*€/i);
   if (totalMatch) {
     totalAmount = parseGreekAmount(totalMatch[1]);
   }
 
   // Pattern 2: "ΠΟΣΟ ΠΛΗΡΩΜΗΣ" then "*amount€"
-  if (totalAmount === null) {
+  if (totalAmount === null && !boxed) {
     const altMatch = text.match(/\*\s*([\d,.]+)\s*€/);
     if (altMatch) {
       totalAmount = parseGreekAmount(altMatch[1]);
@@ -477,4 +555,21 @@ export function parseDehBill(text: string): BillParseResult {
       paymentCode
     }
   };
+}
+
+/**
+ * AMOUNT-G: a bill parseDehBill read whole whose total is NOT READ (index.ts: an amount the second
+ * reader does not confirm is not read): that bill with ONLY its amounts removed, every other field
+ * today's own (so it is matched to the same expense), marked as its single decision point marks a
+ * bill whose total it could not read.
+ */
+export function dehAmountNotRead(bill: ParsedBill): BillParseResult {
+  const partial: PartialBillFields = {
+    ...bill,
+    totalAmount: undefined,
+    chargeableAmount: undefined,
+    priorBalance: undefined,
+    missingFields: ['totalAmount']
+  };
+  return { success: false, error: 'Δεν βρέθηκε ποσό πληρωμής', partial, amountNotKept: true };
 }

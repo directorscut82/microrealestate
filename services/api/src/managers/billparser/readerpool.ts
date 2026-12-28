@@ -34,6 +34,7 @@ import { createRequire } from 'module';
 
 export type ReaderOp =
   | 'ocrImage'
+  | 'ocrImageLines'
   | 'ocrImageWithBoxes'
   | 'recropAndOcr'
   | 'rasterizePdfToImages';

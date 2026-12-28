@@ -837,7 +837,41 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       // variables are already initialised to null, so degrading to "no match
       // information" is the correct fallback: the card then offers the manual
       // path, which is what it would offer anyway for an unmatched bill.
-      if (partial?.billingIdNormalized) {
+      // AMOUNT-G (D1): a bill read WHOLE whose amount was not kept is matched exactly as the
+      // accepted bill is below: by every number it printed (ΕΥΔΑΠ: the meter, then the account
+      // and the registry number), with its provider, through resolveBillTarget
+      let matchAmbiguous: 'expense' | 'sharedMeter' | 'unit' | undefined;
+      if ((parseResult as any).amountNotKept && partial?.billingIdNormalized) {
+        try {
+          const r = await resolveBillTarget(
+            realmId,
+            [partial.billingIdNormalized, ...(partial.alternateBillingIds || [])],
+            partial.provider
+          );
+          existingMatch = r.expenseHit
+            ? {
+                buildingId: String(r.expenseHit.building._id),
+                buildingName: r.expenseHit.building.name,
+                expenseId: String(r.expenseHit.expense._id),
+                expenseName: r.expenseHit.expense.name
+              }
+            : null;
+          sharedMeterMatch = r.sharedHit;
+          unitMatch = r.unitHit;
+          matchAmbiguous =
+            r.expenseStatus === 'ambiguous'
+              ? 'expense'
+              : r.sharedStatus === 'ambiguous'
+                ? 'sharedMeter'
+                : r.unitStatus === 'ambiguous'
+                  ? 'unit'
+                  : undefined;
+        } catch (err: any) {
+          logger.error(
+            `parse-fail match lookup failed for ${file.originalname}: ${err?.message || err}`
+          );
+        }
+      } else if (partial?.billingIdNormalized) {
         try {
           const { status, hit: m } = await findExpenseMatch(
             realmId,
@@ -912,6 +946,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         // The building's SHARED meter, when the παροχή is a κοινόχρηστος one.
         // Mutually exclusive with unitMatch (see the success path).
         sharedMeterMatch,
+        ...(matchAmbiguous ? { matchAmbiguous } : {}),
         ocrText: ((parseResult as any).rawText || '').slice(0, 4000)
       });
       continue;

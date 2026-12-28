@@ -108,6 +108,18 @@ export type PartialBillFields = {
    * literals here put untranslated Greek under a German heading.
    */
   missingFields?: string[];
+  /**
+   * AMOUNT-G: the rest of a bill today's reader read WHOLE but whose amount was not kept
+   * (`BillParseResult.amountNotKept`): today's own values, so that it is matched and named as the
+   * accepted bill is. On no other partial.
+   */
+  provider?: ParsedBill['provider'];
+  alternateBillingIds?: string[];
+  details?: Record<string, unknown>;
+  warnings?: string[];
+  /** Never on a partial: what the tenants are charged, and a previous balance, are amounts. */
+  chargeableAmount?: undefined;
+  priorBalance?: undefined;
 };
 
 export type BillParseResult = {
@@ -117,6 +129,12 @@ export type BillParseResult = {
   // Set on a FAILED parse: whatever the parser did manage to read. Never set
   // alongside `bill` — a successful parse's data lives in `bill`.
   partial?: PartialBillFields;
+  /**
+   * AMOUNT-G: a bill today's reader read WHOLE whose amount the second reader did not confirm, so
+   * it is not read: `partial` is that bill with only its amounts removed. It IS a bill, its amount
+   * to be typed: a caller that asks «is this a bill, and which» answers as for the accepted one.
+   */
+  amountNotKept?: true;
   // Slice 6 — the full raw OCR/text-layer of the source, surfaced so the
   // confirm step can extract the element bag (matchKeys) for receipt matching.
   rawText?: string;

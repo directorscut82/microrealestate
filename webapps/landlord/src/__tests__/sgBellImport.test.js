@@ -496,7 +496,8 @@ describe('the import window prints a server text only when it is marked (items 2
 
   it('the red card of a file: its marked reason, else «Μη αναγνώσιμο» (the bell\'s word)', () => {
     expect(dialog).toMatch(
-      /<div className="text-sm text-destructive">\s*\{markedText\(result\) \|\| t\('Unreadable'\)\}\s*<\/div>/
+      // (AMOUNT-G D4: the marked reason, each code it names said by the card's own label)
+      /<div className="text-sm text-destructive">\s*\{withFieldLabels\(markedText\(result\), p\.missingFields, t\) \|\|\s*t\('Unreadable'\)\}\s*<\/div>/
     );
     expect(dict.el.Unreadable).toBe('Μη αναγνώσιμο');
     const reason = 'Δεν βρέθηκε αριθμός παροχής';

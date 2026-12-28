@@ -90,6 +90,18 @@ const MISSING_FIELD_LABEL = {
   issueDate: 'Issue date',
   dueDate: 'Due Date'
 };
+// AMOUNT-G (D4): a parser's own sentence names what it could not read by these CODES («λείπει:
+// totalAmount»); the card says each by the label of its «Not read» list, never the raw code.
+function withFieldLabels(text, missing, t) {
+  if (typeof text !== 'string' || !Array.isArray(missing)) return text;
+  return missing.reduce(
+    (s, f) =>
+      Object.prototype.hasOwnProperty.call(MISSING_FIELD_LABEL, f)
+        ? s.replace(new RegExp(`\\b${f}\\b`, 'g'), t(MISSING_FIELD_LABEL[f]))
+        : s,
+    text
+  );
+}
 
 // «11/2026» of a YYYYMMDDHH term; null for no term or a month that is no month (R5).
 function monthYearDigits(term) {
@@ -372,7 +384,8 @@ function ResultCard({
           <div className="min-w-0">
             <div className="font-medium text-sm">{result.filename}</div>
             <div className="text-sm text-destructive">
-              {markedText(result) || t('Unreadable')}
+              {withFieldLabels(markedText(result), p.missingFields, t) ||
+                t('Unreadable')}
             </div>
           </div>
         </div>

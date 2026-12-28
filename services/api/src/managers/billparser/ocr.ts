@@ -19,6 +19,7 @@ import { refusal } from '../../utils/refusal.js';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { readOffThread } from './readerpool.js';
+import type { TextLayout } from './amountrow.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_DIR = path.resolve(__dirname, '../../../models');
@@ -393,6 +394,17 @@ function recognizeWithTimeout(svc: any, img: any): Promise<any> {
  * calls reuse the warm singleton. Calls are serialized (see _ocrChain).
  */
 async function ocrImageHere(buffer: Buffer): Promise<string> {
+  return (await ocrImageLinesHere(buffer)).text;
+}
+
+/**
+ * The same reading, with each line's box beside the text (AMOUNT-2): one entry per line of
+ * `text`, the recogniser's four corners, or null where it gave none. Read once: the text is
+ * exactly ocrImage's.
+ */
+async function ocrImageLinesHere(
+  buffer: Buffer
+): Promise<{ text: string; layout: TextLayout }> {
   const run = _ocrChain.then(() => _ocrImageInner(buffer));
   // Keep the chain alive even if this call rejects, so one bad image doesn't
   // wedge every later call. Swallow only on the chain copy, not the returned one.
@@ -400,7 +412,9 @@ async function ocrImageHere(buffer: Buffer): Promise<string> {
   return run;
 }
 
-async function _ocrImageInner(buffer: Buffer): Promise<string> {
+async function _ocrImageInner(
+  buffer: Buffer
+): Promise<{ text: string; layout: TextLayout }> {
   const { default: sharp } = await import('sharp');
   const { svc, Image } = await getService();
 
@@ -436,7 +450,15 @@ async function _ocrImageInner(buffer: Buffer): Promise<string> {
   const img = new Image(info.width, info.height, 4, new Uint8Array(data));
 
   const results = await recognizeWithTimeout(svc, img);
-  return results.map((r: any) => r.text || '').join('\n');
+  return {
+    text: results.map((r: any) => r.text || '').join('\n'),
+    layout: results.map((r: any) => {
+      const p = r.box?.points;
+      return Array.isArray(p) && p.length === 4
+        ? { points: p.map((q: any) => ({ x: q?.x, y: q?.y })) }
+        : null;
+    })
+  };
 }
 
 export interface OcrLine {
@@ -554,6 +576,7 @@ async function recropAndOcrHere(
 // (readerworker.ts), and on the main thread when that worker cannot read (readerpool.ts).
 export const readersHere = {
   ocrImage: ocrImageHere,
+  ocrImageLines: ocrImageLinesHere,
   ocrImageWithBoxes: ocrImageWithBoxesHere,
   recropAndOcr: recropAndOcrHere,
   rasterizePdfToImages: rasterizePdfToImagesHere
@@ -562,6 +585,12 @@ export const readersHere = {
 // What every caller uses: the same readers, done in the worker thread (PHOTO-1).
 export function ocrImage(buffer: Buffer): Promise<string> {
   return readOffThread('ocrImage', [buffer], () => ocrImageHere(buffer));
+}
+
+export function ocrImageLines(
+  buffer: Buffer
+): Promise<{ text: string; layout: TextLayout }> {
+  return readOffThread('ocrImageLines', [buffer], () => ocrImageLinesHere(buffer));
 }
 
 export function ocrImageWithBoxes(

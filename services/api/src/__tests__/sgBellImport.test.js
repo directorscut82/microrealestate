@@ -177,6 +177,9 @@ describe('item 9 (2, 6): every text a parser returns is a Greek text of the api'
         'deh.ts',
         'deh.ts',
         'deh.ts',
+        // AMOUNT-G: dehAmountNotRead / eydapAmountNotRead, the texts of today's «amount not read»
+        'deh.ts',
+        'eydap.ts',
         'eydap.ts',
         'eydap.ts',
         'index.ts',

@@ -710,9 +710,13 @@ async function _tryRecapture(
     if (typeof pr?.rawText === 'string') parsedText = pr.rawText;
     if (pr?.success && pr.bill?.billingIdNormalized) {
       parsedBillingId = String(pr.bill.billingIdNormalized);
+    } else if (pr?.amountNotKept && pr.partial?.billingIdNormalized) {
+      // AMOUNT-G (D3): a bill read whole whose amount was not kept is that bill, as when accepted
+      parsedBillingId = String(pr.partial.billingIdNormalized);
     }
     if (
       pr?.success ||
+      pr?.amountNotKept ||
       pr?.detectedProvider === 'eydap' ||
       pr?.detectedProvider === 'epa' ||
       looksLikeFullBillText(pr?.rawText)
@@ -1198,6 +1202,9 @@ export function _refusalOf(parseResult: any): BillRefusal {
   ) {
     return { reason: 'otherProvider' };
   }
+  // AMOUNT-G (D3): a bill read whole whose amount was not kept is a bill of its provider, of
+  // any length: only its amount was not read (the card of a bill read in part)
+  if (parseResult?.amountNotKept) return { reason: 'partial', missing: ['totalAmount'] };
   const p = parseResult?.partial;
   if (!p || !looksLikeFullBillText(parseResult?.rawText)) return { reason: 'notRecognised' };
   if (provider === 'eydap' || provider === 'nova') {
@@ -1235,7 +1242,8 @@ export function _refusalOf(parseResult: any): BillRefusal {
 function _partialParsed(parseResult: any, missing: string[]): Record<string, unknown> {
   const p = parseResult.partial;
   const parsed: Record<string, unknown> = {
-    provider: 'deh',
+    // (AMOUNT-G: a bill read whole whose amount was not kept carries its own provider)
+    provider: p.provider || 'deh',
     ocrText: (parseResult.rawText || '').slice(0, 4000),
     textSource: parseResult.textSource,
     missingFields: missing
@@ -2518,7 +2526,8 @@ async function _parseAndFinish(
           suggestedMatch = await deps.findMatch(
             realm.realmId,
             parsed.billingIdNormalized,
-            [],
+            // AMOUNT-G (D1): a bill read whole is matched by every number, as when accepted
+            parseResult.partial?.alternateBillingIds || [],
             parsed.provider
           );
         }

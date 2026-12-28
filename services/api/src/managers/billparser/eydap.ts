@@ -79,6 +79,21 @@ import {
   PartialBillFields,
   normalizeBillingId
 } from './types.js';
+import {
+  EYDAP_AMOUNT,
+  agreed,
+  besideLeftBox,
+  boxDistance,
+  cellLines,
+  columnValueLines,
+  distinctBoxes,
+  linePages,
+  rowValueLine,
+  sameBox,
+  usableLayout,
+  type AmountKind,
+  type TextLayout
+} from './amountrow.js';
 
 // ─── primitives ──────────────────────────────────────────────────────────────
 // Deliberately duplicated from deh.ts rather than shared: these two are the ONLY
@@ -294,6 +309,116 @@ function amountAfterLabel(
   return null;
 }
 
+
+/**
+ * Each print of `label` that gives an amount on a page read with boxes: its figure `n`, the line
+ * of the box it is printed in `k` (the label's own box when the figure follows it there) and the
+ * label's line. F2 counts boxes, not prints.
+ */
+function printsOnRows(
+  lines: string[],
+  label: RegExp,
+  layout: TextLayout | null,
+  kind: AmountKind,
+  blockLabels: number[] = [],
+  columnLines: number[] = []
+): { n: number; k: number; label: number }[] {
+  if (!layout) return [];
+  const found: { n: number; k: number; label: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lm = lines[i].match(label);
+    if (!lm || lm.index == null) continue;
+    const own = lines[i]
+      .slice(lm.index + lm[0].length, lm.index + lm[0].length + SAME_LINE_REACH)
+      .replace(/^\s*(?:\(\s*ΕΥΡ[ΩО]?\s*\))?\s*:?\s*/, '')
+      .trim();
+    const j = EYDAP_AMOUNT.test(own) ? i : rowValueLine(lines, layout, i, kind, EYDAP_AMOUNT, blockLabels, columnLines);
+    const n = j < 0 ? null : parseAmount(j === i ? own : lines[j]);
+    if (n !== null && n >= 0) found.push({ n, k: j, label: i });
+  }
+  return found;
+}
+
+/** F1: the labels of the previous balance in the arithmetic (ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ), and those outside it. */
+const BALANCE_PARTS = [/ΑΠΟ\s+ΛΟΓΑΡΙΑΣΜΟΥΣ/i, /ΑΠΟ\s+ΠΡΟΣΑΥΞΗΣΕΙΣ/i, /ΑΠΟ\s+ΑΛΛΗ\s+ΑΙΤΙΑ/i];
+const BALANCE_OUTSIDE = [/ΠΙΣΤΩΤΙΚΟ/i, /ΠΡΟΗΓ\.?\s*ΚΕΡΜΑΤΑ/i, /ΥΠΕΡ\s+ΤΡΙΤΩΝ\s+ΧΡΕΩΣΕΙΣ/i];
+const BLOCK_LABELS = [
+  /ΠΛΗΡΩΤΕΟ/i, /ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i, /ΠΡΟΗΓΟΥΜΕΝΕΣ\s+ΟΦΕΙΛΕΣ/i, /ΤΡΕΧΩΝ\s+ΛΟΓΑΡΙΑΣΜΟΣ/i, ...BALANCE_PARTS, ...BALANCE_OUTSIDE
+];
+/**
+ * R-iv: the two boxes the real bill prints side by side, rows level: the left box (the current account: its
+ * six lines and «ΜΕΡΙΚΟ ΣΥΝΟΛΟ») and the money block (the previous balance and «ΠΛΗΡΩΤΕΟ(ΕΥΡΩ)»). Each label
+ * at the start of its own box («ΑΠΟΧΕΤΕΥΣΗ 75%»), never a word inside a note.
+ */
+const LEFT_BOX = [/^ΤΡΕΧΩΝ\s+ΛΟΓΑΡΙΑΣΜΟΣ/i, /^ΣΥΝΟΛΟ\s+ΤΙΜΗΜΑΤΟΣ/i, /^ΠΑΓΙΟ\s+ΤΕΛΟΣ/i, /^ΠΕΡΙΒΑΛΛ/i, /^ΑΠΟΧΕΤΕΥΣΗ/i, /^ΦΠΑ\s+ΕΠΙ/i, /^ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i];
+const MONEY_BLOCK = [
+  /^ΠΡΟΗΓΟΥΜΕΝΕΣ\s+ΟΦΕΙΛΕΣ/i, /^ΑΠΟ\s+ΛΟΓΑΡΙΑΣΜΟΥΣ/i, /^ΑΠΟ\s+ΠΡΟΣΑΥΞΗΣΕΙΣ/i, /^ΑΠΟ\s+ΑΛΛΗ\s+ΑΙΤΙΑ/i, /^ΠΙΣΤΩΤΙΚΟ/i,
+  /^ΠΡΟΗΓ\.?\s*ΚΕΡΜΑΤΑ/i, /^ΥΠΕΡ\s+ΤΡΙΤΩΝ/i, /^ΠΛΗΡΩΤΕΟ\s*\(/i
+];
+/** In a balance cell: «0.00», «200.00» (a dot for the comma, two decimals; never «1.234.56»). */
+const DOT_FIGURE = /^\d{1,7}\.\d{2}$/;
+/** F1 (d): a label is recognised through the 0 / O / Ο look-alikes («ΛΟΓΑΡΙΑΣΜ0ΥΣ»). */
+const lookAlike = (t: string) => t.replace(/[0OΟ]/g, 'Ο');
+
+/**
+ * F1, NOT READ IS NOT ABSENT: the previous balance (+ surcharges, + other causes) of the payable's
+ * page, or null when it is UNKNOWN. A part is 0 only when no label of it is recognised on the
+ * page, or when the label's VALUE CELL is empty (amountrow.ts cellLines: its row, bounded by the
+ * value column of its block, located by the figure box of the nearest «ΠΛΗΡΩΤΕΟ» print);
+ * ΕΥΔΑΠ prints a zero balance as an empty cell. UNKNOWN: a box in the cell that is not one amount
+ * (a misread «2OO,OO», a date), two boxes in it, two prints of the label that disagree, a cell
+ * that cannot be bounded, a part that is one of the payable's or the subtotal's boxes, or one box
+ * for two parts (F2). The labels outside the arithmetic (a credit, the coins carried over, third
+ * parties' charges: their signs are not known) must have an empty cell, or a 0,00, else UNKNOWN.
+ */
+function balanceOnPage(
+  lines: string[],
+  layout: TextLayout | null,
+  linePage: number[],
+  page: number,
+  payable: { n: number; k: number; label: number }[],
+  subtotal: { n: number; k: number; label: number }[]
+): number | null {
+  // the value column of the balance's block (ΠΡΟΗΓΟΥΜΕΝΕΣ ΟΦΕΙΛΕΣ, the payable's money box): the
+  // nearest «ΠΛΗΡΩΤΕΟ» print's figure box
+  const refs = payable.filter((r) => r.label >= 0);
+  // F2 (AMOUNT-G): a box overlapping one already taken is that box
+  const taken = [...payable, ...subtotal].map((r) => r.k);
+  const isTaken = (k: number) => taken.some((t) => sameBox(layout, t, k));
+  // the block's labels a figure of the value column can belong to (its nearest row wins)
+  const owners = lines.flatMap((l, i) =>
+    linePage[i] === page && BLOCK_LABELS.some((re) => re.test(lookAlike(l))) ? [i] : []
+  );
+  let total = 0;
+  for (const [labels, inArithmetic] of [[BALANCE_PARTS, true], [BALANCE_OUTSIDE, false]] as const) {
+    for (const label of labels) {
+      const values: number[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (linePage[i] !== page || !label.test(lookAlike(lines[i]))) continue;
+        const ref = refs
+          .map((r) => ({ r, d: boxDistance(layout, i, r.label) }))
+          .filter((x) => Number.isFinite(x.d))
+          .sort((x, y) => x.d - y.d)[0]?.r;
+        const cell = ref ? cellLines(lines, layout, i, ref.k, owners) : null;
+        if (!cell || cell.length > 1) return null;
+        if (!cell.length) { values.push(0); continue; }
+        const k = cell[0], t = String(lines[k] ?? '').trim();
+        // in a balance cell only, a figure with a DOT for ΕΥΔΑΠ's comma and two decimals («0.00»,
+        // «200.00») is that figure: the equation still has to hold with it
+        const n = EYDAP_AMOUNT.test(t) ? parseAmount(t) : DOT_FIGURE.test(t) ? Number(t) : null;
+        if (n === null || isTaken(k)) return null;
+        taken.push(k);
+        values.push(n);
+      }
+      if (!values.length) continue;
+      const v = agreed(values);
+      if (v === null || (!inArithmetic && Math.round(v * 100) !== 0)) return null;
+      if (inArithmetic) total += v;
+    }
+  }
+  return total;
+}
+
 /** The value on the line after a label, matched by shape. */
 /**
  * A line that is itself a LABEL — all-caps Greek/Latin with no digits and no money.
@@ -449,10 +574,14 @@ function integerLines(lines: string[]): number[] {
     .map((l) => parseInt(l, 10));
 }
 
-/** `source`: where the text came from (index.ts parseBillPdf's `textSource`); AMOUNT-1 reads it. */
+/**
+ * `source`: where the text came from (index.ts parseBillPdf's `textSource`); AMOUNT-1 reads it.
+ * `layout`: the recogniser's boxes of its lines (a photo, a scanned page); AMOUNT-2 reads them.
+ */
 export function parseEydapBill(
   text: string,
-  source?: BillParseResult['textSource']
+  source?: BillParseResult['textSource'],
+  layout?: TextLayout | null
 ): BillParseResult {
   if (!text) {
     return {
@@ -462,6 +591,10 @@ export function parseEydapBill(
     };
   }
   const lines = text.split('\n');
+  // AMOUNT-2: a page the recogniser read hands its boxes over (a photo, a scanned page); R14:
+  // when none of them is usable the amounts are not read (never today's text order there)
+  const boxed = Array.isArray(layout);
+  const rowLayout = boxed ? usableLayout(lines, layout) : null;
   const missing: string[] = [];
   const warnings: string[] = [];
 
@@ -548,9 +681,55 @@ export function parseEydapBill(
 
   // ─── money ─────────────────────────────────────────────────────────────────
   // «ΠΛΗΡΩΤΕΟ(ΕΥΡΩ) :» has no space before the bracket on the real bill.
-  const payable = amountAfterLabel(lines, /ΠΛΗΡΩΤΕΟ\s*\(?ΕΥΡ[ΩО]?\)?\s*:?|ΠΛΗΡΩΤΕΟ/i);
-  const subtotal = amountAfterLabel(lines, /ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i);
-  let totalAmount = payable ?? subtotal;
+  const PAYABLE = /ΠΛΗΡΩΤΕΟ\s*\(?ΕΥΡ[ΩО]?\)?\s*:?|ΠΛΗΡΩΤΕΟ/i;
+  // On a page read with boxes, every print of the payable: each «ΠΛΗΡΩΤΕΟ» on its row and (R15's
+  // fourth source) the header's «ΠΟΣΟ ΠΛΗΡΩΜΗΣ (ΕΥΡΩ)» figure below it. F3: the sources of the
+  // bill's page (another page neither confirms nor contradicts); F2: a box counts
+  // once; R12: they must agree. The subtotal, the balance and AMOUNT-1's strings come from that page.
+  const linePage = boxed ? linePages(lines) : [];
+  const payRows = boxed ? printsOnRows(lines, PAYABLE, rowLayout, 'total') : [];
+  const payAll = [
+    ...payRows,
+    ...(boxed
+      ? columnValueLines(lines, rowLayout, /ΠΟΣΟ\s+ΠΛΗΡ[ΩΟ]ΜΗΣ/i, /^$/, EYDAP_AMOUNT).flatMap((k) => {
+          const n = parseAmount(lines[k]);
+          return n !== null && n >= 0 ? [{ n, k, label: -1 }] : [];
+        })
+      : [])
+  ];
+  // F3 (AMOUNT-G): the bill's page is the page its identity was read on (the meter number, else the
+  // account, else the registry number, as `primary` below): the amounts and the identity come from
+  // one page, and a figure of another page of the document confirms nothing
+  const idAt = meterSerial
+    ? text.search(METER_SERIAL)
+    : accountMatch
+      ? (accountMatch.index ?? -1)
+      : registryNumber
+        ? text.search(REGISTRY_NUMBER)
+        : -1;
+  const figurePage = boxed && idAt >= 0 ? linePage[text.slice(0, idAt).split('\n').length - 1] : -1;
+  const onPage = (k: number) => !boxed || linePage[k] === figurePage;
+  const payBoxes = distinctBoxes(payAll.filter((p) => onPage(p.k)), rowLayout);
+  const payable = boxed ? agreed(payBoxes.map((p) => p.n)) : amountAfterLabel(lines, PAYABLE, 2, 0);
+  // the subtotal: on its row, on the payable's page, never one of the payable's boxes (F2), never a box of
+  // the money block beside its box (R-iv: with its own figure lost, its row reaches «ΠΛΗΡΩΤΕΟ(ΕΥΡΩ)»'s)
+  const labelsOf = (res: RegExp[]) => lines.flatMap((l, i) => (res.some((re) => re.test(lookAlike(l.trim()))) ? [i] : []));
+  const blockLabels = boxed ? besideLeftBox(rowLayout, labelsOf(MONEY_BLOCK), labelsOf(LEFT_BOX)) : [];
+  // the block's value column: the figures «ΠΛΗΡΩΤΕΟ» was read from on its row (not from its own box)
+  const payColumn = payRows.filter((p) => p.k !== p.label).map((p) => p.k);
+  const subBoxes = boxed
+    ? distinctBoxes(
+        printsOnRows(lines, /ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i, rowLayout, 'subtotal', blockLabels, payColumn).filter((p) => onPage(p.k)),
+        rowLayout
+      )
+    : [];
+  const subtotal = boxed
+    ? subBoxes.some((p) => payBoxes.some((q) => sameBox(rowLayout, q.k, p.k)))
+      ? null
+      : agreed(subBoxes.map((p) => p.n))
+    : amountAfterLabel(lines, /ΜΕΡΙΚΟ\s+ΣΥΝΟΛΟ/i, 2, 0);
+  // on a page read with boxes the subtotal never stands in for the payable
+  let totalAmount = boxed ? payable : payable ?? subtotal;
   if (totalAmount === null || !(totalAmount > 0)) missing.push('totalAmount');
 
   // The current-period breakdown. Each is optional — a bill may legitimately omit
@@ -622,11 +801,20 @@ export function parseEydapBill(
       if (breakdownSum < subtotal) {
         subtotalTrusted = breakdownSum;
         warnings.push('subtotal-label-overridden-by-breakdown-sum');
+        // RULE 9, the owner's answer of 27/12/2026 («Photos: do not read the share on a
+        // mismatch»): on a page read with boxes the amount is then not read (read in part).
+        if (boxed) {
+          totalAmount = null;
+          missing.push('totalAmount');
+        }
       } else {
         // The label is already the lower figure, so it stands. Still a disagreement worth
         // naming: itemised lines that exceed the stated subtotal mean something was
         // misread, and the operator should compare against the paper before confirming.
         warnings.push('breakdown-exceeds-subtotal');
+        // NOT held against the subtotal on a photo either: there the six lines are paired in
+        // text order and a HIGHER sum is the lines' error (refusing on it lost 37,8 % of the
+        // right readings and stopped no wrong one: /tmp/amount2/r13-cost.md, MEASURED.md)
       }
     }
   } else if (subtotal === null && haveWholeBreakdown) {
@@ -816,13 +1004,29 @@ export function parseEydapBill(
   // Only on text the recogniser read: a PDF's own text layer is the document's own figures, and
   // there a page holding nothing but a string sits apart from the page that prints the amount.
   const recognised = source === 'image-ocr' || source === 'pdf-ocr';
+  // F3: on a page read with boxes, only the strings of the payable's page are held against it
   const stringCents = lines
-    .map((l) => l.match(PAYMENT_STRING)?.[1])
+    .map((l, i) => (onPage(i) ? l.match(PAYMENT_STRING)?.[1] : undefined))
     .filter((v): v is string => !!v)
     .map((v) => parseInt(v.slice(16, 25), 10));
   if (recognised && totalAmount !== null && stringCents.length && !stringCents.some(amountAgrees)) {
     totalAmount = null;
     missing.push('totalAmount');
+  }
+  // R16: on a page read with boxes a figure is accepted only when the bill confirms it, and the
+  // share is confirmed only by the bill's arithmetic: «ΜΕΡΙΚΟ ΣΥΝΟΛΟ» + the previous balance and
+  // what goes with it = the payable, to the cent; else the bill is read only in part. That
+  // equation is also the payable's second source (R15); its other sources (every «ΠΛΗΡΩΤΕΟ», the
+  // header's figure, the string) can only refuse: R12, AMOUNT-1.
+  if (boxed && totalAmount !== null && payable !== null) {
+    const balance = balanceOnPage(lines, rowLayout, linePage, figurePage, payRows.filter((p) => onPage(p.k)), subBoxes);
+    const cents = (v: number) => Math.round(v * 100);
+    const sumAgrees =
+      subtotal !== null && balance !== null && cents(subtotal) + cents(balance) === cents(payable);
+    if (!sumAgrees) {
+      totalAmount = null;
+      if (!missing.includes('totalAmount')) missing.push('totalAmount');
+    }
   }
   const mark = text.match(MARK)?.[1] || null;
   const tariff = text.match(TARIFF)?.[1] || null;
@@ -970,4 +1174,28 @@ export function parseEydapBill(
   };
 
   return { success: true, bill, detectedProvider: 'eydap' };
+}
+
+/**
+ * AMOUNT-G: a bill parseEydapBill read whole whose amount is NOT READ (index.ts: an amount the
+ * second reader does not confirm is not read): that bill with ONLY its amounts removed, neither the
+ * payable nor the share nor the previous balance, every other field today's own (the payment code,
+ * the alternates the expense is matched by), marked as its «assemble» step marks a bill it read in part.
+ */
+export function eydapAmountNotRead(bill: ParsedBill): BillParseResult {
+  const missing = ['totalAmount'];
+  const partial: PartialBillFields = {
+    ...bill,
+    totalAmount: undefined,
+    chargeableAmount: undefined,
+    priorBalance: undefined,
+    missingFields: missing
+  };
+  return {
+    success: false,
+    error: `Ο λογαριασμός ΕΥΔΑΠ διαβάστηκε μερικώς (λείπει: ${missing.join(', ')})`,
+    detectedProvider: 'eydap',
+    partial,
+    amountNotKept: true
+  };
 }
