@@ -62,11 +62,15 @@ const SETS = {
   BTN: ['ΘΗΤΑ ΩΜΕΓΑΣ', 'ΔΟΚΙΜΗ ΣΙΓΜΑ']
 };
 
-/** The recogniser's answer: a transcript, or [transcript, value, accept] (accepted unless false). */
+/**
+ * The recogniser's answer: a transcript, or [transcript, value, accept, truncMargin] (accepted
+ * unless false; a margin only when the row gives one, EARS-A2).
+ */
 function heard(mode, said) {
-  const [transcript, value, accept = true] = Array.isArray(said) ? said : [said, null];
+  const [transcript, value, accept = true, truncMargin] = Array.isArray(said) ? said : [said, null];
   const reason = accept ? 'rank' : 'low_lr';
-  return { ok: true, mode, transcript, value, p: accept ? 0.97 : 0.4, lr: accept ? -10 : -300, accept, reason, nFrames: 120, ms: 300 };
+  const margin = truncMargin !== undefined ? { truncMargin } : {};
+  return { ok: true, mode, transcript, value, p: accept ? 0.97 : 0.4, lr: accept ? -10 : -300, accept, reason, nFrames: 120, ms: 300, ...margin };
 }
 
 async function run(row) {
@@ -680,7 +684,22 @@ const ROWS = [
   {'id': 'WP-017', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ποιοι πλήρωσαν;'], 'want': ['whoPaid', 12, 2026, 'confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
   {'id': 'WP-018', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317', 'ποιοι πλήρωσαν τον Οκτώβριο'], 'want': ['whoPaid', 10, 2026, 'month', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, null, null, []]},
   {'id': 'WP-019', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317', 'ποιοι πλήρωσαν τον Οκτώβριο', 'Αύγουστος'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
-  {'id': 'WP-020', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'όχι', 'ποιος χρωστάει;'], 'want': ['whoPaid', 12, 2026, 'fix', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]}
+  {'id': 'WP-020', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'όχι', 'ποιος χρωστάει;'], 'want': ['whoPaid', 12, 2026, 'fix', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
+  // (EARS-A2) a cut amount note (its margin −4 or above) is taken; where it would confirm, the bot asks the amount again
+  {'id': 'EARSA2-001', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, '87'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -3.81]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]},
+  {'id': 'EARSA2-002', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'Σεπτέμβριος'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -3.81]], 'want': ['amount', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, 8, 2026, []]},
+  {'id': 'EARSA2-003', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -4.01]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, 8, 2026, []]},
+  {'id': 'EARSA2-004', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, null]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, 8, 2026, []]},
+  {'id': 'EARSA2-005', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα', null, 'Αύγουστος', '87'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]},
+  {'id': 'EARSA2-006', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα', null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['month', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, null, null, []]},
+  {'id': 'EARSA2-007', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, null, '87'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2], ['ΟΓΔΟΝΤΑ ΠΕΝΤΕ', 85, true, -0.5]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]},
+  {'id': 'EARSA2-008', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2], ['ΟΓΔΟΝΤΑ ΕΦΤΑ', 87, true, null]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]},
+  {'id': 'EARSA2-009', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'ενοίκιο Δοκιμή 300 Σεπτέμβριος'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['confirm', 'ΔΟΚΙΜΗ ΣΙΓΜΑ', 300, 9, 2026, ['abandoned']]},
+  {'id': 'EARSA2-010', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, '87 Σεπτέμβριος'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]},
+  {'id': 'EARSA2-011', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'ενοίκιο Θήτα 87'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['month', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, null, null, ['abandoned']]},
+  {'id': 'EARSA2-012', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα', null, 'Αύγουστος', null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2], ['ΟΓΔΟΝΤΑ ΠΕΝΤΕ', 85, true, -0.5]], 'want': ['amount', 'ΘΗΤΑ ΩΜΕΓΑΣ', 85, 8, 2026, []]},
+  {'id': 'EARSA2-013', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'ναι'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['amount', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, 8, 2026, []]},
+  {'id': 'EARSA2-014', 'people': 'BTN', 'msgs': [null, null, '87'], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΟΓΔΟΝΤΑ', 80, true, 0]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]}
 ];
 
 describe('the corpus of both review passes (fixed clock 22/12/2026)', () => {

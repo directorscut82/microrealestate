@@ -204,6 +204,9 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       expiresAt: Date, // the dialogue's time limit; the sweep abandons the record after it
       confirmationDelivered: Boolean, // Telegram accepted the last confirmation
       chatId: String, // the chat it is held in: a yes or a press counts only there
+      // (EARS-A2) the amount held came from a voice note that may be cut: the bot asks it again
+      // where it would confirm (both modes; absent: not marked)
+      cutAmount: Boolean,
       // EXECUTE records only: Telegram accepted the buttons of the last message that carried them
       // (the nonce names that confirmation either way)
       buttonsDelivered: Boolean,

@@ -1181,8 +1181,9 @@ async function runExecute(row, { answerT1 = true, append = '' } = {}) {
   let asking = null;
   let answered = null;
   const heard = (mode, s) => {
-    const [transcript, value, accept = true] = Array.isArray(s) ? s : [s, null];
-    return { ok: true, mode, transcript, value, p: accept ? 0.97 : 0.4, lr: accept ? -10 : -300, accept, reason: accept ? 'rank' : 'low_lr', nFrames: 120, ms: 300 };
+    // (EARS-A2) a row's truncation margin, when it gives one, as the corpus's own recogniser does
+    const [transcript, value, accept = true, truncMargin] = Array.isArray(s) ? s : [s, null];
+    return { ok: true, mode, transcript, value, p: accept ? 0.97 : 0.4, lr: accept ? -10 : -300, accept, reason: accept ? 'rank' : 'low_lr', nFrames: 120, ms: 300, ...(truncMargin !== undefined ? { truncMargin } : {}) };
   };
   const voiceDeps = {
     now: () => CORPUS_NOW,

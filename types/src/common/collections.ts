@@ -902,6 +902,8 @@ export namespace CollectionTypes {
     expiresAt?: Date;
     confirmationDelivered?: boolean;
     chatId?: string;
+    // (EARS-A2) the amount held came from a voice note that may be cut (both modes)
+    cutAmount?: boolean;
     // EXECUTE records only: the buttons of the last message that carried them were accepted
     buttonsDelivered?: boolean;
     // EXECUTE mode (api botexecution.ts); absent: a rehearsal

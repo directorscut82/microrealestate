@@ -169,7 +169,8 @@ describe('what the router claims', () => {
               accept: true,
               reason: 'rank',
               nFrames: 138,
-              truncMargin: -0.44,
+              // (EARS-A2) a complete note's margin: −4 or above would mark the amount as cut
+              truncMargin: -14.67,
               truncAlt: 88,
               ms: 2711
             }
@@ -212,7 +213,7 @@ describe('what the router claims', () => {
         p: 0.8786,
         lr: -6.1,
         nFrames: 138,
-        truncMargin: -0.44,
+        truncMargin: -14.67,
         truncAlt: 88,
         accept: true,
         reason: 'rank',

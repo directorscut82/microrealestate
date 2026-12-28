@@ -102,8 +102,8 @@ export interface VoiceDecode {
 export interface Utterance {
   text: string;
   source: 'voice' | 'text';
-  /** voiceasr's verdict for a voice AMOUNT reply; unused for text. */
-  voiceAmount?: { value: number | null; accept: boolean; reason: string };
+  /** voiceasr's verdict for a voice AMOUNT reply; unused for text. `cut`: its margin says the note may be cut (EARS-A2). */
+  voiceAmount?: { value: number | null; accept: boolean; reason: string; cut?: boolean };
   voiceYesNo?: { value: 'yes' | 'no' | null; accept: boolean };
   voiceMonth?: { value: number | null; accept: boolean };
 }
@@ -192,6 +192,12 @@ export interface VoiceSession {
    * buttons were refused (the act's claim needs it): this says whether they are on screen.
    */
   buttonsDelivered?: boolean;
+  /**
+   * (EARS-A2) The amount held came from a voice note whose truncation margin is a number of −4 or
+   * above (it may be cut): where the confirmation would be shown the amount is asked again
+   * (`cutGate`). Cleared whenever the amount is given again or replaced.
+   */
+  cutAmount?: true;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
@@ -372,6 +378,17 @@ function isYearCandidate(w: Word, now: number): boolean {
 // The readings of a voice note (Y4): a value taken from one of them was spoken. Kept apart
 // from the reading itself, which the existing suites compare whole.
 const SPOKEN = new WeakSet<Reading>();
+// (EARS-A2) the readings whose amount came from a note that may be cut, kept apart the same way
+const CUT = new WeakSet<Reading>();
+
+/**
+ * (EARS-A2) An accepted amount whose truncation margin is a number of −4 or above: a LONGER
+ * amount explains the same audio about as well (the recogniser's measure of a note cut mid-word,
+ * its threshold left to the api). No margin, or one that is not a number: not cut.
+ */
+export function isCutAmount(d: Pick<VoiceDecode, 'mode' | 'accept' | 'truncMargin'>): boolean {
+  return d.mode === 'amount' && d.accept === true && typeof d.truncMargin === 'number' && d.truncMargin >= -4;
+}
 // (Y2) A method word's own separators, set aside before and after it, and the sentence marks
 // that may follow it (they stay in the text: a question stays a question).
 const LEADING = /^[,\-–—/()[\]«»"']*/;
@@ -637,6 +654,7 @@ export function extractSlots(
   if (utt.source === 'voice') {
     if (utt.voiceAmount?.accept && utt.voiceAmount.value != null) {
       out.amount = { value: utt.voiceAmount.value, source: 'voice' };
+      if (utt.voiceAmount.cut) CUT.add(out);
     }
   } else {
     const marked = numbers.filter((i) => ws[i].currency);
@@ -851,6 +869,8 @@ export interface Reply {
   preview?: true;
   /** (EXEC-1b-B1b) The confirmation shown again because only its button counts: T5 at its end. */
   hint?: true;
+  /** (EARS-A2) The amount asked again where the confirmation would be: stored as that confirmation is. */
+  gate?: true;
 }
 
 /** The buttons' labels and the key each press carries (`vc:<nonce>:<key>`). */
@@ -1164,6 +1184,24 @@ export function refusedReply(session: VoiceSession, text: string): Reply {
   return { say: text, asked: 'whatToFix', expectMode: 'command', keyboard: 'fixExecute' };
 }
 
+/**
+ * (EARS-A2) THE GATE, where a dialogue whose amount came from a note that may be cut would be
+ * shown its confirmation (in EXECUTE mode its quote): the existing sentence of a cut note, and the
+ * dialogue where «Όχι» → «Ποσό» puts it (every piece held, the amount being asked), so the
+ * answer is read by the code of that state. Not a correction of the landlord's: `corrections`
+ * stays as it is.
+ */
+export function cutGate(session: VoiceSession, now: number): Reply {
+  // the time limit runs from when the question is sent, as a press of «Ποσό» renews it (`now`:
+  // the api's clock, not the message's date)
+  session.expiresAt = now + TTL_MS;
+  session.quote = undefined;
+  session.asked = 'amount';
+  session.phase = 'collecting';
+  const again = askFor('amount');
+  return { ...again, say: again.say + ' Η ηχογράφηση κόπηκε — πείτε το ξανά.', gate: true };
+}
+
 /** The next question, or the confirmation when every piece is there. */
 function proceed(session: VoiceSession): Reply {
   const miss = missingPiece(session);
@@ -1214,8 +1252,12 @@ function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month' | 'meth
   if (slot === 'person') {
     session.slots.person = found.person;
     session.candidates = undefined;
-  } else if (slot === 'amount') session.slots.amount = found.amount;
-  else if (slot === 'method') {
+  } else if (slot === 'amount') {
+    session.slots.amount = found.amount;
+    // (EARS-A2) the mark follows the amount held: set by a cut note's, gone with any other
+    if (CUT.has(found)) session.cutAmount = true;
+    else delete session.cutAmount;
+  } else if (slot === 'method') {
     // (X4) two different methods in a correction: the method is no longer known, it is asked
     if (found.methodTie) delete session.slots.method;
     else session.slots.method = found.method;
@@ -1387,6 +1429,8 @@ export function sessionFromRecord(row: any): VoiceSession | null {
     // with an EXECUTE mode was begun in such an organisation too
     ...(vc.executeOrg === true || execute ? { executeOrg: true } : {}),
     ...(vc.spoken ? { spoken: true } : {}),
+    // (EARS-A2) in both modes; a record made before it has none
+    ...(vc.cutAmount === true ? { cutAmount: true as const } : {}),
     ...(execute
       ? {
           mode: 'execute' as const,

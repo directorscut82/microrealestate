@@ -40,7 +40,8 @@
  *   chat {chatId} → {chat: the chat as a person reads it: who, text, the buttons still shown}
  *   status → {polls, waiting}   reset   fail {method, status, times?, body?}
  *   hold {method, ms}   clock {advanceMs?, pressMaxAgeMs?} → {now, pressMaxAgeMs}
- *   recognise {mode?, transcript, value, accept, p, lr}  queued for `POST /recognize?mode=…`
+ *   recognise {mode?, transcript, value, accept, p, lr, truncMargin?, truncAlt?}  queued for
+ *     `POST /recognize?mode=…`
  *   heard → {heard: what the recogniser was asked}
  *   A control message may name `token`; without it, the first bot that called the Bot API.
  *
@@ -444,6 +445,8 @@ export function createFakeTelegram() {
         accept: r.accept ?? true,
         reason: r.reason ?? '',
         nFrames: r.nFrames ?? 100,
+        // the truncation margin (amount mode) and its longer amount, only when the test tells one
+        ...('truncMargin' in r ? { truncMargin: r.truncMargin, truncAlt: r.truncAlt ?? null } : {}),
         ms: 1
       }
     ];

@@ -24,6 +24,7 @@ import {
   BUTTONS_NOT_SENT,
   buttonOnly,
   confirmAgain,
+  cutGate,
   confirmAnswer,
   couldBeCommand,
   doneRerun,
@@ -31,6 +32,7 @@ import {
   EXECUTING,
   extractSlots,
   isCommand,
+  isCutAmount,
   LEDGER_REFUSED,
   mustRerun,
   noteRerun,
@@ -387,7 +389,9 @@ export async function handleVoiceCommand(
               voiceAmount: {
                 value: typeof rec.value === 'number' ? rec.value : null,
                 accept: rec.accept,
-                reason: rec.reason
+                reason: rec.reason,
+                // (EARS-A2) its margin says the note may be cut: the amount is taken, and marked
+                ...(isCutAmount(decode) ? { cut: true } : {})
               }
             }
           : {}),
@@ -660,7 +664,8 @@ async function deliver(
   }
   // (EXEC-1b) an EXECUTE dialogue is a record from its first reply on: its buttons (the
   // method's, the corrections' after a refusal) and its stage survive a restart
-  if (deps.pendingSession && (session.recorded || reply.asked === 'confirm' || session.mode === 'execute')) {
+  // (EARS-A2) the gate stands where the first confirmation would have been: stored as it would
+  if (deps.pendingSession && (session.recorded || reply.asked === 'confirm' || reply.gate || session.mode === 'execute')) {
     await deps.saveSample(session);
     session.recorded = true;
   }
@@ -678,7 +683,8 @@ async function look(
   reply: Reply,
   deps: VoiceHandlerDeps
 ): Promise<Reply> {
-  if (!reply.preview) return reply;
+  // (EARS-A2) THE GATE: a confirmation of an amount from a note that may be cut is not shown
+  if (!reply.preview) return reply.asked === 'confirm' && session.cutAmount ? cutGate(session, deps.now().getTime()) : reply;
   if (!session.quote) {
     let answer: Awaited<ReturnType<NonNullable<VoiceHandlerDeps['previewPayment']>>>;
     try {
@@ -693,6 +699,8 @@ async function look(
     }
     session.quote = answer.quote;
   }
+  // (EARS-A2) THE GATE in EXECUTE mode: at the quote that «Ναι» would record
+  if (session.cutAmount) return cutGate(session, deps.now().getTime());
   return quoteConfirm(session, !!reply.hint);
 }
 
