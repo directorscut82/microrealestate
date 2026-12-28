@@ -1,5 +1,20 @@
 import { cn } from '../utils';
 
+// A row of shortcut buttons on a phone (below 768 px), as the dashboard strip
+// does it (BAR390): the label at 11 px (the text-label size, written as a value
+// because cn() drops the named token beside a text colour), on as many lines as
+// it needs (the clamp unset, its box kept), no side padding; the keyboard's focus
+// ring drawn inside the button, because a row that scrolls sideways cuts what is
+// painted outside it. The row itself takes columns never narrower than their
+// longest word (repeat(N, minmax(min-content, 1fr)) columns) and scrolls
+// sideways inside itself (max-md:overflow-x-auto) where they do not fit; the
+// tenant page's six wrap onto further rows instead. A computer is untouched:
+// every class here is max-md.
+export const PHONE_BUTTON =
+  'max-md:px-0 max-md:focus-visible:ring-inset max-md:focus-visible:ring-offset-0';
+export const PHONE_LABEL =
+  'max-md:px-0 max-md:text-[0.6875rem] max-md:leading-[1.4] max-md:[-webkit-line-clamp:unset]';
+
 /*
  * ShortcutButton — DESIGN.md Components / dashboard shortcut.
  *

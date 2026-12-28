@@ -69,7 +69,8 @@ const COMPUTER_WORDS = [
 ];
 const SHORT_WORDS = ['Πληρωμή', 'Τερματισμός', 'Προσθήκη', 'Δημιουργία'];
 // The class a ShortcutButton had on `nas` (the cut-down cn() having dropped `text-label`):
-// the three other pages that use it pass no class of their own.
+// a button given no class of its own still renders exactly so (since PHONE-23 the three other
+// pages pass the strip's phone classes: phoneLegendAndButtons.test.jsx).
 const NAS_BUTTON_CLASS =
   'group relative flex flex-col items-center justify-start gap-2 h-full min-h-[80px] w-full px-2 py-3 font-medium text-ink-soft text-center leading-tight rounded-md border border-stone-line bg-bone transition-colors duration-base ease-out-quart hover:bg-cream hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea focus-visible:ring-offset-2 focus-visible:ring-offset-bone disabled:pointer-events-none disabled:opacity-50';
 
@@ -224,7 +225,7 @@ test('a member who is not an administrator gets four buttons (no «Δημιου�
   expect(labels()).toEqual(COMPUTER_WORDS.slice(0, 4));
 });
 
-test('a ShortcutButton without labelClassName renders as on nas: the three other pages keep their clamp', () => {
+test('a ShortcutButton without className or labelClassName renders as on nas: its label keeps the clamp', () => {
   act(() => root.render(<ShortcutButton label="Πίσω" dataCy="x" />));
   const b = container.querySelector('[data-cy=x]');
   expect(b.className).toBe(NAS_BUTTON_CLASS);

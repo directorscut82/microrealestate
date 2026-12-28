@@ -13,7 +13,10 @@ import { LuPlusCircle } from 'react-icons/lu';
 import MemberFormDialog from '../../../components/organization/members/MemberFormDialog';
 import Members from '../../../components/organization/Members';
 import Page from '../../../components/Page';
-import ShortcutButton from '../../../components/ShortcutButton';
+import ShortcutButton, {
+  PHONE_BUTTON,
+  PHONE_LABEL
+} from '../../../components/ShortcutButton';
 import { StoreContext } from '../../../store';
 import { toast } from 'sonner';
 import { useQuery } from '@tanstack/react-query';
@@ -48,8 +51,10 @@ function AccessSettings() {
     <Page
       loading={isLoading}
       ActionBar={
-        <div className="grid grid-cols-5 gap-1.5 md:gap-4">
+        <div className="grid grid-cols-[repeat(5,minmax(min-content,1fr))] md:grid-cols-5 gap-1.5 md:gap-4 max-md:overflow-x-auto">
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={t('New collaborator')}
             Icon={LuPlusCircle}
             onClick={() => {
@@ -59,6 +64,8 @@ function AccessSettings() {
             disabled={!store.user.isAdministrator}
           />
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={t('New application')}
             Icon={LuPlusCircle}
             onClick={() => {

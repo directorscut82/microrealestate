@@ -551,15 +551,23 @@ export default function MonthFigures({ className, dashboardData }) {
                     <Tooltip content={<CustomTooltip />} />
                   </PieChart>
                 </ChartContainer>
-                <div className="flex justify-between text-body mt-1 px-4 font-mono tabular-nums">
+                {/* The two items stay in the corners while they fit with a gap
+                    between them; when they do not (five- and six-figure
+                    amounts, a narrow card), at any width, the second goes under
+                    the first, both on the left. An item too long for its line
+                    puts its amount under its label's text (pl-4 / -ml-4: the
+                    swatch and its gap are 1rem). */}
+                <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-body mt-1 px-4 font-mono tabular-nums">
                   {/* Bottom-left corner: Owed (Οφειλές) + light swatch. */}
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="size-2.5 rounded-pill"
-                      style={{ background: '#bdb8b1' }}
-                      aria-hidden="true"
-                    />
-                    <span className="text-ink-muted">{t('Owed')}: </span>
+                  <div className="flex flex-wrap items-center gap-1.5 pl-4">
+                    <span className="flex items-center gap-1.5 -ml-4">
+                      <span
+                        className="size-2.5 rounded-pill"
+                        style={{ background: '#bdb8b1' }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-ink-muted">{t('Owed')}: </span>
+                    </span>
                     <span className="font-semibold text-ink">
                       {formatNumber(totalDue)}
                     </span>
@@ -568,13 +576,15 @@ export default function MonthFigures({ className, dashboardData }) {
                       swatch. Was previously labelled 'Collected'
                       (Εισπραχθέντα); locale 'Receipts' renders as
                       'Εισπράξεις' which is the user-correct word. */}
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="size-2.5 rounded-pill"
-                      style={{ background: '#4a4d52' }}
-                      aria-hidden="true"
-                    />
-                    <span className="text-ink-muted">{t('Receipts')}: </span>
+                  <div className="flex flex-wrap items-center gap-1.5 pl-4">
+                    <span className="flex items-center gap-1.5 -ml-4">
+                      <span
+                        className="size-2.5 rounded-pill"
+                        style={{ background: '#4a4d52' }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-ink-muted">{t('Receipts')}: </span>
+                    </span>
                     <span
                       className="font-semibold"
                       style={{ color: paidColor('rent') }}

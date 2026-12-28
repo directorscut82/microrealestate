@@ -18,7 +18,10 @@ import { Label } from '../../../../components/ui/label';
 import { LuPlusCircle } from 'react-icons/lu';
 import NewLeaseDialog from '../../../../components/organization/lease/NewLeaseDialog';
 import Page from '../../../../components/Page';
-import ShortcutButton from '../../../../components/ShortcutButton';
+import ShortcutButton, {
+  PHONE_BUTTON,
+  PHONE_LABEL
+} from '../../../../components/ShortcutButton';
 import { Switch } from '../../../../components/ui/switch';
 import { toast } from 'sonner';
 import { useRouter } from 'next/router';
@@ -77,8 +80,10 @@ function LeasesSettings() {
     <Page
       loading={leasesQuery.isLoading}
       ActionBar={
-        <div className="grid grid-cols-5 gap-1.5 md:gap-4">
+        <div className="grid grid-cols-[repeat(5,minmax(min-content,1fr))] md:grid-cols-5 gap-1.5 md:gap-4 max-md:overflow-x-auto">
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={t('New contract')}
             Icon={LuPlusCircle}
             disabled={false}

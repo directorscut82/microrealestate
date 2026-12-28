@@ -38,7 +38,10 @@ import PresenceBanner from '../../../components/PresenceBanner';
 import usePresence from '../../../hooks/usePresence';
 import RentHistoryDialog from '../../../components/rents/RentHistoryDialog';
 import RentOverviewCard from '../../../components/tenants/RentOverviewCard';
-import ShortcutButton from '../../../components/ShortcutButton';
+import ShortcutButton, {
+  PHONE_BUTTON,
+  PHONE_LABEL
+} from '../../../components/ShortcutButton';
 import { StoreContext } from '../../../store';
 import TenantStepper from '../../../components/tenants/TenantStepper';
 import TenantTabs from '../../../components/tenants/TenantTabs';
@@ -47,6 +50,47 @@ import { toast } from 'sonner';
 import { useRouter } from 'next/router';
 import useTranslation from 'next-translate/useTranslation';
 import { withAuthentication } from '../../../components/Authentication';
+
+// The six actions on a phone (below 768 px), in a bar placed after the page (Page's
+// actionBarInFlow) so that it never covers the page's end. They wrap onto rows of equal
+// columns of at least 5.25rem (wide enough for the longest label's word at 11 px), every one
+// in sight, where the screen is at least 34rem tall and 18.5rem wide (a media query: its rem
+// is the browser's default text size) AND the row itself is at least 16.5rem wide (three
+// columns of 5.25rem and their two 0.375rem gaps; a container query on the bar, Page's,
+// whose content box is the row: its rem is the root's, as the columns' is, however the text
+// was enlarged): so six buttons make two rows at most. Elsewhere (a keyboard that resizes
+// the page, a phone held sideways, larger text, a browser without container queries) they
+// stay on one row, of today's height, that scrolls sideways inside itself, as the strip
+// does. No script: a browser whose height changes while the page scrolls (its address bar
+// showing and hiding) may switch the bar between the two.
+// The page's scroll padding (the document is what scrolls) is, at the bottom, the bar's
+// height taken at its tallest (two-line labels): one row, or two rows where the media query
+// allows the rows (html:has() cannot sit inside the container query: where the row is too
+// narrow for three columns the padding is then larger than the one row needs, never
+// smaller); at the top, the app's top bar (Layout: 3.5rem and its 1 px rule) and a textarea's
+// inset above its first line (1 px, py-2 and the line's half-leading, 0.75rem: Chromium brings a
+// focused textarea's caret, not its box, to the padded edge); each with the 4 px of a focus
+// ring (ring and offset): a control that Tab or Shift+Tab focuses is brought out from under
+// either bar. A control that already has the focus is not moved when the bar changes state
+// under it (a window resized across 34rem or 18.5rem).
+const TENANT_ACTIONS_ROW = [
+  'grid gap-1.5 md:gap-4 md:grid-cols-6',
+  // a short screen: one row that scrolls sideways; its words' width never widens the
+  // page (the bar is in the page's flow: inline-size containment)
+  'grid-cols-[repeat(6,minmax(min-content,1fr))] max-md:overflow-x-auto max-md:[contain:inline-size]',
+  // the browser scrolls the row to a focused button only when it lies wholly outside the
+  // row's padded view (one partly in view is left cut): a padded view of zero width at the
+  // middle makes every button off the middle outside it, so it is centred (as far as the
+  // row's ends allow)
+  'max-md:scroll-px-[50%]',
+  'max-md:[html:has(&)]:scroll-pb-[calc(max(80px,3.925rem_+_20px)_+_1.5rem_+_5px)]',
+  'max-md:[html:has(&)]:scroll-pt-[calc(4.25rem_+_6px)]',
+  // a tall and wide enough screen and row: the rows the owner chose, painted as they were
+  // approved (not a scroll container: one would redraw the buttons' rounded corners)
+  'max-md:[@media(min-height:34rem)_and_(min-width:18.5rem)]:[@container(min-width:16.5rem)]:grid-cols-[repeat(auto-fit,minmax(5.25rem,1fr))]',
+  'max-md:[@media(min-height:34rem)_and_(min-width:18.5rem)]:[@container(min-width:16.5rem)]:overflow-x-visible max-md:[@media(min-height:34rem)_and_(min-width:18.5rem)]:[@container(min-width:16.5rem)]:[contain:none]',
+  'max-md:[@media(min-height:34rem)_and_(min-width:18.5rem)]:[html:has(&)]:scroll-pb-[calc(2_*_max(80px,3.925rem_+_20px)_+_0.375rem_+_1.5rem_+_5px)]'
+].join(' ');
 
 function Tenant() {
   const { t } = useTranslation('common');
@@ -276,20 +320,27 @@ function Tenant() {
   return (
     <Page
       loading={tenantLoading}
+      actionBarInFlow
       ActionBar={
-        <div className="grid grid-cols-6 gap-1.5 md:gap-4">
+        <div className={TENANT_ACTIONS_ROW}>
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={t('Back')}
             Icon={LuArrowLeft}
             onClick={handleBack}
           />
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={selected.archived ? t('Unarchive') : t('Archive')}
             Icon={selected.archived ? LuArchiveRestore : LuArchive}
             onClick={onArchiveTenant}
             dataCy="archiveResourceButton"
           />
           <ShortcutButton
+            className={PHONE_BUTTON}
+            labelClassName={PHONE_LABEL}
             label={t('Delete')}
             Icon={LuTrash}
             onClick={handleDeleteTenant}
@@ -297,6 +348,8 @@ function Tenant() {
           />
           {showTerminateLeaseButton ? (
             <ShortcutButton
+              className={PHONE_BUTTON}
+              labelClassName={PHONE_LABEL}
               label={t('Terminate')}
               Icon={LuStopCircle}
               onClick={handleTerminateLease}
@@ -304,6 +357,8 @@ function Tenant() {
           ) : null}
           {showEditButton ? (
             <ShortcutButton
+              className={PHONE_BUTTON}
+              labelClassName={PHONE_LABEL}
               label={t('Edit')}
               Icon={LuPencil}
               onClick={handleEditTenant}
@@ -311,6 +366,8 @@ function Tenant() {
           ) : null}
           {showEditButton ? (
             <ShortcutButton
+              className={PHONE_BUTTON}
+              labelClassName={PHONE_LABEL}
               Icon={LuHistory}
               label={t('Schedule')}
               onClick={handleRentHistory}

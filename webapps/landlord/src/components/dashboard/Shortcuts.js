@@ -10,7 +10,7 @@ import NewPaymentDialog from '../payment/NewPaymentDialog';
 import NewPropertyDialog from '../properties/NewPropertyDialog';
 import NewTenantDialog from '../tenants/NewTenantDialog';
 import { RiContractLine } from 'react-icons/ri';
-import ShortcutButton from '../ShortcutButton';
+import ShortcutButton, { PHONE_BUTTON, PHONE_LABEL } from '../ShortcutButton';
 import { StoreContext } from '../../store';
 import TerminateLeaseDialog from '../tenants/TerminateLeaseDialog';
 import { useRouter } from 'next/router';
@@ -18,25 +18,14 @@ import useTranslation from 'next-translate/useTranslation';
 
 // A phone shows the computer's labels too (one wording at every width; the short
 // «Προσθήκη» was the same word on two buttons). Below 768 px the five cells share
-// the screen's width, so: the label at 11 px (the text-label size, written as a
-// value because cn() drops the named token beside a text colour), on as many
-// lines as it needs (the clamp unset, the box kept: a longer translation is never
-// cut, and the Greek two lines are laid out exactly as with the clamp), no side
-// padding, and a column never narrower than its longest word
-// (minmax(min-content,1fr)), so no word runs into its neighbour even at 320.
-// When those columns need more room than the screen (a larger text size, a
-// language with longer words), the strip scrolls sideways inside itself: its box
-// stays the screen's width, every button is reached by a swipe along it, and no
-// word is broken. No script decides this: the layout is the same however the
-// width was reached.
-// The strip is a scroll container, which clips what a button paints outside
-// itself: on a phone the keyboard's focus ring is drawn inside the button
-// (inset, no offset), so all four sides show; it appears only on focus, so the
-// strip without focus is unchanged, and a computer keeps its ring outside.
-const CELL =
-  'md:flex md:flex-col md:items-center md:justify-start max-md:px-0 max-md:focus-visible:ring-inset max-md:focus-visible:ring-offset-0';
-const LABEL =
-  'max-md:px-0 max-md:text-[0.6875rem] max-md:leading-[1.4] max-md:[-webkit-line-clamp:unset]';
+// the screen's width as every row of shortcut buttons does on a phone
+// (ShortcutButton's PHONE_BUTTON / PHONE_LABEL): 11 px labels, a column never
+// narrower than its longest word (minmax(min-content,1fr)), so no word runs into
+// its neighbour even at 320, and where the columns need more room than the screen
+// (a larger text size, a language with longer words) the strip scrolls sideways
+// inside itself. No script decides this.
+const CELL = `md:flex md:flex-col md:items-center md:justify-start ${PHONE_BUTTON}`;
+const LABEL = PHONE_LABEL;
 
 /*
  * Shortcuts — DESIGN.md app shell shortcut bar.
