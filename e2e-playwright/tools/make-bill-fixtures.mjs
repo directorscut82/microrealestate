@@ -79,6 +79,11 @@ function deh({
   due,
   kwh,
   nextRead,
+  // AMOUNT-G-2: false prints the total ONCE (only beside «Συνολικό ποσό πληρωμής»): the second
+  // reader then has one source and does not confirm it, the amount is typed on the card
+  totalInTable = true,
+  // AMOUNT-G-2: the amount code printed under the RF («000000110,00 7»: the IRIS QR is drawn of RF + it)
+  amountCode = '',
   issueLabel = 'Ημερομηνία έκδοσης'
 }) {
   return `<!doctype html><html lang="el"><head><meta charset="utf-8"><style>${CSS}</style></head>
@@ -93,7 +98,8 @@ function deh({
 
   <div class="box">
     <div class="lbl">Κωδικός ηλεκτρονικής πληρωμής</div>
-    <div class="mono">${rf}</div>
+    <div class="mono">${rf}</div>${amountCode ? `
+    <div class="mono">${amountCode}</div>` : ''}
   </div>
 
   <table>
@@ -107,7 +113,7 @@ function deh({
            payable as «*110,00€» and the parser's second amount pattern requires that
            leading asterisk before the digits.
            Rendered without it, the amount was not found at all. -->
-      <td class="big">*${total}€</td>
+      <td class="big">${totalInTable ? `*${total}€` : ''}</td>
       <td>${due}</td>
       <td>ΓΝ Οικιακό Τιμολόγιο</td>
     </tr>

@@ -349,3 +349,126 @@
     background-color: rgb(40 40 50 / 0.5);
   }
 }
+
+/*
+ * AMOUNT-G-2 R12: the card of a bill whose amount is typed (components/buildings/BillReadFields.js).
+ * Its box and «€» never break or shrink; when the card has no room for a label, its column and the
+ * box side by side, the typed rows' label takes a line of its own above the box. WHETHER is
+ * decided here, from the list's own width in rem (it follows the text size) and the language: the
+ * container's width does not depend on its content, so the decision moves nothing it is read from.
+ * A measurement of the value column flickered (the label leaving the column moved the column).
+ *
+ * Each threshold is the widest label such a card can show in that language («Amount», «Previous
+ * debts», «Supply number», «Period», «Issue Date», «Due Date», «RF Code», «Document no.»),
+ * the column gap and the box with its «€» (7.94rem), at least 0.25rem more, rounded up to an eighth of
+ * a rem, measured in Chromium at text-sm.
+ * Greek's widest is «Προηγούμενες οφειλές», which wraps at 8rem below 435px (max-[435px]:max-w-[8rem]):
+ * there «Ημερομηνία έκδοσης» is. A new or longer label of this card moves these numbers (the
+ * landlord test billAmountTyped.test.jsx pins them).
+ */
+.typed-amounts {
+  container-type: inline-size;
+}
+@container (width < 15.125rem) {
+  .typed-amounts > [data-typed-row]:lang(en) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@container (width < 17.125rem) {
+  .typed-amounts > [data-typed-row]:lang(de) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@container (width < 17.625rem) {
+  .typed-amounts > [data-typed-row]:lang(fr) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@container (width < 17.875rem) {
+  .typed-amounts > [data-typed-row]:lang(es) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@container (width < 19rem) {
+  .typed-amounts > [data-typed-row]:lang(pt) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@media (width < 435px) {
+  @container (width < 17.5rem) {
+    .typed-amounts > [data-typed-row]:lang(el) {
+      grid-column: 1 / -1;
+      max-width: none;
+    }
+  }
+}
+@media (width >= 435px) {
+  @container (width < 18.375rem) {
+    .typed-amounts > [data-typed-row]:lang(el) {
+      grid-column: 1 / -1;
+      max-width: none;
+    }
+  }
+}
+/* R16: a language with no rule of its own takes the widest threshold of the six. */
+@container (width < 19rem) {
+  .typed-amounts > [data-typed-row]:not(:lang(el), :lang(en), :lang(de), :lang(es), :lang(fr), :lang(pt)) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+
+/*
+ * AMOUNT-G-2 R15: on a card to type in the upload window (BillReadFields `codeAbove`), the payment
+ * code sits beside the fields only while the window has room for the code and a list that holds a
+ * box and its «€» whole (7.94rem); otherwise it goes above them, the look below 640px. Decided from
+ * the window's own width (`.bill-import-window`: the drawer below 768px, the dialog from 768px, as
+ * ResponsiveDialog chooses), which no card moves: the drawer sizes its cards to their content, so a
+ * card's own width could not say it. Threshold: what the window spends around the card (measured:
+ * 4.17rem in the drawer, 8.25rem in the dialog), the code (QR 10rem, barcode 18rem), the gap
+ * (1rem), the box with its «€» and 0.25rem, rounded up; at the default size every window from 640px
+ * is wider, so nothing moves there. (Under the window's class: the responsive utilities the row
+ * carries come later in the built sheet.)
+ */
+.bill-import-window {
+  container-type: inline-size;
+}
+@media (width < 768px) {
+  @container (width < 23.5rem) {
+    .bill-import-window .typed-card-qr {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+  @container (width < 31.5rem) {
+    .bill-import-window .typed-card-barcode {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .bill-import-window .typed-card-barcode > [data-typed-code] {
+      width: 100%;
+    }
+  }
+}
+@media (width >= 768px) {
+  @container (width < 27.5rem) {
+    .bill-import-window .typed-card-qr {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+  @container (width < 35.5rem) {
+    .bill-import-window .typed-card-barcode {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .bill-import-window .typed-card-barcode > [data-typed-code] {
+      width: 100%;
+    }
+  }
+}

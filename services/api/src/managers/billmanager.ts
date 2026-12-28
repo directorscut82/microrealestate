@@ -15,7 +15,6 @@ import { heldLinesOf } from '../businesslogic/carriedshares.js';
 import * as billStorage from './billstorage.js';
 import {
   billIdentityKey,
-  storedCopyOf,
   findDuplicateBillByIdentity,
   type DuplicateBillMatch
 } from './billidentity.js';
@@ -34,6 +33,7 @@ import {
   type BillElements
 } from './billparser/matching.js';
 import { paymentStringDocumentKey } from './billparser/eydap.js';
+import { amountToType, copyAmong, typedFiguresOf } from './billparser/amounttotype.js';
 import { validateObjectId } from '../validators.js';
 // The pure reading of a stored bill, shared with the statement save, the owner writer and the
 // owner readers (deep path: the barrel of common is replaced wholesale in the suites).
@@ -841,6 +841,14 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       // accepted bill is below: by every number it printed (ΕΥΔΑΠ: the meter, then the account
       // and the registry number), with its provider, through resolveBillTarget
       let matchAmbiguous: 'expense' | 'sharedMeter' | 'unit' | undefined;
+      // AMOUNT-G-2: a photographed bill read whole but for its amount (billparser/amounttotype.ts)
+      // is THE bill, its amount typed on its card (below)
+      const reading = {
+        ...partial,
+        provider: partial?.provider || (parseResult as any).detectedProvider,
+        textSource: (parseResult as any).textSource
+      };
+      const typedOnCard = amountToType(reading);
       if ((parseResult as any).amountNotKept && partial?.billingIdNormalized) {
         try {
           const r = await resolveBillTarget(
@@ -930,6 +938,86 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
           );
         }
       }
+      // AMOUNT-G-2: everything the accepted card is sent (its payment code, its month, what the month
+      // holds and whether this document is one of its bills: the copy check, F-a, without the total it
+      // lacks), never an amount. confirmBills takes the typed one.
+      let toType: Record<string, unknown> = {};
+      if (typedOnCard) {
+        let code: { irisCodeBase64?: string; paymentCodeKind?: 'qr' | 'barcode' } = {};
+        try {
+          code = await paymentCodeOf(reading);
+        } catch (e) {
+          logger.debug(`payment code generation failed for ${file.originalname}: ${e}`);
+        }
+        const proposedTerm = computeDefaultTerm(reading);
+        let month: Record<string, unknown> = {};
+        if (existingMatch) {
+          try {
+            const stored: any[] = await Collections.Bill.find({
+              realmId,
+              buildingId: existingMatch.buildingId,
+              expenseId: existingMatch.expenseId,
+              term: proposedTerm
+            }).lean();
+            if (stored.length) {
+              // the copy check of every door (amounttotype.ts `copyAmong`), its total not compared;
+              // R2: a card to type that is a copy is never charged (no «charge later» is offered)
+              const same: any = copyAmong(reading, true, stored);
+              month = {
+                existingAmounts: stored.map((b) => b.totalAmount),
+                existingAmount: stored[0].totalAmount,
+                // R11: a copy of a bill stored with a TYPED amount offers no charge at all
+                ...(same?.amountTyped === true ? { copyOfTyped: true } : {}),
+                ...(same ? { copy: true } : {})
+              };
+            } else {
+              const duplicate = await findDuplicateBillByIdentity(
+                realmId,
+                existingMatch.buildingId,
+                existingMatch.expenseId,
+                reading,
+                proposedTerm
+              );
+              if (duplicate) month = { duplicate };
+            }
+          } catch (err: any) {
+            // as the match lookups above: no month information rather than a failed batch
+            logger.error(
+              `parse-fail month lookup failed for ${file.originalname}: ${err?.message || err}`
+            );
+          }
+        }
+        toType = {
+          amountToType: true,
+          parsed: {
+            provider: reading.provider,
+            billingId: reading.billingId,
+            billingIdNormalized: reading.billingIdNormalized,
+            periodStart: reading.periodStart,
+            periodEnd: reading.periodEnd,
+            issueDate: reading.issueDate,
+            dueDate: reading.dueDate,
+            rfCode: reading.rfCode,
+            paymentCode: reading.paymentCode,
+            ...code,
+            proposedTerm,
+            ocrText: ((parseResult as any).rawText || '').slice(0, 4000),
+            textSource: reading.textSource,
+            // only the observations about what is still read: one about the amounts speaks of
+            // figures this reading no longer has
+            warnings: (reading.warnings || []).filter((c: string) =>
+              [
+                'payment-string-does-not-corroborate',
+                'registry-number-disagrees',
+                'period-disagrees',
+                'consumption-from-tiers-only',
+                'tiers-do-not-sum-to-consumption'
+              ].includes(c)
+            )
+          },
+          ...month
+        };
+      }
       results.push({
         filename: nameForText(file.originalname),
         success: false,
@@ -947,7 +1035,8 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         // Mutually exclusive with unitMatch (see the success path).
         sharedMeterMatch,
         ...(matchAmbiguous ? { matchAmbiguous } : {}),
-        ocrText: ((parseResult as any).rawText || '').slice(0, 4000)
+        ocrText: ((parseResult as any).rawText || '').slice(0, 4000),
+        ...toType
       });
       continue;
     }
@@ -1011,6 +1100,8 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     let existingAmounts: number[] | undefined;
     let copy: true | undefined;
     let copyUncharged: true | undefined;
+    // R11: a copy of a bill stored with a TYPED amount: a plain copy, never «charge later»
+    let copyOfTyped: true | undefined;
     // BILL-IDENTITY (bill-OCR audit 2026-07): the probe above keys on the term
     // DERIVED from the OCR'd periodEnd, so it is blind to the failure where the
     // same physical bill derives a DIFFERENT term (misread end date, or the
@@ -1030,11 +1121,16 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         existingAmount = stored[0].totalAmount;
         existingAmounts = stored.map((b) => b.totalAmount);
         const key = billIdentityKey(bill);
-        const same = storedCopyOf(key, stored);
+        // R1: also a bill of the month recorded with a TYPED amount, by everything but its total
+        const same = copyAmong(bill, false, stored, key);
         if (same) {
           copy = true;
-          // V3: a copy of a bill that was not charged can still be charged from the card
-          if (
+          // V3: a copy of a bill that was not charged can still be charged from the card — R11:
+          // decided by the stored bill alone, as on nas, but never over one stored with a TYPED amount
+          // (the mark): its figures are the landlord's, not this document's
+          if (same.amountTyped === true) {
+            copyOfTyped = true;
+          } else if (
             !isChargedBill(
               same,
               monthFigureOf(match.building, String(match.expense._id), proposedTerm)
@@ -1144,6 +1240,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       existingAmounts,
       copy,
       copyUncharged,
+      copyOfTyped,
       // TWOBILLS T2: the identity of the document as it was READ; the card sends it back
       // at the confirm, so an amount edited on the card does not make it another bill
       identityKey: billIdentityKey(bill) || undefined,
@@ -1181,7 +1278,15 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
 
   const saved = [];
 
-  for (const billData of bills) {
+  for (const sent of bills) {
+    // R13 (review of AMOUNT-G-2): figures TYPED on a card (`amountTyped`) by the one check of both
+    // doors (billparser/amounttotype.ts `typedFiguresOf`), taken as the amounts they say; refused in
+    // this bill's own entry below. A card's request without the mark is checked as it always was.
+    const typedFigures =
+      sent?.amountTyped === true
+        ? typedFiguresOf(sent.provider, sent.totalAmount, sent.chargeableAmount)
+        : undefined;
+    const billData = typedFigures ? { ...sent, ...typedFigures } : sent;
     const {
       buildingId: sentBuildingId,
       expenseId: sentExpenseId,
@@ -1217,6 +1322,9 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // (the card sends it back): an amount edited on the card does not make the same
       // paper another bill. Absent from an older client: built from the fields below.
       identityKey: sentIdentityKey,
+      // AMOUNT-G-2 (F-a): the card's amount was TYPED (the reading had none): the copy check also
+      // looks, as the parse did, for the bill of the month this reading is without its total
+      amountTyped,
       chargeThisMonth,
       expenseName
     } = billData;
@@ -1246,6 +1354,9 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
     // committed. Capture the failure as an index-aligned entry and continue so
     // the client can report accurate partial success.
     try {
+      if (typedFigures === null) {
+        throw refusal('Καταχωρίστε έγκυρο ποσό για αυτόν τον λογαριασμό.', 422);
+      }
       // Verify building belongs to this realm
       const found = await Collections.Building.findOne({
         _id: sentBuildingId,
@@ -1495,18 +1606,25 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // key finds another one. The fields' key alone (an edited card, a request with no
       // key) may only refuse.
       const parseKey = isIdentityKey(sentIdentityKey) ? sentIdentityKey : '';
-      const byParse = storedCopyOf(parseKey, monthBills);
+      // R1, R2: the copy check of every door (billparser/amounttotype.ts `copyAmong`): a total typed
+      // on a card tells no two documents apart, on either side.
+      const typed = amountTyped === true;
+      const byParse = !typed && parseKey ? copyAmong(null, false, monthBills, parseKey) : undefined;
       const sameBill =
-        byParse || keys.map((k) => storedCopyOf(k, monthBills)).find(Boolean);
+        byParse || keys.map((k) => copyAmong(null, typed, monthBills, k)).find(Boolean);
       // V3 «charge later» (as `nas` allows it): the same DOCUMENT again (found by its
       // parse key), sent with the charge ON, while the stored bill has not been charged —
       // the STORED bill is charged with its own amount, no second bill, its values
-      // untouched. Any other copy is refused as a copy.
+      // untouched. Any other copy is refused as a copy, and so is every copy whose amount was
+      // TYPED, whatever the stored bill's state (R2: a typed figure never charges a copy).
       let chargeStored: any = null;
       if (sameBill) {
         if (
           !(
             sameBill === byParse &&
+            // R11: decided by the STORED bill alone: never over one stored with a TYPED amount
+            // (the mark), whatever the totals and shares; over any other exactly as on nas
+            sameBill.amountTyped !== true &&
             chargeThisMonth &&
             !isChargedBill(sameBill, figureBefore)
           )
@@ -1645,6 +1763,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           // the matcher rebuilds the element bag from this at match time).
           ocrText: ocrText || undefined,
           identityKey: identityKey || undefined,
+          // AMOUNT-G-2 (R1): its amount was typed on its card: the mark the copy check reads
+          ...(typed ? { amountTyped: true } : {}),
           // U1: what is TRUE when it is written — nothing charged yet (written below
           // once the month's figure is read back holding it)
           chargedAmount: 0,
@@ -1742,6 +1862,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
                     ? '$$REMOVE'
                     : Number(chargeableAmount),
                 identityKey: identityKey || '$$REMOVE',
+                // (R1: the mark of a typed amount is the new bill's, as its identity)
+                amountTyped: typed ? true : '$$REMOVE',
                 // (U1: `chargedAmount` is not touched here: the replaced bill keeps what
                 // it had put in until the figure is read back holding the new one)
                 createdDate: { $ifNull: ['$createdDate', now] },

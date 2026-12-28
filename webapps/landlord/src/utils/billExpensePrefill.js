@@ -141,6 +141,70 @@ export function chargeableOf(override, parsed) {
   return { chargeableAmount: own, note: own, refused: false };
 }
 
+/**
+ * R4 (review of AMOUNT-G-2): the TEXT of a box of the card of a photographed bill whose amount was
+ * not read, taken only when it is an amount as it is written in Greek: digits, a thousands dot every
+ * three digits if any (the first group not beginning with 0), one decimal comma with one or two
+ * decimals; a single dot followed by one or two digits at the end is the decimal mark (as the monthly
+ * panel reads it); spaces around it and one «€» at its end. Anything else is no amount (a letter,
+ * an exponent, a sign, two decimal marks, a third decimal, a grouping not by threes): NaN; nothing
+ * typed: null. The api reads the text the bell sends by the same rule (services/api
+ * billparser/amounttotype.ts `centsOfText`), held to one table of cases with this one. Not the
+ * shared readMoneyBox, which strips what is not a digit before it reads (the accepted card's «Ποσό»
+ * keeps it).
+ */
+export function typedAmountText(text) {
+  const raw = String(text == null ? '' : text);
+  if (!raw.trim()) return null;
+  const body = raw.trim().replace(/\s*€$/, '');
+  let m = /^(\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d{1,2}))?$/.exec(body);
+  if (!m) m = /^(\d+)\.(\d{1,2})$/.exec(body);
+  if (!m) return NaN;
+  return (Number(m[1].replace(/\./g, '')) * 100 + Number((m[2] || '').padEnd(2, '0'))) / 100;
+}
+
+/**
+ * AMOUNT-G-2: the amounts typed on the card of a photographed bill whose amount was not read
+ * («Ποσό», and for ΕΥΔΑΠ «Προηγούμενες οφειλές», the earlier amount its payable carries, 0 when none), read as
+ * an amount as it is written in Greek (`typedAmountText`, above), above zero and not
+ * above the ceiling the api puts on any bill. What the tenants are charged: the whole amount
+ * (ΔΕΗ), the amount less the earlier one (ΕΥΔΑΠ), which must leave something. The api checks the
+ * figures it is sent by the same rule (services/api billparser/amounttotype.ts `typedAmountsOf`).
+ *
+ * Returns { ready, totalAmount, chargeableAmount, prior, refused: null|'amount'|'prior'|'both' }:
+ * `ready` only with every box holding an amount; `refused` names a box whose TEXT is none (an
+ * empty box is not refused, it is not ready).
+ */
+export const BILL_CEILING = 1000000;
+export function typedBill(provider, amountText, priorText) {
+  const eydap = provider === 'eydap';
+  const total = typedAmountText(amountText);
+  const prior = eydap ? typedAmountText(priorText) : 0;
+  const totalBad = total !== null && !(total > 0.005 && total <= BILL_CEILING);
+  const priorBad = eydap && prior !== null && !(prior >= 0);
+  // the earlier amount must leave the tenants something of the payable
+  const leaves =
+    total !== null && prior !== null && !totalBad && !priorBad
+      ? Math.round(total * 100) - Math.round(prior * 100)
+      : null;
+  const overPrior = leaves !== null && leaves <= 0;
+  const refused =
+    (totalBad || Number.isNaN(total)) && (priorBad || Number.isNaN(prior))
+      ? 'both'
+      : totalBad || Number.isNaN(total)
+        ? 'amount'
+        : priorBad || Number.isNaN(prior) || overPrior
+          ? 'prior'
+          : null;
+  const ready = refused === null && leaves !== null;
+  return {
+    ready,
+    totalAmount: ready ? total : undefined,
+    chargeableAmount: ready && eydap ? leaves / 100 : undefined,
+    prior: ready && eydap ? prior : undefined,
+    refused
+  };
+}
 /** The Greek display name for a provider code, or '' when unknown. */
 export function providerLabel(provider) {
   const key = String(provider ?? '')

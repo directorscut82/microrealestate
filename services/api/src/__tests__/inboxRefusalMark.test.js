@@ -47,7 +47,10 @@ jest.unstable_mockModule('../managers/billmanager.js', () => ({
 jest.unstable_mockModule('../managers/billidentity.js', () => ({
   findDuplicateBillByIdentity: async () => null,
   billIdentityKey: () => '',
-  storedCopyOf: (key, stored) => (key ? stored.find((b) => b.identityKey === key) : undefined)
+  storedCopyOf: (key, stored) => (key ? stored.find((b) => b.identityKey === key) : undefined),
+  // AMOUNT-G-2 (R1): billparser/amounttotype.ts imports these too (a stand-in names every export)
+  sameBillDocument: () => false,
+  storedIdentityOf: (b) => b?.identityKey || ''
 }));
 jest.unstable_mockModule('../managers/buildingmanager.js', () => ({
   buildE9Preview: async () => ({})

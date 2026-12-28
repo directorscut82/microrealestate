@@ -95,6 +95,11 @@ const BillSchema = new mongoose.Schema<CollectionTypes.Bill>({
   // expense, computed from the bills. Absent on a bill stored before it existed: read
   // once by the legacy rule (billmanager `resolveLegacyCharged`) and written then.
   chargedAmount: Number,
+  // AMOUNT-G-2: true when its amount was TYPED on its card, the reader having kept none (set only
+  // then). Its total is the landlord's, not the document's: the same document comes again as a copy
+  // by everything else its identity holds (billparser/amounttotype.ts `copyAmong`). Absent on every
+  // other bill and on a bill stored before it existed, which is compared as before.
+  amountTyped: Boolean,
   paymentProofUrl: String,
   paymentDate: Date,
   createdDate: Date,

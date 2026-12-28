@@ -24,6 +24,7 @@ import { Badge } from '../ui/badge';
 import {
   buildExpensePrefill,
   chargeableOf,
+  typedBill,
   providerLabel
 } from '../../utils/billExpensePrefill';
 import {
@@ -304,7 +305,11 @@ function ResultCard({
   chargeFlags,
   onToggleCharge,
   amountOverride,
-  onAmountChange
+  onAmountChange,
+  // AMOUNT-G-2: the boxes of a photographed bill whose amount was not read (BillReadFields
+  // `typing`), and the earlier amount ΕΥΔΑΠ's payable carries as typed ({arrears, current}: the note)
+  typing,
+  typedArrears
 }) {
   const { t, lang } = useTranslation('common');
   // Money inside a t() value cannot use <NumberFormat/>, so the locale-aware formatter
@@ -617,6 +622,7 @@ function ResultCard({
   // (the typed amount minus the previous balance, D2); the confirm sends that same figure.
   const arrearsCurrent = chargeableOf(amountOverride, parsed).note;
   const hasArrears = priorBalance > 0.005 && arrearsCurrent !== null;
+  const typedNote = typing && typedArrears && typedArrears.arrears > 0.005 ? typedArrears : null;
   /**
    * The parser's own observations, which reached no surface on THIS lane.
    *
@@ -768,14 +774,36 @@ function ResultCard({
             block: same information, one location, ordered by how badly each one
             can cost money. The «replace» switch stays INSIDE its own row because
             it is the remedy for that specific warning. */}
-        {(wrongBuilding ||
+        {(typing ||
+          wrongBuilding ||
           outsideDates ||
           monthState.month.occupied ||
           monthState.month.copy ||
           hasArrears ||
+          typedNote ||
           parserWarnings.length > 0 ||
           duplicate) && (
           <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/30">
+            {typing && (
+              <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200" data-cy="amountNotRead">
+                <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                <span>{t('Not read: {{part}}.', { part: t('the amount') })}</span>
+              </div>
+            )}
+            {typedNote && (
+              <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                <span>
+                  {t(
+                    'This bill carries {{arrears}} from an earlier period. Tenants are charged only this period’s {{current}}.',
+                    {
+                      arrears: formatNumber(typedNote.arrears),
+                      current: formatNumber(typedNote.current)
+                    }
+                  )}
+                </span>
+              </div>
+            )}
             {wrongBuilding && (
               <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
                 <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
@@ -891,6 +919,7 @@ function ResultCard({
           filename={result.filename}
           amountOverride={amountOverride}
           onAmountChange={(value) => onAmountChange(result._uid, value)}
+          typing={typing}
         />
 
         {/* ─ ASSIGN (unmatched only) ───────────────────────────────────────── */}
@@ -971,7 +1000,9 @@ function ResultCard({
             two owners of one money rule is this area's recurring defect) and does
             NOT compute a per-unit split — that arithmetic lives in the server's
             allocation engine, and a second implementation would drift from it. */}
-        {expenseId && (
+        {/* R11 (review of AMOUNT-G-2): no switch on a copy of a bill stored with a TYPED amount: its
+            figures are the landlord's, never charged from a copy; the copy is not recorded */}
+        {expenseId && !result.copyOfTyped && (
           <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
             <label
               htmlFor={`charge-${keyOf(result)}`}
@@ -1048,6 +1079,19 @@ export default function BillImportDialog({ open, setOpen, building }) {
   const handleAmountChange = useCallback((uid, raw) => {
     setAmountOverrides((prev) => ({ ...prev, [uid]: raw }));
   }, []);
+  // AMOUNT-G-2: ΕΥΔΑΠ's «Προηγούμενες οφειλές» as typed on the card of a bill whose amount was not read
+  const [priorOverrides, setPriorOverrides] = useState({});
+  const handlePriorChange = useCallback((uid, raw) => {
+    setPriorOverrides((prev) => ({ ...prev, [uid]: raw }));
+  }, []);
+  // What its typed boxes hold (utils/billExpensePrefill `typedBill`): null for every other card.
+  const typedOf = useCallback(
+    (r) =>
+      r?.amountToType
+        ? typedBill(r.parsed?.provider, amountOverrides[r._uid], priorOverrides[r._uid])
+        : null,
+    [amountOverrides, priorOverrides]
+  );
   // Per-result «charge tenants this month» toggle: {_uid: boolean}
   const [chargeFlags, setChargeFlags] = useState({});
   // Per-result manual assignment for unmatched bills: {_uid: {buildingId, expenseId}}
@@ -1073,6 +1117,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
       setChargeFlags({});
       setAssignments({});
       setAmountOverrides({});
+      setPriorOverrides({});
       setCreateFor(null);
     }
   }, [open]);
@@ -1090,6 +1135,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
       // H4: stamp a stable per-result uid so state maps don't collide on filename.
       const rows = (data || []).map((r, i) => ({
         ...r,
+        // AMOUNT-G-2: a bill read whole but for its amount is a card to record, its amount typed
+        ...(r.amountToType && r.parsed ? { success: true } : {}),
         _uid: `${i}:${r.filename}`
       }));
       setResults(rows);
@@ -1260,19 +1307,31 @@ export default function BillImportDialog({ open, setOpen, building }) {
       }).confirmable,
     [choices, earlier, chargeFlags]
   );
+  // AMOUNT-G-2: a card whose amount is typed, that could be recorded, while a box holds no amount
+  const waitsForAmount = useCallback(
+    (r) =>
+      !!r.amountToType &&
+      !typedOf(r).ready &&
+      !!resolvedAssignment(r) &&
+      monthAllows(r),
+    [typedOf, resolvedAssignment, monthAllows]
+  );
 
   const handleConfirm = useCallback(async () => {
     const confirmable = results
       .filter((r) => r.success)
+      // AMOUNT-G-2: a card whose amount is typed is recorded only with every box holding an amount
+      .filter((r) => !r.amountToType || typedOf(r).ready)
       .filter((r) => monthAllows(r))
       .map((r) => ({ r, a: resolvedAssignment(r) }))
       .filter(({ a }) => !!a);
-    if (confirmable.length === 0) return;
+    if (confirmable.length === 0 || results.some((r) => waitsForAmount(r))) return;
 
     // O3: resolve the effective amount (operator override → parsed) per bill
     // and refuse to confirm if any is non-positive, so an OCR misread the user
     // failed to correct can't silently reach the ledger.
     const effectiveAmount = (r) => {
+      if (r.amountToType) return typedOf(r).totalAmount;
       const raw = amountOverrides[r._uid];
       if (raw !== undefined && String(raw).trim() !== '') {
         return parseGreekMoney(raw);
@@ -1285,7 +1344,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
         !Number.isFinite(v) ||
         v <= 0.005 ||
         // a total not above the previous balance the read kept apart
-        chargeableOf(amountOverrides[r._uid], r.parsed).refused
+        (!r.amountToType && chargeableOf(amountOverrides[r._uid], r.parsed).refused)
       );
     });
     if (badAmount) {
@@ -1321,6 +1380,10 @@ export default function BillImportDialog({ open, setOpen, building }) {
           // nothing (the typed figure is divided). The card's note says the same figure.
           chargeableAmount: chargeableOf(amountOverrides[r._uid], r.parsed)
             .chargeableAmount,
+          // AMOUNT-G-2: a typed card's own (ΕΥΔΑΠ: «Ποσό» less «Προηγούμενες οφειλές»; ΔΕΗ: none)
+          ...(r.amountToType
+            ? { chargeableAmount: typedOf(r).chargeableAmount }
+            : {}),
           periodStart: r.parsed.periodStart,
           periodEnd: r.parsed.periodEnd,
           issueDate: r.parsed.issueDate,
@@ -1337,6 +1400,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
             .onOccupied,
           // T2: the identity of the document as the parse READ it
           identityKey: r.identityKey,
+          // AMOUNT-G-2 (F-a): its amount was typed: the copy check also looks without the total
+          ...(r.amountToType ? { amountTyped: true } : {}),
           chargeThisMonth: !!chargeFlags[r._uid],
           expenseName
         };
@@ -1515,6 +1580,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
     // amount field. (assignments is reached via resolvedAssignment, which
     // already depends on it.)
     amountOverrides,
+    typedOf,
+    waitsForAmount,
     buildings,
     building,
     handleClose,
@@ -1534,8 +1601,16 @@ export default function BillImportDialog({ open, setOpen, building }) {
   }, []);
 
   const confirmableCount = results.filter(
-    (r) => r.success && !!resolvedAssignment(r) && monthAllows(r)
+    (r) =>
+      r.success &&
+      (!r.amountToType || typedOf(r).ready) &&
+      !!resolvedAssignment(r) &&
+      monthAllows(r)
   ).length;
+  // AMOUNT-G-2: the cards that wait for their amount to be typed: the record action shows,
+  // unavailable, until each of them holds one (one that could not be recorded anyway, unassigned or
+  // a copy, does not hold the others back, as an unassigned card does not)
+  const waitingCount = results.filter((r) => waitsForAmount(r)).length;
   const failedCount = results.filter((r) => !r.success).length;
   const unassignedCount = results.filter(
     (r) => r.success && !resolvedAssignment(r)
@@ -1570,8 +1645,10 @@ export default function BillImportDialog({ open, setOpen, building }) {
            ~43% of the row, so every value was squeezed into the remainder — the
            παροχή broke mid-number, the period split across three lines, and both the
            amount input and the RF code were clipped off the right edge. Widened for
-           this dialog only; the mobile drawer branch is unaffected. */
-        className="sm:max-w-3xl"
+           this dialog only; the mobile drawer branch is unaffected.
+           `bill-import-window` (R15): the window, the container whose width says whether a card to
+           type has room for its payment code beside its boxes (styles/globals.css) */
+        className="bill-import-window sm:max-w-3xl"
         renderHeader={() => t('Import Bills')}
         renderContent={() => (
           <div className="pt-4 space-y-4">
@@ -1663,6 +1740,32 @@ export default function BillImportDialog({ open, setOpen, building }) {
                     onToggleCharge={handleToggleCharge}
                     amountOverride={amountOverrides[result._uid]}
                     onAmountChange={handleAmountChange}
+                    typing={
+                      result.amountToType
+                        ? (() => {
+                            const typed = typedOf(result);
+                            return {
+                              prior: result.parsed?.provider === 'eydap',
+                              priorValue: priorOverrides[result._uid],
+                              onPriorChange: (v) => handlePriorChange(result._uid, v),
+                              refused: typed.refused,
+                              message: typed.refused
+                                ? t('Please enter a valid amount for {{name}}', {
+                                    name: result.match?.expenseName || result.filename
+                                  })
+                                : null
+                            };
+                          })()
+                        : null
+                    }
+                    typedArrears={
+                      result.amountToType && typedOf(result).ready && typedOf(result).prior > 0
+                        ? {
+                            arrears: typedOf(result).prior,
+                            current: typedOf(result).chargeableAmount
+                          }
+                        : null
+                    }
                   />
                 ))}
               </div>
@@ -1707,9 +1810,14 @@ export default function BillImportDialog({ open, setOpen, building }) {
                   {t('Continue')}
                 </Button>
               )}
-              {state === 'preview' && confirmableCount > 0 && (
-                <Button onClick={handleConfirm} data-cy="confirmBills">
-                  {t('Confirm Import')} ({confirmableCount})
+              {state === 'preview' && (confirmableCount > 0 || waitingCount > 0) && (
+                <Button
+                  onClick={handleConfirm}
+                  data-cy="confirmBills"
+                  disabled={confirmableCount === 0 || waitingCount > 0}
+                >
+                  {t('Confirm Import')}
+                  {confirmableCount > 0 ? ` (${confirmableCount})` : ''}
                 </Button>
               )}
             </>

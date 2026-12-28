@@ -33,9 +33,48 @@ export default function BillReadFields({
   amountOverride,
   onAmountChange,
   readOnlyAmount = false,
-  stacked = false
+  stacked = false,
+  // AMOUNT-G-2: a photographed bill whose amount was not read: «Ποσό» is TYPED, from empty
+  // (`amountOverride` as typed, nothing seeded), and for ΕΥΔΑΠ «Προηγούμενες οφειλές» too
+  // (`typing.prior`). `typing.refused` names the box whose text is no amount, `typing.message`
+  // says so under them.
+  typing = null
 }) {
   const { t } = useTranslation('common');
+  // R10 (review of AMOUNT-G-2): a typed box and its «€» are ONE group that neither breaks nor
+  // shrinks (its box always shows «1.234,56» whole); when the card has no room for its label and the
+  // group side by side (a large text size), the label takes a line of its own above it. R12: WHETHER
+  // is decided by CSS alone (styles/globals.css `.typed-amounts`): a container query on this list's
+  // own width in rem, which neither the label's place nor its column moves (a measurement of the
+  // value column flickered: moving the label moved the column). At the default size nothing moves.
+  // R15 (review of AMOUNT-G-2): on a card to type in the window, its payment code goes above the
+  // fields (the look below 640 px) when the window has no room for the code beside a list that holds
+  // the boxes whole; decided by CSS alone from the window's own width (styles/globals.css
+  // `.bill-import-window`). Every other card keeps the row as it is.
+  const codeAbove =
+    typing && !stacked && parsed.irisCodeBase64
+      ? parsed.paymentCodeKind === 'barcode'
+        ? 'typed-card-barcode'
+        : 'typed-card-qr'
+      : '';
+  const amountBox = typing ? (
+    // (R10: one group, its box of a fixed width: it never shrinks, the «€» never leaves it)
+    <span className="flex w-max shrink-0 items-center gap-1.5" data-typed-group>
+      <Input
+        type="text"
+        inputMode="decimal"
+        className="h-8 w-28 shrink-0 text-sm tabular-nums"
+        value={amountOverride ?? ''}
+        onChange={(e) => onAmountChange(e.target.value)}
+        required
+        aria-required="true"
+        aria-invalid={typing.refused === 'amount' || typing.refused === 'both'}
+        aria-label={t('Amount')}
+        data-cy="typedAmount"
+      />
+      <span className="shrink-0 text-muted-foreground">€</span>
+    </span>
+  ) : null;
   return (
     // ─ WHAT WAS READ ─────────────────────────────────────────────────
     //   QR left at a readable-but-not-dominant size, values right.
@@ -51,7 +90,9 @@ export default function BillReadFields({
       className={
         stacked
           ? 'flex flex-col gap-4'
-          : 'flex flex-col gap-4 sm:flex-row sm:items-start'
+          : codeAbove
+            ? `flex flex-col gap-4 sm:flex-row sm:items-start ${codeAbove}`
+            : 'flex flex-col gap-4 sm:flex-row sm:items-start'
       }
     >
       {/* The scannable payment code, on the left. ΔΕΗ prints an IRIS QR; ΕΥΔΑΠ
@@ -63,7 +104,10 @@ export default function BillReadFields({
           than showing none — so the kind decides the box. */}
       {parsed.irisCodeBase64 ? (
         parsed.paymentCodeKind === 'barcode' ? (
-          <div className={stacked ? 'w-full shrink-0' : 'w-full shrink-0 sm:w-72'}>
+          <div
+            className={stacked ? 'w-full shrink-0' : 'w-full shrink-0 sm:w-72'}
+            {...(codeAbove ? { 'data-typed-code': '' } : {})}
+          >
             <img
               src={`data:image/png;base64,${parsed.irisCodeBase64}`}
               alt={t('Payment barcode')}
@@ -74,7 +118,10 @@ export default function BillReadFields({
             </div>
           </div>
         ) : (
-          <div className={stacked ? 'shrink-0 self-center' : 'shrink-0'}>
+          <div
+            className={stacked ? 'shrink-0 self-center' : 'shrink-0'}
+            {...(codeAbove ? { 'data-typed-code': '' } : {})}
+          >
             <img
               src={`data:image/png;base64,${parsed.irisCodeBase64}`}
               alt={t('IRIS payment QR code')}
@@ -115,13 +162,26 @@ export default function BillReadFields({
                   : t('Read from the image (OCR)')}
         </div>
 
-        <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm">
-          <dt className="text-muted-foreground">{t('Amount')}</dt>
-          <dd className={readOnlyAmount ? 'min-w-0 font-medium' : 'min-w-0'}>
+        <dl
+          className={
+            typing
+              ? 'typed-amounts grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
+              : 'grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
+          }
+        >
+          <dt className="text-muted-foreground" {...(typing ? { 'data-typed-row': '' } : {})}>
+            {t('Amount')}
+          </dt>
+          <dd
+            className={typing ? 'min-w-0' : readOnlyAmount ? 'min-w-0 font-medium' : 'min-w-0'}
+            {...(typing ? { 'data-typed-row': '' } : {})}
+          >
             {/* Editable in the window: an OCR misread of the total («173,48» as «17348»)
                 would otherwise flow verbatim into the bill and, via «Χρέωση
                 ενοικιαστών», into every tenant's rent. Shown only, in the bell. */}
-            {readOnlyAmount ? (
+            {typing ? (
+              amountBox
+            ) : readOnlyAmount ? (
               <NumberFormat value={parsed.totalAmount} />
             ) : (
               <span className="flex items-center gap-1.5">
@@ -146,6 +206,36 @@ export default function BillReadFields({
               </span>
             )}
           </dd>
+          {typing?.prior ? (
+            <>
+              {/* on a phone the label wraps, so that the values beside it keep their width */}
+              <dt className="text-muted-foreground max-[435px]:max-w-[8rem]" data-typed-row>
+                {t('Previous debts')}
+              </dt>
+              <dd className="min-w-0" data-typed-row>
+                <span className="flex w-max shrink-0 items-center gap-1.5" data-typed-group>
+                  <Input
+                    type="text"
+                    inputMode="decimal"
+                    className="h-8 w-28 shrink-0 text-sm tabular-nums"
+                    value={typing.priorValue ?? ''}
+                    onChange={(e) => typing.onPriorChange(e.target.value)}
+                    required
+                    aria-required="true"
+                    aria-invalid={typing.refused === 'prior' || typing.refused === 'both'}
+                    aria-label={t('Previous debts')}
+                    data-cy="typedPriorBalance"
+                  />
+                  <span className="shrink-0 text-muted-foreground">€</span>
+                </span>
+              </dd>
+            </>
+          ) : null}
+          {typing?.message ? (
+            <dd className="col-span-2 text-xs text-destructive" data-cy="amountRefused" role="alert">
+              {typing.message}
+            </dd>
+          ) : null}
 
           <dt className="text-muted-foreground">{t('Supply number')}</dt>
           <dd className="min-w-0 whitespace-nowrap font-mono text-xs tabular-nums">

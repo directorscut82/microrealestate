@@ -361,6 +361,40 @@ const DOT_FIGURE = /^\d{1,7}\.\d{2}$/;
 const lookAlike = (t: string) => t.replace(/[0OΟ]/g, 'Ο');
 
 /**
+ * F-b (AMOUNT-G-2): the page the bill's identity is read on, as for ΔΕΗ the page of its LABELLED
+ * field: of the prints of the number (`value`, read by the shape `re`), those with the field's label
+ * (`label`, its look-alikes tolerated: the recogniser mangles these labels) on their own line or on
+ * one of the ten lines before it on their page (the header's run of labels, the stub's label above
+ * its value); when no print is labelled, every print. The page is told only when they are all on
+ * ONE page: a number printed on two pages and labelled on neither or on both (a cover page that
+ * merely mentions it): -1, no page confirms.
+ */
+function identityPage(
+  text: string,
+  lines: string[],
+  linePage: number[],
+  re: RegExp,
+  value: string,
+  label: RegExp
+): number {
+  const norm = (s: string) => s.replace(/\s/g, '');
+  const at: number[] = [];
+  for (const m of text.matchAll(new RegExp(re.source, re.flags.replace('g', '') + 'g'))) {
+    if (m.index !== undefined && norm(m[0]) === norm(value)) {
+      at.push(text.slice(0, m.index).split('\n').length - 1);
+    }
+  }
+  const labelled = at.filter((i) => {
+    for (let j = Math.max(0, i - 10); j <= i; j++) {
+      if (linePage[j] === linePage[i] && label.test(lookAlike(lines[j] ?? ''))) return true;
+    }
+    return false;
+  });
+  const pages = [...new Set((labelled.length ? labelled : at).map((i) => linePage[i]))];
+  return pages.length === 1 && pages[0] !== undefined ? pages[0] : -1;
+}
+
+/**
  * F1, NOT READ IS NOT ABSENT: the previous balance (+ surcharges, + other causes) of the payable's
  * page, or null when it is UNKNOWN. A part is 0 only when no label of it is recognised on the
  * page, or when the label's VALUE CELL is empty (amountrow.ts cellLines: its row, bounded by the
@@ -699,15 +733,17 @@ export function parseEydapBill(
   ];
   // F3 (AMOUNT-G): the bill's page is the page its identity was read on (the meter number, else the
   // account, else the registry number, as `primary` below): the amounts and the identity come from
-  // one page, and a figure of another page of the document confirms nothing
-  const idAt = meterSerial
-    ? text.search(METER_SERIAL)
-    : accountMatch
-      ? (accountMatch.index ?? -1)
-      : registryNumber
-        ? text.search(REGISTRY_NUMBER)
-        : -1;
-  const figurePage = boxed && idAt >= 0 ? linePage[text.slice(0, idAt).split('\n').length - 1] : -1;
+  // one page, and a figure of another page of the document confirms nothing. F-b (AMOUNT-G-2): that
+  // page is the page of the number's LABELLED field (identityPage), not the first that mentions it.
+  const figurePage = !boxed
+    ? -1
+    : meterSerial
+      ? identityPage(text, lines, linePage, METER_SERIAL, meterSerial, /ΜΕΤ[ΡΠP]ΗΤΗ/i)
+      : accountNumber
+        ? identityPage(text, lines, linePage, ACCOUNT_NUMBER, accountNumber, /ΛΟΓΑ[ΡΠP]ΙΑΣΜΟΥ/i)
+        : registryNumber
+          ? identityPage(text, lines, linePage, REGISTRY_NUMBER, registryNumber, /ΜΗΤ[ΡΠP]ΩΟΥ/i)
+          : -1;
   const onPage = (k: number) => !boxed || linePage[k] === figurePage;
   const payBoxes = distinctBoxes(payAll.filter((p) => onPage(p.k)), rowLayout);
   const payable = boxed ? agreed(payBoxes.map((p) => p.n)) : amountAfterLabel(lines, PAYABLE, 2, 0);

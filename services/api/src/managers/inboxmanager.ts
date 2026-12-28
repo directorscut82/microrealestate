@@ -21,11 +21,8 @@ import * as billStorage from './billstorage.js';
 import { buildE9Preview } from './buildingmanager.js';
 import { classifyAgainstExisting } from './pdfimportmanager.js';
 import { confirmBills, takeChargeBack } from './billmanager.js';
-import {
-  billIdentityKey,
-  findDuplicateBillByIdentity,
-  storedCopyOf
-} from './billidentity.js';
+import { amountToType, copyAmong, typedAmountsOf } from './billparser/amounttotype.js';
+import { billIdentityKey, findDuplicateBillByIdentity } from './billidentity.js';
 import { refusal } from '../utils/refusal.js';
 import {
   telegramAxiosOptions,
@@ -167,7 +164,10 @@ export async function list(req: Req, res: Res): Promise<void> {
       }).lean();
       const key = billIdentityKey(p);
       // the stored bill this document is a copy of (BILLCOPY R2: never «the first» match)
-      const same: any = storedCopyOf(key, stored);
+      // R1, R2: the copy check of every door (billparser/amounttotype.ts `copyAmong`): a reading
+      // to type (no amount) by everything but the total; an accepted one also of a bill typed then
+      const toType = !key && item.readReason === 'partial' && amountToType(p);
+      const same: any = copyAmong(p, toType, stored, key || undefined);
       const month = stored.length
         ? {
             existingAmounts: stored.map((b) => b.totalAmount),
@@ -178,7 +178,14 @@ export async function list(req: Req, res: Res): Promise<void> {
                   // V3: the stored bill was not charged (it says it put 0): the card can
                   // still charge it. (A bill from before the change says nothing here;
                   // the confirm decides it by the legacy rule.)
-                  ...(same.chargedAmount === 0 ? { copyUncharged: true } : {})
+                  // (R2: never for a card to type: its typed figure charges no copy)
+                  // (R11: nor over a bill stored with a TYPED amount, whatever the totals: decided
+                  // by the stored bill alone)
+                  ...(same.chargedAmount === 0 && !toType && same.amountTyped !== true
+                    ? { copyUncharged: true }
+                    : {}),
+                  // (R11: such a copy is a plain copy: its card offers no charge at all)
+                  ...(same.amountTyped === true ? { copyOfTyped: true } : {})
                 }
               : {})
           }
@@ -344,8 +351,22 @@ export async function confirm(req: Req, res: Res): Promise<void> {
   // stored reading lacks a part the bill needs, and completing it here opened money holes
   // (review of BOTCARD). The landlord records it from the building, in «Εισαγωγή
   // λογαριασμών»; its card says so. The reader's own reason is the refusal.
-  if (item.readReason === 'partial') {
+  // AMOUNT-G-2: a photographed bill read whole but for its amount (billparser/amounttotype.ts) is
+  // recorded here with the amounts the landlord TYPED on its card, validated here and never taken
+  // from the screen as they are: `typedAmount`, and for ΕΥΔΑΠ `typedPriorBalance` («Προηγούμενες
+  // οφειλές», 0 when none: the tenants are charged the amount less it). Any other partly read
+  // bill is still refused, and typed figures are refused for a bill whose amount was read.
+  const toType = item.readReason === 'partial' && amountToType(item.parsed);
+  if (item.readReason === 'partial' && !toType) {
     throw refusal(item.parseError || 'Αποτυχία ανάλυσης λογαριασμού', 422);
+  }
+  const sentTyped =
+    req.body?.typedAmount !== undefined || req.body?.typedPriorBalance !== undefined;
+  if (!toType && sentTyped) {
+    throw refusal(
+      'Το ποσό του λογαριασμού διαβάστηκε από το αρχείο και δεν συμπληρώνεται εδώ.',
+      422
+    );
   }
 
   const {
@@ -381,13 +402,48 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     throw refusal('Δεν επιλέχθηκε δαπάνη για αυτόν τον λογαριασμό.', 422);
   }
 
+  // The item is closed on the bill of the month it is a copy of, nothing written or charged a
+  // second time (TWOBILLS A2; how the copy of an accepted item ends, below).
+  const closeAsCopy = async (existing: any) => {
+    const confirmedAs = await recordConfirm(realmId, id, {
+      billId: String(existing._id),
+      as: 'copy',
+      identityKey: existing.identityKey,
+      totalAmount: existing.totalAmount
+    });
+    res.json({ ...existing, copy: true, confirmedAs });
+  };
+  // R2, R3 (review of AMOUNT-G-2): a card to type that is a COPY of a bill of the month it lands on
+  // (billparser/amounttotype.ts `copyAmong`) is closed on it WHATEVER was typed, as the copy of an
+  // accepted item is: its card under the bell, as on `nas`, sends no figure.
+  const copyTerm = Number(term !== undefined ? term : item.parsed?.proposedTerm);
+  if (toType && Number.isInteger(copyTerm)) {
+    const stored: any[] = await Collections.Bill.find({
+      realmId,
+      buildingId,
+      expenseId,
+      term: copyTerm
+    }).lean();
+    const same: any = copyAmong(item.parsed, true, stored);
+    if (same) {
+      await closeAsCopy(same);
+      return;
+    }
+  }
+  const typed = toType
+    ? typedAmountsOf(item.parsed?.provider, req.body?.typedAmount, req.body?.typedPriorBalance)
+    : null;
+  if (toType && !typed) {
+    throw refusal('Καταχωρίστε έγκυρο ποσό για αυτόν τον λογαριασμό.', 422);
+  }
+
   const p = item.parsed || {};
   const billPayload = {
     buildingId,
     expenseId,
     provider: p.provider || 'other',
     billingId: p.billingId,
-    totalAmount: totalAmount !== undefined ? totalAmount : p.totalAmount,
+    totalAmount: typed ? typed.totalAmount : totalAmount !== undefined ? totalAmount : p.totalAmount,
     // What tenants may be charged (ΜΕΡΙΚΟ ΣΥΝΟΛΟ). Forwarded so confirming from the
     // bell splits this period's charges rather than ΠΛΗΡΩΤΕΟ, which on a bill carrying
     // a prior balance distributed the landlord's arrears across the tenants.
@@ -395,8 +451,12 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     // Dropped when the operator AMENDS the amount: their figure is then their answer to
     // both questions, and keeping a parse-derived second figure alongside it would
     // silently disagree with what they typed.
-    chargeableAmount:
-      totalAmount !== undefined ? undefined : p.chargeableAmount,
+    ...(typed
+      ? { chargeableAmount: typed.chargeableAmount }
+      : {
+          chargeableAmount:
+      totalAmount !== undefined ? undefined : p.chargeableAmount
+        }),
     periodStart: periodStart !== undefined ? periodStart : p.periodStart,
     periodEnd: periodEnd !== undefined ? periodEnd : p.periodEnd,
     issueDate: issueDate !== undefined ? issueDate : p.issueDate,
@@ -415,7 +475,10 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     onOccupied,
     // TWOBILLS T2: the identity of the document as the bot READ it (the item's stored
     // reading), never one sent with the request
+    // (AMOUNT-G-2: a reading with no amount has no key; confirmBills keys it by its fields, the
+    // typed amount among them, and its copy check looks for it without its total: F-a)
     identityKey: billIdentityKey(p) || undefined,
+    ...(typed ? { amountTyped: true } : {}),
     chargeThisMonth: !!chargeThisMonth,
     expenseName
   };
@@ -448,13 +511,7 @@ export async function confirm(req: Req, res: Res): Promise<void> {
         expenseId
       }).lean();
       if (existing) {
-        const confirmedAs = await recordConfirm(realmId, id, {
-          billId: String(existing._id),
-          as: 'copy',
-          identityKey: existing.identityKey,
-          totalAmount: existing.totalAmount
-        });
-        res.json({ ...existing, copy: true, confirmedAs });
+        await closeAsCopy(existing);
         return;
       }
     }

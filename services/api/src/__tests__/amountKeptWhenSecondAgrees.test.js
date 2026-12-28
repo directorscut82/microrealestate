@@ -384,3 +384,62 @@ describe('D5: the bill\'s page is the page of the supply number\'s labelled fiel
     expect([r.success, r.bill?.totalAmount]).toEqual([true, 100]);
   });
 });
+
+// ─── F-b (AMOUNT-G-2): the second reader confirms LESS again ─────────────────────────────────────────────────────────────
+const sized = (text, x, y) => box(x, y, Math.max(25, text.length * 6), 14);
+const placedAt = (rows) => [rows.map(([t]) => t).join('\n'), rows.map(([t, x, y]) => sized(t, x, y))];
+
+describe('F-b: a failure anywhere inside the second reader: the amount is not kept', () => {
+  // two joined «label + amount» prints of the total on two rows: two sources, kept
+  const JOINED = [...DEH_HEAD, 'Συνολικό ποσό πληρωμής *100,00€', 'Συνολικό ποσό πληρωμής *100,00€', 'ΕΝΤΥΠΟ ΔΟΚΙΜΗΣ'].join('\n');
+  const joinedBoxes = () => {
+    const L = layoutOf(JOINED);
+    const lines = JOINED.split('\n');
+    let n = 0;
+    lines.forEach((l, i) => { if (l.startsWith('Συνολικό')) L[i] = box(40, 3000 + 140 * n++, 340); });
+    return L;
+  };
+  let warn;
+  beforeEach(async () => {
+    const { logger } = await import('@microrealestate/common');
+    warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  it('an inner failure: a later box no recogniser gives, below two joined prints that agree', async () => {
+    expect((await photo(JOINED, joinedBoxes())).bill.totalAmount).toBe(100);
+    const L = joinedBoxes();
+    const note = JOINED.split('\n').length - 1;
+    L[note] = { ...L[note], points: [{ x: { toString: null }, y: L[note].points[0].y }, ...L[note].points.slice(1)] };
+    const r = await photo(JOINED, L);
+    expect([r.success, r.amountNotKept, r.partial?.totalAmount]).toEqual([false, true, undefined]);
+    expect(plain(r)).toEqual(plain(routed(dehAmountNotRead(parseDehBill(JOINED).bill), JOINED, 'image-ocr', 'deh')));
+  });
+});
+
+describe('F-b: the ΕΥΔΑΠ page is the page of the LABELLED meter field, not of a mention', () => {
+  const HEAD = ['ΕΥΔΑΠ ΛΟΓΑΡΙΑΣΜΟΣ ΥΔΡΕΥΣΗΣ', 40, 20];
+  const BODY = (pay) => placedAt([
+    HEAD,
+    ['ΑΡΙΘΜΟΣ ΜΕΤΡΗΤΗ A99E99901', 40, 65],
+    ['ΠΕΡΙΟΔΟΣ ΚΑΤΑΝΑΛΩΣΗΣ 01/02/2026 - 28/04/2026', 40, 110],
+    ...pay
+  ]);
+
+  it('a cover page that only mentions the meter, its own figures agreeing: they confirm nothing', async () => {
+    const cover = placedAt([HEAD, ['ΣΗΜΕΙΩΣΕΙΣ ΓΙΑ A99E99901', 40, 65], ['ΠΛΗΡΩΤΕΟ 69,47', 440, 100], ['ΜΕΡΙΚΟ ΣΥΝΟΛΟ 69,47', 40, 150]]);
+    const body = BODY([['ΠΛΗΡΩΤΕΟ 146,93', 440, 155]]);
+    const today = parseEydapBill(`${cover[0]}\n--- PAGE BREAK ---\n${body[0]}`, 'pdf-ocr');
+    expect([today.success, today.bill.totalAmount]).toEqual([true, 69.47]);
+    const r = await scan(cover, body);
+    expect([r.success, r.amountNotKept, r.partial?.totalAmount]).toEqual([false, true, undefined]);
+  });
+
+  it('the page of the labelled meter field confirms its own figures, the cover mentioning it or not', async () => {
+    const pay = [['ΠΛΗΡΩΤΕΟ 69,47', 440, 155], ['ΜΕΡΙΚΟ ΣΥΝΟΛΟ 69,47', 40, 200]];
+    for (const coverRows of [[HEAD, ['ΣΗΜΕΙΩΣΕΙΣ ΓΙΑ A99E99901', 40, 65]], [HEAD]]) {
+      const r = await scan(placedAt(coverRows), BODY(pay));
+      expect([r.success, r.bill?.totalAmount]).toEqual([true, 69.47]);
+    }
+  });
+});

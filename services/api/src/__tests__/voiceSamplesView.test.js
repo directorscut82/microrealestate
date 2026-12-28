@@ -65,6 +65,8 @@ beforeAll(async () => {
       // BILLCOPY: inboxmanager imports these too (the same rule: every export it names)
       storedCopyOf: () => undefined,
       sameBillDocument: () => false,
+      // AMOUNT-G-2 (R1): billparser/amounttotype.ts imports it too
+      storedIdentityOf: () => '',
       // TWOBILLS: inboxmanager imports it too (a mock must name every export the module under
       // test imports); an empty key means «no identity»
       billIdentityKey: () => ''

@@ -41,8 +41,8 @@ import {
   useState
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { buildExpensePrefill } from '../utils/billExpensePrefill';
-import { missingPartsOf, refusalText, refusalTitle } from '../utils/inboxReason';
+import { buildExpensePrefill, typedBill } from '../utils/billExpensePrefill';
+import { amountToType, missingPartsOf, refusalText, refusalTitle } from '../utils/inboxReason';
 import BillReadFields from './buildings/BillReadFields';
 import { bellMonthOf, cardState } from '../utils/monthBills';
 import {
@@ -547,7 +547,16 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
 
   const parsed = useMemo(() => item.parsed || {}, [item.parsed]);
   // BOTCARD: a ΔΕΗ bill read only in part (shown, not recorded here)
-  const partial = missingPartsOf(item).length > 0;
+  // (not useFormatNumber: the card is drawn where no organisation is in the store, its tests too)
+  const formatNumber = (n) =>
+    new Intl.NumberFormat(lang === 'el' ? 'el-GR' : lang, { style: 'currency', currency: 'EUR' }).format(n);
+  // AMOUNT-G-2: a photographed bill whose amount alone was not read is recorded here, its amount
+  // typed on the card (utils/inboxReason `amountToType`, the api's rule)
+  const toType = amountToType(item);
+  const partial = missingPartsOf(item).length > 0 && !toType;
+  const [typedText, setTypedText] = useState(undefined);
+  const [priorText, setPriorText] = useState(undefined);
+  const typed = toType ? typedBill(parsed.provider, typedText, priorText) : null;
 
   // A suggestion is only a MATCH when it names an expense. A κοινόχρηστος
   // shared-meter hit identifies the BUILDING but has no δαπάνη yet (the poller
@@ -597,6 +606,9 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     choice,
     { lane: 'bell', charge }
   );
+  // R3 (review of AMOUNT-G-2): such a bill that is a COPY of a bill of its month is the card of a copy
+  // of an accepted bill, as on `nas`: nothing to type; its «Καταχώρηση» closes it, nothing charged
+  const typeHere = toType && !monthState.month.copy;
 
   const invalidateAfterConfirm = useCallback(
     (charged) => refreshAfterBill(queryClient, charged),
@@ -614,6 +626,14 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         // here), not the suggestion's — a building picked alone leaves the suggested expense
         // (the server refuses a suggestion the recorded bills no longer give unless chosen)
         chosen: !match && assignment?.expenseId ? true : undefined,
+        // AMOUNT-G-2: the amounts typed on the card (the api validates them itself)
+        ...(toType && typed?.ready
+          ? {
+              // R4: the TEXT as typed; the api reads it by the card's rule (amounttotype.ts `centsOfText`)
+              typedAmount: typedText,
+              ...(parsed.provider === 'eydap' ? { typedPriorBalance: priorText } : {})
+            }
+          : {}),
         expenseName:
           match?.expenseName ||
           expenseOptions.find((e) => String(e._id) === String(expenseId))?.name
@@ -813,7 +833,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
 
   // Unreadable card: parse failed server-side — explain + dismiss only. (A partly read ΔΕΗ
   // bill shows what was read, below.)
-  if (item.parseError && !partial) {
+  if (item.parseError && !partial && !toType) {
     return (
       <div className="p-4 space-y-2 border-b last:border-b-0">
         <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
@@ -930,8 +950,29 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </span>
       </div>
 
+      {toType ? (
+        <div
+          className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200"
+          data-cy="inboxPartialReason"
+        >
+          <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
+          <span className="min-w-0">
+            {refusalText(item, t)}
+            {typed?.ready && typed.prior > 0.005 ? (
+              <span className="block mt-1">
+                {t(
+                  'This bill carries {{arrears}} from an earlier period. Tenants are charged only this period’s {{current}}.',
+                  { arrears: formatNumber(typed.prior), current: formatNumber(typed.chargeableAmount) }
+                )}
+              </span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+
       {/* BOTCARD F: what was read and its payment code, the upload window's own block —
-          the picture above the fields at the bell's width; «Ποσό» read-only, as before. */}
+          the picture above the fields at the bell's width; «Ποσό» read-only, as before
+          (AMOUNT-G-2: typed, from empty, on a photographed bill whose amount was not read). */}
       <BillReadFields
         parsed={{
           ...parsed,
@@ -939,7 +980,24 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           paymentCodeKind: item.paymentCodeKind
         }}
         filename={item.sourceFileName}
-        readOnlyAmount
+        amountOverride={typeHere ? typedText : undefined}
+        onAmountChange={setTypedText}
+        typing={
+          typeHere
+            ? {
+                prior: parsed.provider === 'eydap',
+                priorValue: priorText,
+                onPriorChange: setPriorText,
+                refused: typed.refused,
+                message: typed.refused
+                  ? t('Please enter a valid amount for {{name}}', {
+                      name: match?.expenseName || PROVIDER_LABEL[parsed.provider] || ''
+                    })
+                  : null
+              }
+            : null
+        }
+        readOnlyAmount={!typeHere}
         stacked
       />
 
@@ -1130,19 +1188,23 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       )}
 
       <div className={`flex items-center justify-between gap-3 ${WRAP_NARROW}`}>
-        <Label
-          htmlFor={`inbox-charge-${item._id}`}
-          className="flex items-center gap-2 text-xs cursor-pointer text-muted-foreground"
-        >
-          <Switch
-            id={`inbox-charge-${item._id}`}
-            checked={charge}
-            onCheckedChange={setCharge}
-          />
-          {chargeMonth
-            ? t('Charge tenants for {{month}}', { month: chargeMonth })
-            : t('Charge tenants this month')}
-        </Label>
+        {/* R11 (review of AMOUNT-G-2): the copy of a bill stored with a TYPED amount is a plain copy,
+            never charged from its card: no charge switch (its «Καταχώρηση» closes it) */}
+        {monthState.month.copy && item.copyOfTyped === true ? null : (
+          <Label
+            htmlFor={`inbox-charge-${item._id}`}
+            className="flex items-center gap-2 text-xs cursor-pointer text-muted-foreground"
+          >
+            <Switch
+              id={`inbox-charge-${item._id}`}
+              checked={charge}
+              onCheckedChange={setCharge}
+            />
+            {chargeMonth
+              ? t('Charge tenants for {{month}}', { month: chargeMonth })
+              : t('Charge tenants this month')}
+          </Label>
+        )}
         <div className={`flex gap-2 ${RIGHT_NARROW}`}>
           <Button
             variant="ghost"
@@ -1155,7 +1217,11 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           <Button
             size="sm"
             disabled={
-              busy || !buildingId || !expenseId || !monthState.confirmable
+              busy ||
+              !buildingId ||
+              !expenseId ||
+              !monthState.confirmable ||
+              (typeHere && !typed?.ready)
             }
             onClick={() => {
               setError(null);

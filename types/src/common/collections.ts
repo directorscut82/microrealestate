@@ -799,6 +799,9 @@ export namespace CollectionTypes {
     /** What this bill put into the month's figure of its expense (0: not charged); the
      *  figure is the sum over the month's bills. Absent before 2026-12. */
     chargedAmount?: number;
+    /** AMOUNT-G-2: true when its amount was TYPED on its card (the reader did not keep one): the
+     *  same document is then a copy by everything but its total. Absent otherwise and before. */
+    amountTyped?: boolean;
     paymentProofUrl?: string;
     paymentDate?: Date;
     createdDate?: Date;

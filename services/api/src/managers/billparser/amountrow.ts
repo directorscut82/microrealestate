@@ -104,23 +104,20 @@ function rowOffset(label: Quad, value: Quad, angle: number): number {
  * (another layout, a page not yet seen) places nothing, and the subtotal is then read as before.
  */
 export function besideLeftBox(layout: TextLayout | null, right: number[], left: number[]): number[] {
-  try {
-    if (!layout) return [];
-    const quads = layout.map(quadOf);
-    return right.filter((i) => {
-      const B = quads[i];
-      if (!B) return false;
-      const t = pageTilt(quads, B.page), c = Math.cos(t), s = Math.sin(t);
-      const along = (q: Quad) => q.p.map((v) => v.x * c + v.y * s);
-      return left.some((j) => {
-        const A = quads[j];
-        return !!A && A.page === B.page && Math.max(...along(A)) < Math.min(...along(B)) &&
-          Math.max(rowOffset(A, B, t), rowOffset(A, B, ownSlope(A, t))) <= amountRowSettings.tolerance;
-      });
+  // (F-b: no failure of the boxes is swallowed here: the second reader then confirms nothing)
+  if (!layout) return [];
+  const quads = layout.map(quadOf);
+  return right.filter((i) => {
+    const B = quads[i];
+    if (!B) return false;
+    const t = pageTilt(quads, B.page), c = Math.cos(t), s = Math.sin(t);
+    const along = (q: Quad) => q.p.map((v) => v.x * c + v.y * s);
+    return left.some((j) => {
+      const A = quads[j];
+      return !!A && A.page === B.page && Math.max(...along(A)) < Math.min(...along(B)) &&
+        Math.max(rowOffset(A, B, t), rowOffset(A, B, ownSlope(A, t))) <= amountRowSettings.tolerance;
     });
-  } catch {
-    return [];
-  }
+  });
 }
 
 /**
@@ -176,38 +173,36 @@ export function rowValueLine(
   blockLabels: number[] = [],
   columnLines: number[] = []
 ): number {
-  try {
-    if (!layout || labelLine < 0 || labelLine >= lines.length) return -1;
-    const quads = layout.map(quadOf);
-    const L = quads[labelLine];
-    if (!L) return -1;
-    const tilt = pageTilt(quads, L.page);
-    const along = ownSlope(L, tilt);
-    const l1 = xRange(L)[1];
-    const start = l1 - 0.5 * textHeight(L);
-    const tol = amountRowSettings.tolerance;
-    const cands: { k: number; off: number; dx: number }[] = [];
-    for (let k = 0; k < lines.length; k++) {
-      const V = quads[k];
-      if (k === labelLine || !V || V.page !== L.page || !money.test(String(lines[k] ?? '').trim())) continue;
-      const v0 = xRange(V)[0];
-      if (!(v0 > start)) continue;
-      // R-iv: the subtotal's figure is a box of the left box, never of the money block beside it
-      if (kind === 'subtotal' && inMoneyBlock(quads, V, blockLabels, columnLines)) continue;
-      const off = Math.max(rowOffset(L, V, tilt), rowOffset(L, V, along));
-      if (Number.isFinite(off)) cands.push({ k, off, dx: v0 - l1 });
-    }
-    if (kind === 'subtotal') {
-      const near = cands.filter((c) => c.off <= tol).sort((a, b) => a.dx - b.dx);
-      return near.length ? near[0].k : -1;
-    }
-    const s = cands.sort((a, b) => a.off - b.off);
-    if (!s.length || s[0].off > tol) return -1;
-    if (s.length > 1 && s[1].off < s[0].off + amountRowSettings.gap) return -1;
-    return s[0].k;
-  } catch {
-    return -1;
+  // (F-b: a box that makes this throw is not «no figure»: the throw reaches the second reader's
+  // caller, which then confirms nothing, index.ts `checked`)
+  if (!layout || labelLine < 0 || labelLine >= lines.length) return -1;
+  const quads = layout.map(quadOf);
+  const L = quads[labelLine];
+  if (!L) return -1;
+  const tilt = pageTilt(quads, L.page);
+  const along = ownSlope(L, tilt);
+  const l1 = xRange(L)[1];
+  const start = l1 - 0.5 * textHeight(L);
+  const tol = amountRowSettings.tolerance;
+  const cands: { k: number; off: number; dx: number }[] = [];
+  for (let k = 0; k < lines.length; k++) {
+    const V = quads[k];
+    if (k === labelLine || !V || V.page !== L.page || !money.test(String(lines[k] ?? '').trim())) continue;
+    const v0 = xRange(V)[0];
+    if (!(v0 > start)) continue;
+    // R-iv: the subtotal's figure is a box of the left box, never of the money block beside it
+    if (kind === 'subtotal' && inMoneyBlock(quads, V, blockLabels, columnLines)) continue;
+    const off = Math.max(rowOffset(L, V, tilt), rowOffset(L, V, along));
+    if (Number.isFinite(off)) cands.push({ k, off, dx: v0 - l1 });
   }
+  if (kind === 'subtotal') {
+    const near = cands.filter((c) => c.off <= tol).sort((a, b) => a.dx - b.dx);
+    return near.length ? near[0].k : -1;
+  }
+  const s = cands.sort((a, b) => a.off - b.off);
+  if (!s.length || s[0].off > tol) return -1;
+  if (s.length > 1 && s[1].off < s[0].off + amountRowSettings.gap) return -1;
+  return s[0].k;
 }
 
 /**
@@ -226,42 +221,39 @@ export function columnValueLines(
   exclude: RegExp,
   money: RegExp
 ): number[] {
+  // (F-b: no failure of the boxes is swallowed here: the second reader then confirms nothing)
   const out: number[] = [];
-  try {
-    if (!layout) return out;
-    const quads = layout.map(quadOf);
-    for (let i = 0; i < lines.length; i++) {
-      const L = quads[i];
-      if (!L || !label.test(lines[i] ?? '') || exclude.test(lines[i] ?? '')) continue;
-      // in the page's own frame: along its tilt (x) and across it (y)
-      // the label's own slope when it is long enough to say (a curled or side-on page bends), else the page's
-      const t0 = ownSlope(L, pageTilt(quads, L.page)), c = Math.cos(t0), s = Math.sin(t0);
-      const across = (q: Quad) => q.p.map((v) => -v.x * s + v.y * c);
-      const along = (q: Quad) => q.p.map((v) => v.x * c + v.y * s);
-      const la = along(L), lx = across(L);
-      const [l0, l1] = [Math.min(...la), Math.max(...la)];
-      const lBottom = Math.max(...lx), lMid = (Math.min(...lx) + lBottom) / 2, h = textHeight(L);
-      let best = -1, bestDy = Infinity;
-      for (let k = 0; k < lines.length; k++) {
-        const V = quads[k];
-        const t = String(lines[k] ?? '').trim();
-        if (k === i || !V || V.page !== L.page || !money.test(t)) continue;
-        const va = along(V), vx = across(V);
-        const [v0, v1] = [Math.min(...va), Math.max(...va)];
-        const vTop = Math.min(...vx), dy = (vTop + Math.max(...vx)) / 2 - lMid;
-        // R17: BELOW the label: its box starts under the label's (a quarter of a height of slack)
-        const below = vTop >= lBottom - 0.25 * h;
-        if (Math.min(l1, v1) - Math.max(l0, v0) > 0 && below && dy < 5 * h && dy < bestDy) {
-          best = k;
-          bestDy = dy;
-        }
+  if (!layout) return out;
+  const quads = layout.map(quadOf);
+  for (let i = 0; i < lines.length; i++) {
+    const L = quads[i];
+    if (!L || !label.test(lines[i] ?? '') || exclude.test(lines[i] ?? '')) continue;
+    // in the page's own frame: along its tilt (x) and across it (y)
+    // the label's own slope when it is long enough to say (a curled or side-on page bends), else the page's
+    const t0 = ownSlope(L, pageTilt(quads, L.page)), c = Math.cos(t0), s = Math.sin(t0);
+    const across = (q: Quad) => q.p.map((v) => -v.x * s + v.y * c);
+    const along = (q: Quad) => q.p.map((v) => v.x * c + v.y * s);
+    const la = along(L), lx = across(L);
+    const [l0, l1] = [Math.min(...la), Math.max(...la)];
+    const lBottom = Math.max(...lx), lMid = (Math.min(...lx) + lBottom) / 2, h = textHeight(L);
+    let best = -1, bestDy = Infinity;
+    for (let k = 0; k < lines.length; k++) {
+      const V = quads[k];
+      const t = String(lines[k] ?? '').trim();
+      if (k === i || !V || V.page !== L.page || !money.test(t)) continue;
+      const va = along(V), vx = across(V);
+      const [v0, v1] = [Math.min(...va), Math.max(...va)];
+      const vTop = Math.min(...vx), dy = (vTop + Math.max(...vx)) / 2 - lMid;
+      // R17: BELOW the label: its box starts under the label's (a quarter of a height of slack)
+      const below = vTop >= lBottom - 0.25 * h;
+      if (Math.min(l1, v1) - Math.max(l0, v0) > 0 && below && dy < 5 * h && dy < bestDy) {
+        best = k;
+        bestDy = dy;
       }
-      if (best >= 0) out.push(best);
     }
-    return out;
-  } catch {
-    return [];
+    if (best >= 0) out.push(best);
   }
+  return out;
 }
 
 /** R12: the figures the prints of one amount gave must agree to the cent; else none is read. */
@@ -352,33 +344,30 @@ export function cellLines(
   columnLine: number,
   owners: number[]
 ): number[] | null {
-  try {
-    if (!layout) return null;
-    const quads = layout.map(quadOf);
-    const L = quads[labelLine], C = quads[columnLine];
-    if (!L || !C || C.page !== L.page) return null;
-    const tilt = pageTilt(quads, L.page);
-    const c = Math.cos(tilt), s = Math.sin(tilt);
-    const span = (q: Quad) => {
-      const a = q.p.map((v) => v.x * c + v.y * s);
-      return [Math.min(...a), Math.max(...a)];
-    };
-    const offOf = (W: Quad, V: Quad) => Math.max(rowOffset(W, V, tilt), rowOffset(W, V, ownSlope(W, tilt)));
-    const [c0, c1] = span(C), h = textHeight(L);
-    const rivals = owners.filter((o) => o !== labelLine).map((o) => quads[o]).filter((q): q is Quad => !!q && q.page === L.page);
-    const out: number[] = [];
-    for (let k = 0; k < lines.length; k++) {
-      const V = quads[k];
-      if (k === labelLine || owners.includes(k) || !V || V.page !== L.page || !String(lines[k] ?? '').trim()) continue;
-      const [v0, v1] = span(V);
-      if (Math.min(v1, c1 + h) - Math.max(v0, c0 - h) <= 0) continue;
-      const off = offOf(L, V);
-      if (!(Number.isFinite(off) && off <= amountRowSettings.tolerance)) continue;
-      if (rivals.some((W) => offOf(W, V) < off)) continue;
-      out.push(k);
-    }
-    return out;
-  } catch {
-    return null;
+  // (F-b: no failure of the boxes is swallowed here: the second reader then confirms nothing)
+  if (!layout) return null;
+  const quads = layout.map(quadOf);
+  const L = quads[labelLine], C = quads[columnLine];
+  if (!L || !C || C.page !== L.page) return null;
+  const tilt = pageTilt(quads, L.page);
+  const c = Math.cos(tilt), s = Math.sin(tilt);
+  const span = (q: Quad) => {
+    const a = q.p.map((v) => v.x * c + v.y * s);
+    return [Math.min(...a), Math.max(...a)];
+  };
+  const offOf = (W: Quad, V: Quad) => Math.max(rowOffset(W, V, tilt), rowOffset(W, V, ownSlope(W, tilt)));
+  const [c0, c1] = span(C), h = textHeight(L);
+  const rivals = owners.filter((o) => o !== labelLine).map((o) => quads[o]).filter((q): q is Quad => !!q && q.page === L.page);
+  const out: number[] = [];
+  for (let k = 0; k < lines.length; k++) {
+    const V = quads[k];
+    if (k === labelLine || owners.includes(k) || !V || V.page !== L.page || !String(lines[k] ?? '').trim()) continue;
+    const [v0, v1] = span(V);
+    if (Math.min(v1, c1 + h) - Math.max(v0, c0 - h) <= 0) continue;
+    const off = offOf(L, V);
+    if (!(Number.isFinite(off) && off <= amountRowSettings.tolerance)) continue;
+    if (rivals.some((W) => offOf(W, V) < off)) continue;
+    out.push(k);
   }
+  return out;
 }

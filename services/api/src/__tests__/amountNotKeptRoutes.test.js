@@ -48,6 +48,7 @@ const BUILDING = {
 };
 const query = (v) => ({ lean: async () => structuredClone(v) });
 const real = await import('@microrealestate/common');
+let STORED = [];
 jest.unstable_mockModule('@microrealestate/common', () => ({
   ...real,
   Collections: {
@@ -55,7 +56,17 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
       find: (q) => query(q?.realmId === R1 ? [BUILDING] : []),
       findOne: () => query(BUILDING)
     },
-    Bill: { find: () => query([]), findOne: () => query(null), distinct: async () => [] },
+    // AMOUNT-G-2 (F-a): the bills a month holds (none unless a test stores one), as the copy check asks
+    Bill: {
+      find: (q) =>
+        query(
+          STORED.filter(
+            (b) => String(b.expenseId) === String(q?.expenseId) && Number(b.term) === Number(q?.term)
+          )
+        ),
+      findOne: () => query(null),
+      distinct: async () => []
+    },
     InboxItem: {},
     Realm: { find: () => query([]) },
     TelegramOffset: {},
@@ -68,6 +79,7 @@ jest.unstable_mockModule('@microrealestate/common', () => ({
 const { parseBillPdf } = await import('../managers/billparser/index.js');
 const { parseBills } = await import('../managers/billmanager.js');
 const scanner = await import('../jobs/telegramInboxScanner.js');
+const { billIdentityKey } = await import('../managers/billidentity.js');
 const recapture = await import('../managers/recapturesession.js');
 
 // ── the invented pages ─────────────────────────────────────────────────────────────────
@@ -127,7 +139,9 @@ describe('the window (parseBills): a demoted bill is matched to the same expense
     });
     const demoted = await windowRow(WATER_DEMOTED);
     expect(demoted.success).toBe(false);
-    expect(demoted.parsed).toBeUndefined();
+    // AMOUNT-G-2: the card of a bill to record, its amount typed: what was read, never an amount
+    expect(demoted.amountToType).toBe(true);
+    for (const k of ['totalAmount', 'chargeableAmount', 'priorBalance']) expect(demoted.parsed[k]).toBeUndefined();
     expect(demoted.match).toEqual(kept.match);
     expect([demoted.unitMatch, demoted.sharedMeterMatch]).toEqual([kept.unitMatch, kept.sharedMeterMatch]);
     expect(demoted.partial.paymentCode).toBe(kept.parsed.paymentCode);
@@ -135,6 +149,13 @@ describe('the window (parseBills): a demoted bill is matched to the same expense
     for (const k of ['totalAmount', 'chargeableAmount', 'priorBalance']) expect(demoted.partial[k]).toBeUndefined();
   });
 
+  it('AMOUNT-G-2: a ΕΥΔΑΠ photo whose amount the first reader did not read at all: the same card to type it on', async () => {
+    // every amount label lost: today reads the bill whole but for its amount (no second reader asked)
+    const UNREAD = OCR.split('\n').filter((l) => !/ΠΛΗΡΩΤΕΟ|ΜΕΡΙΚΟ|ΠΟΣΟ ΠΛΗΡ|ΑΠΟ\s|ΠΙΣΤΩΤΙΚΟ|ΚΕΡΜΑΤΑ|ΥΠΕΡ\s+ΤΡΙΤΩΝ/.test(l) && l !== STRING).join('\n');
+    const row = await windowRow({ text: UNREAD, layout: layoutOf(UNREAD) });
+    expect([row.success, row.amountNotKept, row.partial.missingFields, row.amountToType]).toEqual([false, undefined, ['totalAmount'], true]);
+    for (const k of ['totalAmount', 'chargeableAmount', 'priorBalance']) expect(row.parsed[k]).toBeUndefined();
+  });
   it('a demoted ΔΕΗ bill: matched by its supply number, as when accepted', async () => {
     const demoted = await windowRow(ELECTRIC_DEMOTED);
     expect([demoted.success, demoted.match?.expenseId, demoted.partial.totalAmount]).toEqual([false, 'e0000000000000000000a002', undefined]);
@@ -144,7 +165,7 @@ describe('the window (parseBills): a demoted bill is matched to the same expense
 // ── the bot, through the real poller and parse worker (the telegram suites' way) ─────────
 const REALM = { realmId: R1, realmName: 'ΔΟΚΙΜΗ', botToken: 'tok', adminChatId: '55' };
 const NOW = new Date('2026-07-20T10:00:00.000Z');
-async function send(page) {
+async function send(page, { recordedCopy = false } = {}) {
   PAGE = page;
   const state = { created: [], edits: [], replies: [] };
   const message = { message_id: 1001, date: Math.floor(NOW.getTime() / 1000), chat: { id: 55 }, photo: [{ file_id: 'p1', file_size: 10 }] };
@@ -158,7 +179,8 @@ async function send(page) {
     downloadFile: async () => ({ buffer: PNG, fileName: 'bill.png' }),
     parseBill: parseBillPdf,
     findMatch: real.findMatch,
-    findRecordedCopy: async () => null,
+    // AMOUNT-G-2 (F-a): the poller's own copy check where a test asks for it (it reads STORED)
+    findRecordedCopy: recordedCopy ? real.findRecordedCopy : async () => null,
     hasInboxItem: async () => false,
     createInboxItem: async (doc) => {
       const row = { _id: `item-${state.created.length + 1}`, ...doc };
@@ -186,8 +208,9 @@ async function send(page) {
   await scanner._awaitParseQueue();
   return { row: state.created[0], chat: state.edits[state.edits.length - 1] };
 }
+// AMOUNT-G-2: the owner's sentence (28/12/2026): the bill waits under the bell, its amount typed there
 const AMOUNT_NOT_READ =
-  'Ελήφθη ο λογαριασμός, αλλά δεν διαβάστηκε το ποσό. Καταχωρήστε τον από το κτίριο, στην Εισαγωγή λογαριασμών.';
+  'Ελήφθη ο λογαριασμός, αλλά δεν διαβάστηκε το ποσό. Εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.';
 
 describe('the bot: a demoted bill is not taken for «not a bill»', () => {
   it('a demoted ΕΥΔΑΠ photo: a bill read in part, the amount named, matched as the accepted one, nothing chargeable', async () => {
@@ -228,5 +251,70 @@ describe('the bot: a demoted bill is not taken for «not a bill»', () => {
     PAGE = ELECTRIC_DEMOTED;
     expect(await scanner._defaultDeps().tryRecapture(REALM, PNG, msgDate)).toBe(false);
     recapture._clearAll();
+  });
+});
+
+// ── AMOUNT-G-2 (F-a): the copy check of a bill whose amount was not kept ──────────────────────────
+// The bill of its month, stored as confirmBills stores it: keyed by the amount it was recorded with
+// (the amount as read when it was accepted then; the TYPED amount when it was typed on its card).
+const storedFor = (parsed, term, totalAmount) => ({
+  _id: 'bill-1',
+  realmId: R1,
+  buildingId: BUILDING._id,
+  expenseId: 'e0000000000000000000a002',
+  term,
+  totalAmount,
+  identityKey: billIdentityKey({ ...parsed, totalAmount })
+});
+const COPY_SAID = /^Ελήφθη\. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί \(/;
+
+describe('F-a: the same photo of a bill already recorded is called a copy, before any «amount not read»', () => {
+  afterEach(() => {
+    STORED = [];
+  });
+
+  it('the bot, through the poller\'s own copy check: recorded when accepted, and recorded with a typed amount', async () => {
+    const first = await send(ELECTRIC_DEMOTED, { recordedCopy: true });
+    expect(first.chat).toBe(AMOUNT_NOT_READ);
+    const term = Number(first.row.parsed.proposedTerm);
+    // recorded then with the amount the reader read (100,00), and recorded with a typed amount (95,00)
+    for (const [amount, said] of [[100, /100,00\s€/], [95, /95,00\s€/]]) {
+      STORED = [storedFor(first.row.parsed, term, amount)];
+      const again = await send(ELECTRIC_DEMOTED, { recordedCopy: true });
+      expect(again.chat).toMatch(COPY_SAID);
+      expect(again.chat).toMatch(said);
+      expect(again.row.readReason).toBe('partial');
+    }
+    // another bill of that month (another period) is no copy
+    STORED = [{ ...storedFor(first.row.parsed, term, 95), identityKey: billIdentityKey({ ...first.row.parsed, periodStart: '2026-04-09T00:00:00.000Z', totalAmount: 95 }) }];
+    expect((await send(ELECTRIC_DEMOTED, { recordedCopy: true })).chat).toBe(AMOUNT_NOT_READ);
+  });
+
+  it('the window: its card says the month holds this very bill', async () => {
+    const first = await windowRow(ELECTRIC_DEMOTED);
+    expect([first.amountToType, first.copy]).toEqual([true, undefined]);
+    STORED = [storedFor(first.parsed, Number(first.parsed.proposedTerm), 95)];
+    const again = await windowRow(ELECTRIC_DEMOTED);
+    expect([again.amountToType, again.copy, again.existingAmounts]).toEqual([true, true, [95]]);
+  });
+});
+
+describe('a bill read in part for another reason: as before', () => {
+  // the period not read: today's partial, its amount read and shown; no card to type it on (a reading
+  // long enough not to be taken for «not a bill», as a real page is)
+  const NO_PERIOD = [
+    ...DEH_ONE.replace('Περίοδος κατανάλωσης 09/05/2026 - 09/06/2026', 'Περίοδος κατανάλωσης').split('\n'),
+    ...Array.from({ length: 6 }, (_, i) => `ΟΔΟΣ ΑΛΦΑ ${i + 1} ΑΘΗΝΑ ΔΟΚΙΜΗ ΑΛΦΑ ΣΤΟΙΧΕΙΑ ΠΕΛΑΤΗ ΠΑΡΟΧΗΣ ΚΑΙ ΛΟΓΑΡΙΑΣΜΟΥ`)
+  ].join('\n');
+  const PAGE_NO_PERIOD = { text: NO_PERIOD, layout: layoutOf(NO_PERIOD) };
+
+  it('the bot\'s reply and the window\'s card', async () => {
+    const { row, chat } = await send(PAGE_NO_PERIOD);
+    expect(chat.replace(/\s/g, ' ')).toBe(
+      'Ελήφθη ο λογαριασμός (100,00 €), αλλά δεν διαβάστηκε η περίοδος κατανάλωσης. Καταχωρήστε τον από το κτίριο, στην Εισαγωγή λογαριασμών.'
+    );
+    expect(row.parsed.missingFields).toEqual(['period']);
+    const card = await windowRow(PAGE_NO_PERIOD);
+    expect([card.success, card.amountToType, card.parsed]).toEqual([false, undefined, undefined]);
   });
 });

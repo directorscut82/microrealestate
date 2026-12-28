@@ -25,10 +25,7 @@ import axios from 'axios';
 import * as billStorage from '../managers/billstorage.js';
 import { classifyDocumentText, DocClass } from '../utils/docclassify.js';
 import { euro, monthYear } from '../utils/greektext.js';
-import {
-  billIdentityKey,
-  storedCopyOf
-} from '../managers/billidentity.js';
+import { billIdentityKey } from '../managers/billidentity.js';
 import {
   redactTelegramToken,
   telegramApiBase,
@@ -42,6 +39,7 @@ import {
   paymentCodeOf,
   looksLikeFullBillText
 } from '../managers/billparser/index.js';
+import { amountToType, copyAmong } from '../managers/billparser/amounttotype.js';
 import { handleVoiceCommand as _routeVoiceCommand } from './voicecommandhandler.js';
 import { extractTextFromPdf as _extractPdfText } from '../managers/pdfimportmanager.js';
 import { parseGreekLease as _parseGreekLease } from '../managers/greekleaseparser.js';
@@ -1204,7 +1202,19 @@ export function _refusalOf(parseResult: any): BillRefusal {
   }
   // AMOUNT-G (D3): a bill read whole whose amount was not kept is a bill of its provider, of
   // any length: only its amount was not read (the card of a bill read in part)
-  if (parseResult?.amountNotKept) return { reason: 'partial', missing: ['totalAmount'] };
+  // R5 (review of AMOUNT-G-2): and every bill of the ONE rule of the card to type (amounttotype.ts
+  // `amountToType`, the window's): asked of the reading as the window asks it, before any other
+  // test of a partial reading (its length, its provider)
+  if (
+    parseResult?.amountNotKept ||
+    amountToType({
+      ...(parseResult?.partial || {}),
+      provider: parseResult?.partial?.provider || provider,
+      textSource: parseResult?.textSource
+    })
+  ) {
+    return { reason: 'partial', missing: ['totalAmount'] };
+  }
   const p = parseResult?.partial;
   if (!p || !looksLikeFullBillText(parseResult?.rawText)) return { reason: 'notRecognised' };
   if (provider === 'eydap' || provider === 'nova') {
@@ -1243,7 +1253,7 @@ function _partialParsed(parseResult: any, missing: string[]): Record<string, unk
   const p = parseResult.partial;
   const parsed: Record<string, unknown> = {
     // (AMOUNT-G: a bill read whole whose amount was not kept carries its own provider)
-    provider: p.provider || 'deh',
+    provider: p.provider || parseResult.detectedProvider || 'deh',
     ocrText: (parseResult.rawText || '').slice(0, 4000),
     textSource: parseResult.textSource,
     missingFields: missing
@@ -1275,6 +1285,9 @@ const PHOTO_HINT =
   ' Το Telegram συμπιέζει τις φωτογραφίες — στείλτε το ίδιο αρχείο ως ΑΡΧΕΙΟ (συνημμένο) για πλήρη ανάλυση.';
 
 const NOT_READ = { one: 'δεν διαβάστηκε', many: 'δεν διαβάστηκαν' };
+// AMOUNT-G-2: the owner's words (28/12/2026), letter for letter
+const AMOUNT_TO_TYPE =
+  'Ελήφθη ο λογαριασμός, αλλά δεν διαβάστηκε το ποσό. Εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.';
 const NOT_SUPPORTED =
   'Ελήφθη, αλλά ο πάροχος δεν υποστηρίζεται ακόμα. Καταχωρήστε τον λογαριασμό χειροκίνητα στη δαπάνη.';
 const NOT_RECOGNISED =
@@ -1307,7 +1320,7 @@ function _isPdfOrPicture(buffer: Buffer | undefined): boolean {
 /** The sentence of the chat for a refused bill: the bell says the same reason (BOTCARD C). */
 export function _refusalChatText(
   refusal: BillRefusal,
-  { amount, photo }: { amount?: number; photo?: boolean }
+  { amount, photo, toType }: { amount?: number; photo?: boolean; toType?: boolean }
 ): string {
   // the sentence about Telegram compressing photos follows advice to send a better file
   const forPhoto = (text: string) => (photo ? text + PHOTO_HINT : text);
@@ -1334,6 +1347,9 @@ export function _refusalChatText(
       const figure =
         amount && !refusal.missing.includes('totalAmount') ? ` (${euro(amount)})` : '';
       const verb = names.length > 1 ? NOT_READ.many : NOT_READ.one;
+      // AMOUNT-G-2: a photographed bill whose amount alone was not read waits under the bell, its
+      // amount typed on its card (billparser/amounttotype.ts): the owner's sentence (28/12/2026)
+      if (toType) return AMOUNT_TO_TYPE;
       return `Ελήφθη ο λογαριασμός${figure}, αλλά ${verb} ${parts}. Καταχωρήστε τον από το κτίριο, στην Εισαγωγή λογαριασμών.`;
     }
     default:
@@ -1357,7 +1373,10 @@ async function _findRecordedCopy(
     expenseId: String(match.expenseId),
     term: Number(parsed.proposedTerm)
   }).lean();
-  const same: any = storedCopyOf(billIdentityKey(parsed), stored);
+  // R1, R2: the copy check of every door (billparser/amounttotype.ts `copyAmong`): a reading to
+  // type (no amount) by everything but the total; an accepted one also of a bill typed then
+  const key = billIdentityKey(parsed);
+  const same: any = copyAmong(parsed, !key && amountToType(parsed), stored, key || undefined);
   return same ? { totalAmount: same.totalAmount, term: Number(same.term) } : null;
 }
 
@@ -2447,6 +2466,7 @@ async function _parseAndFinish(
   // BOTCARD: why a refused bill was refused, and the recorded bill a full read is a copy of
   let refusal: BillRefusal | null = null;
   let recordedCopy: { totalAmount: number; term: number } | null = null;
+  let toType = false;
   let paymentCode: { irisCodeBase64?: string; paymentCodeKind?: 'qr' | 'barcode' } = {};
   try {
     const parseResult = await deps.parseBill(file.buffer);
@@ -2522,6 +2542,8 @@ async function _parseAndFinish(
       refusal = _refusalOf(parseResult);
       if (refusal.reason === 'partial') {
         parsed = _partialParsed(parseResult, refusal.missing);
+        // AMOUNT-G-2: a photographed bill whose amount alone was not read: typed on the bell's card
+        toType = amountToType(parsed);
         if (parsed.billingIdNormalized) {
           suggestedMatch = await deps.findMatch(
             realm.realmId,
@@ -2586,8 +2608,9 @@ async function _parseAndFinish(
         }
       }
       // BOTCARD C: a bill read in full that is already recorded is not «pending». A failed
-      // look says nothing rather than losing the bill.
-      if (!parseError && deps.findRecordedCopy) {
+      // look says nothing rather than losing the bill. (AMOUNT-G-2, F-a: nor one whose amount
+      // alone was not read: the copy check runs for it as for an accepted bill.)
+      if ((!parseError || toType) && deps.findRecordedCopy) {
         recordedCopy = await deps
           .findRecordedCopy(realm.realmId, { buildingId, expenseId }, parsed)
           .catch((err: any) => {
@@ -2601,7 +2624,8 @@ async function _parseAndFinish(
     // BOTCARD F: the payment code's picture, drawn by the own function of the upload window from
     // the same read fields — for a bill read in full only (the window draws none for a
     // refused one). A failure draws none; it never loses the bill (as the window).
-    if (!parseError) {
+    // (AMOUNT-G-2: also for a bill whose amount alone was not read: it is recorded from the bell)
+    if (!parseError || toType) {
       paymentCode = await paymentCodeOf(parsed).catch((e: any) => {
         logger.debug(`telegram-inbox: payment code of item ${itemId} not drawn: ${e}`);
         return {};
@@ -2670,15 +2694,18 @@ async function _parseAndFinish(
     realm.botToken,
     msg.chat.id,
     ackMessageId,
-    refusal
-      ? _refusalChatText(refusal, {
-          amount: parsed.totalAmount,
-          photo: !!msg.photo?.length
-        })
-      : parseError
-        ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${msg.photo?.length ? PHOTO_HINT : ''} Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
-        : recordedCopy
-          ? `Ελήφθη. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί (${euro(recordedCopy.totalAmount)}, ${monthYear(recordedCopy.term)}).`
+    // (AMOUNT-G-2, F-a: a bill whose amount alone was not read that is already recorded is said a
+    // copy, as an accepted one, before any «amount not read»)
+    recordedCopy && (!refusal || toType)
+      ? `Ελήφθη. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί (${euro(recordedCopy.totalAmount)}, ${monthYear(recordedCopy.term)}).`
+      : refusal
+        ? _refusalChatText(refusal, {
+            amount: parsed.totalAmount,
+            photo: !!msg.photo?.length,
+            toType
+          })
+        : parseError
+          ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${msg.photo?.length ? PHOTO_HINT : ''} Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
           : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
   );
 }

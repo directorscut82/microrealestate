@@ -16,6 +16,26 @@ const PART_KEY = {
   totalAmount: 'the amount',
   period: 'the consumption period'
 };
+/**
+ * AMOUNT-G-2: a photographed bill whose amount ALONE was not read is THE bill, its amount typed on
+ * its card: ΔΕΗ or ΕΥΔΑΠ, read from a picture (a photo, a scanned page), with its supply number and
+ * its period, nothing but the amount missing. The api's rule, the same shapes (services/api
+ * billparser/amounttotype.ts `amountToType`; amountToTypeBothSides.test.js holds the two together).
+ */
+export function amountToTypeOf(p) {
+  if (!p || (p.provider !== 'deh' && p.provider !== 'eydap')) return false;
+  if (p.textSource !== 'image-ocr' && p.textSource !== 'pdf-ocr') return false;
+  const missing = Array.isArray(p.missingFields) ? p.missingFields : [];
+  if (missing.length !== 1 || missing[0] !== 'totalAmount') return false;
+  if (typeof p.billingId !== 'string' || !p.billingId.trim()) return false;
+  const s = p.periodStart ? new Date(p.periodStart).getTime() : NaN;
+  const e = p.periodEnd ? new Date(p.periodEnd).getTime() : NaN;
+  return Number.isFinite(s) && Number.isFinite(e) && s <= e;
+}
+/** A bell item of such a bill (the bot refused it as read in part). */
+export function amountToType(item) {
+  return item?.readReason === 'partial' && amountToTypeOf(item?.parsed);
+}
 /** The parts of a partly read bill its card asks for; [] for any other item. */
 export function missingPartsOf(item) {
   const missing = item?.parsed?.missingFields;
