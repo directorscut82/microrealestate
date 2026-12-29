@@ -43,11 +43,13 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildExpensePrefill, typedBill } from '../utils/billExpensePrefill';
 import { amountToType, missingPartsOf, refusalText, refusalTitle } from '../utils/inboxReason';
-import BillReadFields from './buildings/BillReadFields';
+import BillReadFields, { StoredFigures } from './buildings/BillReadFields';
 import { bellMonthOf, cardState } from '../utils/monthBills';
 import {
   BillDatesWarning,
   billDatesReason,
+  CHARGE_SENTENCES,
+  chargesStored,
   EXPENSE_SELECT,
   expenseOptionLabel,
   MonthChoice
@@ -609,6 +611,30 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   // R3 (review of AMOUNT-G-2): such a bill that is a COPY of a bill of its month is the card of a copy
   // of an accepted bill, as on `nas`: nothing to type; its «Καταχώρηση» closes it, nothing charged
   const typeHere = toType && !monthState.month.copy;
+  // CARD-Q part 2: the copy of a bill stored with a TYPED amount and not charged: the card shows the
+  // stored bill's own figures, read-only, under its notices, and its switch charges them
+  // CARD-Q R7: from the server's `outdated` answer on, the offer it refused is shown no more, whatever
+  // the list then says; the list asked again and not read (its query in error): the card of a bill
+  // that could not be read, «Απόρριψη» only
+  const [refusedOffer, setRefusedOffer] = useState(null);
+  const inbox = useQuery({ queryKey: [QueryKeys.INBOX], queryFn: fetchInbox, enabled: false });
+  const offerRefused =
+    !!refusedOffer &&
+    !!item.storedFigures &&
+    JSON.stringify(item.storedFigures) === refusedOffer.offer;
+  // (until the list is read again the card records nothing)
+  const awaitingList = !!refusedOffer && !(inbox.dataUpdatedAt > refusedOffer.at);
+  const listNotRead =
+    offerRefused && inbox.status === 'error' && inbox.errorUpdatedAt > refusedOffer.at;
+  // (the list read again: the owner's sentence, where a refused confirm says why)
+  const changedMeanwhile =
+    !!refusedOffer && inbox.status === 'success' && inbox.dataUpdatedAt > refusedOffer.at;
+  const stored =
+    monthState.month.copy && chargesStored(item) && !offerRefused ? item.storedFigures : null;
+  // (R1: on that card nothing of THIS reading says what the tenants are charged)
+  const shownWarnings = stored
+    ? storedWarnings.filter((w) => !CHARGE_SENTENCES.has(String(w?.code || '')))
+    : storedWarnings;
 
   const invalidateAfterConfirm = useCallback(
     (charged) => refreshAfterBill(queryClient, charged),
@@ -626,6 +652,9 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         // here), not the suggestion's — a building picked alone leaves the suggested expense
         // (the server refuses a suggestion the recorded bills no longer give unless chosen)
         chosen: !match && assignment?.expenseId ? true : undefined,
+        // CARD-Q R2: the stored bill's offer this card shows, sent back unchanged: the api charges THAT
+        // bill, with its own figures, only while it is still as shown
+        ...(stored ? { storedFigures: item.storedFigures } : {}),
         // AMOUNT-G-2: the amounts typed on the card (the api validates them itself)
         ...(toType && typed?.ready
           ? {
@@ -681,6 +710,15 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     },
     onError: (err) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.INBOX] });
+      // CARD-Q R2: the stored bill it showed is no longer as shown: nothing was recorded; the card is
+      // drawn again as it now is (the list asked again above), its switch as on a fresh card, and no
+      // sentence (none in the app says that a card is out of date)
+      if (err?.response?.status === 409 && err?.response?.data?.outdated === true) {
+        setRefusedOffer({ offer: JSON.stringify(item.storedFigures ?? null), at: Date.now() });
+        setCharge(false);
+        setError(null);
+        return;
+      }
       const standing = err?.response?.data?.existingAmounts;
       if (err?.response?.status === 409 && Array.isArray(standing)) {
         // the month turned out to be occupied: the card shows what stands there and asks
@@ -831,6 +869,32 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
     );
   }
 
+  // CARD-Q R7: an out-of-date card whose list could not be read again: nothing of its offer, not
+  // confirmable, the app's sentence of a failure
+  if (listNotRead) {
+    return (
+      <div className="p-4 space-y-2 border-b last:border-b-0" data-cy="inboxBillCard">
+        <div className={`flex items-baseline gap-2 ${WRAP_NARROW}`}>
+          <span className="text-sm font-semibold uppercase">
+            {PROVIDER_LABEL[parsed.provider] || parsed.provider || t('Bill')}
+          </span>
+          <span className="text-[11px] border rounded px-1.5 text-muted-foreground">Telegram</span>
+        </div>
+        <div
+          className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive break-words"
+          data-cy="inboxRefusal"
+        >
+          {t('Something went wrong')}
+        </div>
+        <div className="flex justify-end">
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => dismissMutation.mutate()}>
+            {t('Dismiss')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   // Unreadable card: parse failed server-side — explain + dismiss only. (A partly read ΔΕΗ
   // bill shows what was read, below.)
   if (item.parseError && !partial && !toType) {
@@ -933,6 +997,35 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
       </div>
     );
   }
+  // what the month already holds (a copy, or bills to add to or replace), and the charge switch:
+  // rendered where the card needs them (CARD-Q part 2 puts the copy's notice first)
+  const monthNotice =
+    monthState.month.occupied || monthState.month.copy ? (
+      <div className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
+        <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
+        <MonthChoice
+          state={monthState}
+          choice={choice}
+          onChoose={setChoice}
+          idPrefix={`inbox-month-${item._id}`}
+        />
+      </div>
+    ) : null;
+  const chargeSwitch = (
+    <Label
+      htmlFor={`inbox-charge-${item._id}`}
+      className="flex items-center gap-2 text-xs cursor-pointer text-muted-foreground"
+    >
+      <Switch
+        id={`inbox-charge-${item._id}`}
+        checked={charge}
+        onCheckedChange={setCharge}
+      />
+      {chargeMonth
+        ? t('Charge tenants for {{month}}', { month: chargeMonth })
+        : t('Charge tenants this month')}
+    </Label>
+  );
   return (
     <div
       className="p-4 space-y-3 border-b last:border-b-0"
@@ -958,7 +1051,8 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
           <span className="min-w-0">
             {refusalText(item, t)}
-            {typed?.ready && typed.prior > 0.005 ? (
+            {/* (CARD-Q R3: said only while the boxes it was typed into are shown) */}
+            {typeHere && typed?.ready && typed.prior > 0.005 ? (
               <span className="block mt-1">
                 {t(
                   'This bill carries {{arrears}} from an earlier period. Tenants are charged only this period’s {{current}}.',
@@ -970,6 +1064,11 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </div>
       ) : null}
 
+      {/* CARD-Q part 2: first what this document is (a copy of a bill recorded and not charged), then
+          the stored bill's figures, then what was read of this file */}
+      {stored ? monthNotice : null}
+      {stored ? <StoredFigures figures={stored} formatNumber={formatNumber} /> : null}
+
       {/* BOTCARD F: what was read and its payment code, the upload window's own block —
           the picture above the fields at the bell's width; «Ποσό» read-only, as before
           (AMOUNT-G-2: typed, from empty, on a photographed bill whose amount was not read). */}
@@ -977,8 +1076,10 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         parsed={{
           ...parsed,
           irisCodeBase64: item.irisCodeBase64,
-          paymentCodeKind: item.paymentCodeKind
+          paymentCodeKind: item.paymentCodeKind,
+          paymentCodeCents: item.paymentCodeCents
         }}
+        cardAmount={stored ? stored.totalAmount : undefined}
         filename={item.sourceFileName}
         amountOverride={typeHere ? typedText : undefined}
         onAmountChange={setTypedText}
@@ -1042,7 +1143,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           announce.
           The strings are already Greek: they are composed server-side beside the
           expense name and the month, the same way `parseError` is. */}
-      {(storedWarnings.length > 0 || datesReason) && (
+      {(shownWarnings.length > 0 || datesReason) && (
         <div
           // (BELL390: a sentence naming an expense of one long word breaks inside the box)
           className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs dark:border-amber-800 dark:bg-amber-950/30 [&_*]:min-w-0"
@@ -1052,7 +1153,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
             expense={chosenExpense}
             billTerm={parsed.proposedTerm}
           />
-          {storedWarnings.map((w, i) => (
+          {shownWarnings.map((w, i) => (
             <div key={i} className="flex items-start gap-1.5">
               <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
               <div className="text-amber-800 dark:text-amber-200">
@@ -1169,42 +1270,24 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
         </>
       )}
 
-      {(monthState.month.occupied || monthState.month.copy) && (
-        <div className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
-          <LuAlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
-          <MonthChoice
-            state={monthState}
-            choice={choice}
-            onChoose={setChoice}
-            idPrefix={`inbox-month-${item._id}`}
-          />
-        </div>
-      )}
+      {stored ? null : monthNotice}
 
-      {error && (
+      {(error || changedMeanwhile) && (
         <div className="text-xs rounded-md bg-destructive/5 border border-destructive/30 p-2 text-destructive">
-          {error}
+          {error || t('The bill changed in the meantime. Check the card and try again.')}
         </div>
       )}
 
       <div className={`flex items-center justify-between gap-3 ${WRAP_NARROW}`}>
         {/* R11 (review of AMOUNT-G-2): the copy of a bill stored with a TYPED amount is a plain copy,
-            never charged from its card: no charge switch (its «Καταχώρηση» closes it) */}
+            never charged from its card: no charge switch (its «Καταχώρηση» closes it); CARD-Q: but
+            the copy of one that was not charged charges it, below */}
         {monthState.month.copy && item.copyOfTyped === true ? null : (
-          <Label
-            htmlFor={`inbox-charge-${item._id}`}
-            className="flex items-center gap-2 text-xs cursor-pointer text-muted-foreground"
-          >
-            <Switch
-              id={`inbox-charge-${item._id}`}
-              checked={charge}
-              onCheckedChange={setCharge}
-            />
-            {chargeMonth
-              ? t('Charge tenants for {{month}}', { month: chargeMonth })
-              : t('Charge tenants this month')}
-          </Label>
+          chargeSwitch
         )}
+        {/* CARD-Q part 2: the copy of a bill stored with a TYPED amount and not charged: its switch
+            charges the stored figures shown («Καταχώρηση» only with it on) */}
+        {stored ? chargeSwitch : null}
         <div className={`flex gap-2 ${RIGHT_NARROW}`}>
           <Button
             variant="ghost"
@@ -1221,10 +1304,12 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
               !buildingId ||
               !expenseId ||
               !monthState.confirmable ||
+              awaitingList ||
               (typeHere && !typed?.ready)
             }
             onClick={() => {
               setError(null);
+              setRefusedOffer(null);
               confirmMutation.mutate();
             }}
           >

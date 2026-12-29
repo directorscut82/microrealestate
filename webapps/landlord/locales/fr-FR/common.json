@@ -1467,6 +1467,8 @@
   "Show more ({{shown}} of {{total}})": "Show more ({{shown}} of {{total}})",
   "Payment barcode": "Payment barcode",
   "Scan to pay": "Scan to pay",
+  "The payment code is for {{amount}}.": "Le code de paiement correspond à {{amount}}.",
+  "The bill changed in the meantime. Check the card and try again.": "La facture a changé entre-temps. Vérifiez la carte et réessayez.",
   "{{count}} files — open a folder to load it_one": "1 fichier — ouvrez le dossier pour le charger",
   "Read from the PDF text": "Read from the PDF text",
   "Read from a scanned PDF (OCR)": "Read from a scanned PDF (OCR)",

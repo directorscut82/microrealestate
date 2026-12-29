@@ -202,6 +202,17 @@ export function paymentStringDocumentKey(
   const v = String(paymentString ?? '');
   return /^\d{41}$/.test(v) ? v.slice(0, 16) : undefined;
 }
+/**
+ * CARD-Q: the payable a 41-digit payment string carries, in cents: its [16:25] (the decomposition
+ * above: 9 digits after the 16 of the document). The one reading of those positions, the parser's
+ * corroboration below and the card's line under the barcode (codeamount.ts). Undefined for anything
+ * that is not a 41-digit string.
+ */
+export function paymentStringCents(paymentString: unknown): number | undefined {
+  return typeof paymentString === 'string' && /^\d{41}$/.test(paymentString)
+    ? Number(paymentString.slice(16, 25))
+    : undefined;
+}
 /** A tiered consumption line: «12,40M3 x 0,35 € 4,34» — split across OCR lines. */
 const TIER_VOLUME = /^(\d+[.,]\d{2})\s*M3\s*[xX×]?$/i;
 const TIER_PRICE = /^(\d+[.,]\d{2})\s*€?$/;
@@ -1013,7 +1024,7 @@ export function parseEydapBill(
       if (!m) continue;
       const v = m[1];
       const docPart = v.slice(0, 16);
-      const cents = parseInt(v.slice(16, 25), 10);
+      const cents = paymentStringCents(v) as number;
       const dueYmd = v.slice(25, 33);
       const regPart = String(parseInt(v.slice(33, 41), 10));
       const docOk = documentNumberRaw
@@ -1044,7 +1055,7 @@ export function parseEydapBill(
   const stringCents = lines
     .map((l, i) => (onPage(i) ? l.match(PAYMENT_STRING)?.[1] : undefined))
     .filter((v): v is string => !!v)
-    .map((v) => parseInt(v.slice(16, 25), 10));
+    .map((v) => paymentStringCents(v) as number);
   if (recognised && totalAmount !== null && stringCents.length && !stringCents.some(amountAgrees)) {
     totalAmount = null;
     missing.push('totalAmount');

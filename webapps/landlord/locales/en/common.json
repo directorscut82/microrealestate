@@ -1691,6 +1691,8 @@
   "Show more ({{shown}} of {{total}})": "Show more ({{shown}} of {{total}})",
   "Payment barcode": "Payment barcode",
   "Scan to pay": "Scan to pay",
+  "The payment code is for {{amount}}.": "The payment code is for {{amount}}.",
+  "The bill changed in the meantime. Check the card and try again.": "The bill changed in the meantime. Check the card and try again.",
   "{{count}} files — open a folder to load it_one": "1 file — open the folder to load it",
   "Read from the PDF text": "Read from the PDF text",
   "Read from a scanned PDF (OCR)": "Read from a scanned PDF (OCR)",

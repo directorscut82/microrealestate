@@ -12,7 +12,7 @@ import {
   LuPlusCircle,
   LuReceipt
 } from 'react-icons/lu';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Select,
   SelectContent,
@@ -37,7 +37,7 @@ import { Button } from '../ui/button';
 import { ExpenseFormDialog } from './ExpenseFormDialog';
 import FileDropZone from '../ui/file-drop-zone';
 import ImportedBillCard from './ImportedBillCard';
-import BillReadFields from './BillReadFields';
+import BillReadFields, { StoredFigures } from './BillReadFields';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
 import {
@@ -284,6 +284,31 @@ export function MonthChoice({ state, choice, onChoose, idPrefix }) {
     </div>
   );
 }
+
+/**
+ * CARD-Q part 2: the card of a COPY of a bill stored with a TYPED amount and not charged (the api's
+ * `storedFigures`): it shows the stored bill's own figures, read-only, and its switch charges them.
+ */
+/**
+ * CARD-Q R1: the reading's observations that say what the tenants are or would be charged. On the card
+ * of a copy that charges the STORED bill (`chargesStored`) none of them is said: the stored block's note
+ * is the card's one sentence about the charge.
+ */
+export const CHARGE_SENTENCES = new Set([
+  'prior-balance-included-in-payable',
+  'subtotal-label-overridden-by-breakdown-sum',
+  'subtotal-derived-from-breakdown',
+  'subtotal-not-read-payable-charged'
+]);
+
+export const chargesStored = (r) =>
+  r?.copy === true &&
+  r?.copyOfTyped === true &&
+  r?.copyUncharged === true &&
+  Number.isFinite(r?.storedFigures?.totalAmount);
+
+// CARD-Q R11: the one toast of the owner's sentence «Ο λογαριασμός άλλαξε στο μεταξύ…» (one per press)
+const CHANGED_TOAST = 'bill-import-changed';
 
 function ResultCard({
   result,
@@ -623,6 +648,10 @@ function ResultCard({
   const arrearsCurrent = chargeableOf(amountOverride, parsed).note;
   const hasArrears = priorBalance > 0.005 && arrearsCurrent !== null;
   const typedNote = typing && typedArrears && typedArrears.arrears > 0.005 ? typedArrears : null;
+  // CARD-Q part 2: the stored figures, when this card charges the bill it is a copy of; part 3: a card
+  // to type that is a copy holds no box (it records nothing): «Ποσό» as read, «—»
+  const stored = chargesStored(result) ? result.storedFigures : null;
+  const noBox = !!stored || (!!result.amountToType && result.copy === true);
   /**
    * The parser's own observations, which reached no surface on THIS lane.
    *
@@ -668,7 +697,9 @@ function ResultCard({
     };
     // The override message states the disagreement AND what was done about it, so the
     // plainer «does not add up» row would be a strictly weaker duplicate of it.
-    const codes = (parsed?.warnings || []).map((w) => w?.code ?? w);
+    const codes = (parsed?.warnings || [])
+      .map((w) => w?.code ?? w)
+      .filter((c) => !(chargesStored(result) && CHARGE_SENTENCES.has(c)));
     const superseded = codes.includes('subtotal-label-overridden-by-breakdown-sum')
       ? new Set(['breakdown-does-not-sum-to-subtotal'])
       : new Set();
@@ -695,6 +726,64 @@ function ResultCard({
     !!identifiedBuildingId &&
     !!openedFromBuilding?._id &&
     String(identifiedBuildingId) !== String(openedFromBuilding._id);
+
+  // the charge switch and what it will do (rendered below, by which card it is)
+  const chargeBox = expenseId ? (
+    <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+      <label
+        htmlFor={`charge-${keyOf(result)}`}
+        className="flex cursor-pointer items-center justify-between gap-3"
+      >
+        {/* «this month» was a lie: the charge posts to the BILL's term
+            (parsed.proposedTerm), not the current month — a June bill charges
+            June even in August. Name the month so the toggle cannot be
+            misread, and fall back to the old wording only if the parse gave
+            us no term to name. */}
+        <span className="text-sm">
+          {billTerm
+            ? t('Charge tenants for {{month}}', {
+                month: termMonthYearAccusative(billTerm, lang)
+              })
+            : t('Charge tenants this month')}
+        </span>
+        <Switch
+          id={`charge-${keyOf(result)}`}
+          checked={!!chargeFlags[keyOf(result)]}
+          onCheckedChange={() => onToggleCharge(keyOf(result))}
+        />
+      </label>
+
+      {chargeFlags[keyOf(result)] && targetExpense && (
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 border-t border-border pt-2 text-xs">
+          <dt className="text-muted-foreground">{t('Split')}</dt>
+          <dd className="min-w-0">
+            <span className="font-medium">
+              {ALLOCATION_METHOD_LABEL[targetExpense.allocationMethod]
+                ? t(
+                    ALLOCATION_METHOD_LABEL[
+                      targetExpense.allocationMethod
+                    ]
+                  )
+                : targetExpense.allocationMethod}
+            </span>
+            {targetExpense.allocationMethod === 'single_unit' &&
+            singleUnitTargetLabel ? (
+              <span className="text-muted-foreground">
+                {' — '}
+                {singleUnitTargetLabel}
+              </span>
+            ) : null}
+          </dd>
+          <dt className="text-muted-foreground">{t('Vacant')}</dt>
+          <dd className="min-w-0 text-muted-foreground">
+            {targetExpense.chargeOwnerWhenVacant
+              ? t('A vacant apartment is charged to its owner')
+              : t('A vacant apartment is not charged')}
+          </dd>
+        </dl>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -775,6 +864,7 @@ function ResultCard({
             can cost money. The «replace» switch stays INSIDE its own row because
             it is the remedy for that specific warning. */}
         {(typing ||
+          result.amountToType ||
           wrongBuilding ||
           outsideDates ||
           monthState.month.occupied ||
@@ -784,7 +874,8 @@ function ResultCard({
           parserWarnings.length > 0 ||
           duplicate) && (
           <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/30">
-            {typing && (
+            {/* (also on its copy, which has no box: the amount was not read, as its bell card says) */}
+            {(typing || result.amountToType) && (
               <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200" data-cy="amountNotRead">
                 <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
                 <span>{t('Not read: {{part}}.', { part: t('the amount') })}</span>
@@ -824,7 +915,8 @@ function ResultCard({
                 ΣΥΝΟΛΟ — but the card shows the payable one, so without this row the
                 landlord had no way to know the two were not the same number. The
                 parser has separated them since Slice 3; nothing said so out loud. */}
-            {hasArrears && (
+            {/* (CARD-Q R1: not on the card of a copy that charges the stored bill: its block says the charge) */}
+            {hasArrears && !chargesStored(result) && (
               <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
                 <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
                 <span>
@@ -913,13 +1005,18 @@ function ResultCard({
           </div>
         )}
 
+        {/* CARD-Q part 2: the STORED bill's figures, under the notices, above what was read of this file */}
+        {stored ? <StoredFigures figures={stored} formatNumber={formatNumber} /> : null}
+
         {/* ─ WHAT WAS READ — one block with the bell's card (BillReadFields) ───── */}
         <BillReadFields
           parsed={parsed}
           filename={result.filename}
-          amountOverride={amountOverride}
+          amountOverride={noBox ? undefined : amountOverride}
           onAmountChange={(value) => onAmountChange(result._uid, value)}
           typing={typing}
+          readOnlyAmount={noBox}
+          cardAmount={stored ? stored.totalAmount : undefined}
         />
 
         {/* ─ ASSIGN (unmatched only) ───────────────────────────────────────── */}
@@ -1001,63 +1098,14 @@ function ResultCard({
             NOT compute a per-unit split — that arithmetic lives in the server's
             allocation engine, and a second implementation would drift from it. */}
         {/* R11 (review of AMOUNT-G-2): no switch on a copy of a bill stored with a TYPED amount: its
-            figures are the landlord's, never charged from a copy; the copy is not recorded */}
+            figures are the landlord's, never charged from a copy; the copy is not recorded (CARD-Q:
+            but the copy of one that was not charged charges it with the figures it shows, below) */}
         {expenseId && !result.copyOfTyped && (
-          <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
-            <label
-              htmlFor={`charge-${keyOf(result)}`}
-              className="flex cursor-pointer items-center justify-between gap-3"
-            >
-              {/* «this month» was a lie: the charge posts to the BILL's term
-                  (parsed.proposedTerm), not the current month — a June bill charges
-                  June even in August. Name the month so the toggle cannot be
-                  misread, and fall back to the old wording only if the parse gave
-                  us no term to name. */}
-              <span className="text-sm">
-                {billTerm
-                  ? t('Charge tenants for {{month}}', {
-                      month: termMonthYearAccusative(billTerm, lang)
-                    })
-                  : t('Charge tenants this month')}
-              </span>
-              <Switch
-                id={`charge-${keyOf(result)}`}
-                checked={!!chargeFlags[keyOf(result)]}
-                onCheckedChange={() => onToggleCharge(keyOf(result))}
-              />
-            </label>
-
-            {chargeFlags[keyOf(result)] && targetExpense && (
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 border-t border-border pt-2 text-xs">
-                <dt className="text-muted-foreground">{t('Split')}</dt>
-                <dd className="min-w-0">
-                  <span className="font-medium">
-                    {ALLOCATION_METHOD_LABEL[targetExpense.allocationMethod]
-                      ? t(
-                          ALLOCATION_METHOD_LABEL[
-                            targetExpense.allocationMethod
-                          ]
-                        )
-                      : targetExpense.allocationMethod}
-                  </span>
-                  {targetExpense.allocationMethod === 'single_unit' &&
-                  singleUnitTargetLabel ? (
-                    <span className="text-muted-foreground">
-                      {' — '}
-                      {singleUnitTargetLabel}
-                    </span>
-                  ) : null}
-                </dd>
-                <dt className="text-muted-foreground">{t('Vacant')}</dt>
-                <dd className="min-w-0 text-muted-foreground">
-                  {targetExpense.chargeOwnerWhenVacant
-                    ? t('A vacant apartment is charged to its owner')
-                    : t('A vacant apartment is not charged')}
-                </dd>
-              </dl>
-            )}
-          </div>
+          chargeBox
         )}
+        {/* CARD-Q part 2: the copy of a bill stored with a TYPED amount and not charged: its switch
+            charges the stored bill with the figures shown above (the record action only with it on) */}
+        {stored ? chargeBox : null}
       </div>
     </div>
   );
@@ -1071,6 +1119,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
   const [results, setResults] = useState([]);
   // The bills that were saved, once the window shows its result (state 'done').
   const [done, setDone] = useState([]);
+  // CARD-Q R11: the owner's sentence of the last press is on screen (closed by the next press)
+  const changedShown = useRef(false);
   // What the landlord chose for a bill whose month already holds bills: {_uid: 'add'|'replace'}
   const [choices, setChoices] = useState({});
   // O3: per-result edited amount (raw string as typed) overriding the parsed
@@ -1311,6 +1361,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
   const waitsForAmount = useCallback(
     (r) =>
       !!r.amountToType &&
+      !chargesStored(r) &&
       !typedOf(r).ready &&
       !!resolvedAssignment(r) &&
       monthAllows(r),
@@ -1318,10 +1369,14 @@ export default function BillImportDialog({ open, setOpen, building }) {
   );
 
   const handleConfirm = useCallback(async () => {
+    if (changedShown.current) {
+      toast.dismiss(CHANGED_TOAST);
+      changedShown.current = false;
+    }
     const confirmable = results
       .filter((r) => r.success)
       // AMOUNT-G-2: a card whose amount is typed is recorded only with every box holding an amount
-      .filter((r) => !r.amountToType || typedOf(r).ready)
+      .filter((r) => !r.amountToType || chargesStored(r) || typedOf(r).ready)
       .filter((r) => monthAllows(r))
       .map((r) => ({ r, a: resolvedAssignment(r) }))
       .filter(({ a }) => !!a);
@@ -1331,6 +1386,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
     // and refuse to confirm if any is non-positive, so an OCR misread the user
     // failed to correct can't silently reach the ledger.
     const effectiveAmount = (r) => {
+      // CARD-Q part 2: the figures the card shows (the api charges the stored bill's own)
+      if (chargesStored(r)) return r.storedFigures.totalAmount;
       if (r.amountToType) return typedOf(r).totalAmount;
       const raw = amountOverrides[r._uid];
       if (raw !== undefined && String(raw).trim() !== '') {
@@ -1344,7 +1401,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
         !Number.isFinite(v) ||
         v <= 0.005 ||
         // a total not above the previous balance the read kept apart
-        (!r.amountToType && chargeableOf(amountOverrides[r._uid], r.parsed).refused)
+        (!r.amountToType && !chargesStored(r) && chargeableOf(amountOverrides[r._uid], r.parsed).refused)
       );
     });
     if (badAmount) {
@@ -1384,6 +1441,10 @@ export default function BillImportDialog({ open, setOpen, building }) {
           ...(r.amountToType
             ? { chargeableAmount: typedOf(r).chargeableAmount }
             : {}),
+          ...(chargesStored(r) ? { chargeableAmount: r.storedFigures.chargeableAmount } : {}),
+          // CARD-Q R2: the stored bill's offer this card shows, sent back unchanged: the api charges THAT
+          // bill, with its own figures, only while it is still as shown
+          ...(chargesStored(r) ? { storedFigures: r.storedFigures } : {}),
           periodStart: r.parsed.periodStart,
           periodEnd: r.parsed.periodEnd,
           issueDate: r.parsed.issueDate,
@@ -1466,19 +1527,26 @@ export default function BillImportDialog({ open, setOpen, building }) {
         queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTING] });
         queryClient.invalidateQueries({ queryKey: ['expense-breakdown'] });
       }
-      const saveFailures = rows.filter((b) => b && b.saveFailed);
+      // CARD-Q R2: a card whose stored bill is no longer as it showed it: nothing was recorded; no
+      // sentence (none in the app says that a card is out of date): the card is drawn again, below
+      const outdated = rows
+        .map((row, k) => (row && row.saveFailed && row.outdated === true ? confirmable[k]?.r : null))
+        .filter(Boolean);
+      const saveFailures = rows.filter((b) => b && b.saveFailed && b.outdated !== true);
       // H2: a bill can be SAVED yet fail to charge (bridge error).
       const chargeFailures = rows.filter((b) => b && b.chargeError);
       const savedOk = rows.filter((b) => b && !b.saveFailed).length;
 
-      if (saveFailures.length > 0) {
+      if (outdated.length > 0 && saveFailures.length === 0 && chargeFailures.length === 0 && savedOk === 0) {
+        // (only out-of-date cards: nothing to say)
+      } else if (saveFailures.length > 0) {
         // Some bills could not be saved (e.g. duplicate for the period).
         toast.warning(
           t(
             '{{saved}} of {{total}} bills saved. {{failed}} could not be saved (already exist or invalid).',
             {
               saved: savedOk,
-              total: rows.length,
+              total: rows.length - outdated.length,
               failed: saveFailures.length
             }
           )
@@ -1550,7 +1618,56 @@ export default function BillImportDialog({ open, setOpen, building }) {
           chargeTakenBack: row.chargeTakenBack === true,
           keptOnRents: Array.isArray(row.keptOnRents) ? row.keptOnRents : []
         }));
-      if (finished.some((b) => b.chargeRequested || b.chargeTakenBack)) {
+      const charged = finished.some((b) => b.chargeRequested || b.chargeTakenBack);
+      // CARD-Q R2, R7: the out-of-date cards asked again (the parse of their files), the window open on
+      // them as they now are, each with its switch as on a fresh card; the cards recorded leave them,
+      // their results shown as without them (R7 b). From the server's answer on, an out-of-date card
+      // shows nothing of its offer: until it is read again, and if it cannot be, it is the card of a
+      // file that could not be read, not confirmable (R7 a).
+      if (outdated.length > 0) {
+        // (R14: every bill the press recorded, charged or not, as the result screen draws them)
+        setDone(atTheEnd(finished));
+        const recorded = new Set(
+          rows.map((row, k) => (row && !row.saveFailed ? confirmable[k]?.r?._uid : null)).filter(Boolean)
+        );
+        const unread = (r) => ({ _uid: r._uid, filename: r.filename, success: false, match: r.match });
+        const asNow = (fresh) =>
+          setResults((prev) => prev.filter((r) => !recorded.has(r._uid)).map((r) => fresh.get(r._uid) || r));
+        asNow(new Map(outdated.map((r) => [r._uid, unread(r)])));
+        setChargeFlags((prev) => {
+          const next = { ...prev };
+          for (const r of outdated) delete next[r._uid];
+          return next;
+        });
+        const fileOf = (r) => files[Number(String(r._uid).split(':')[0])];
+        let again = [];
+        try {
+          again = (await parseBillPdfs(outdated.map(fileOf))) || [];
+        } catch (err) {
+          console.error('Bill parse error:', err);
+          toast.error(greekReasonOf(err, { statuses: [403, 413, 422, 429] }) || t('Failed to parse bill PDFs'));
+        }
+        const asRead = new Map(
+          outdated.map((r, j) => [
+            r._uid,
+            again[j]
+              ? { ...again[j], ...(again[j].amountToType && again[j].parsed ? { success: true } : {}), _uid: r._uid }
+              : unread(r)
+          ])
+        );
+        asNow(asRead);
+        // the owner's sentence (29/12/2026), once a press, where a refused confirm says why; R11: only
+        // when a card WAS read again (the request answered and that file read): a card whose own
+        // reading failed is the card of a file that could not be read, its failure sentence alone
+        const readAgain = outdated.some((r) => asRead.get(r._uid).success === true);
+        if (readAgain) {
+          toast.error(t('The bill changed in the meantime. Check the card and try again.'), { id: CHANGED_TOAST });
+          changedShown.current = true;
+        }
+        setState('preview');
+        return;
+      }
+      if (charged) {
         // T4a: every card of one expense and month says what stands at the end
         setDone(atTheEnd(finished));
         setState('done');
@@ -1603,7 +1720,7 @@ export default function BillImportDialog({ open, setOpen, building }) {
   const confirmableCount = results.filter(
     (r) =>
       r.success &&
-      (!r.amountToType || typedOf(r).ready) &&
+      (!r.amountToType || chargesStored(r) || typedOf(r).ready) &&
       !!resolvedAssignment(r) &&
       monthAllows(r)
   ).length;
@@ -1633,6 +1750,110 @@ export default function BillImportDialog({ open, setOpen, building }) {
     );
     return () => clearInterval(id);
   }, [state]);
+
+  // what a press recorded (the result screen), also when it left cards (CARD-Q R7 b: an out-of-date
+  // card asked again); R12: drawn FIRST, above the cards that remain
+  const recordedResults =
+    (state === 'done' || state === 'preview') && done.length > 0 && (
+      <div
+        className="space-y-4 max-h-[60vh] overflow-y-auto"
+        data-cy="billImportResult"
+      >
+        <div className="flex gap-2 flex-wrap">
+          <Badge variant="default" className="gap-1">
+            <LuCheckCircle className="size-3" />
+            {t('{{count}} recorded', { count: done.length })}
+          </Badge>
+        </div>
+        {done.map((bill) => (
+          <ImportedBillCard
+            key={bill.uid}
+            bill={bill}
+            building={(buildings || []).find(
+              (b) => String(b._id) === String(bill.buildingId)
+            )}
+          />
+        ))}
+      </div>
+    );
+  // the cards of the window before a press, or those a press left
+  const cardsLeft =
+    state === 'preview' && results.length > 0 && (
+      <div className="space-y-4 max-h-[60vh] overflow-y-auto">
+        <div className="flex gap-2 flex-wrap">
+          {confirmableCount > 0 && (
+            <Badge variant="default" className="gap-1">
+              <LuCheckCircle className="size-3" />
+              {t('{{count}} ready', { count: confirmableCount })}
+            </Badge>
+          )}
+          {unassignedCount > 0 && (
+            <Badge variant="secondary" className="gap-1">
+              <LuAlertTriangle className="size-3" />
+              {t('{{count}} need assignment', { count: unassignedCount })}
+            </Badge>
+          )}
+          {failedCount > 0 && (
+            <Badge variant="destructive" className="gap-1">
+              <LuFileWarning className="size-3" />
+              {/* Greek needs the VERB to agree with the count: «1
+                  απέτυχε» but «2 απέτυχαν». The bare `t('failed')` key
+                  is an adjective/verb fragment shared with other
+                  surfaces, and rendering "2 απέτυχε" is a visible
+                  grammar error on the screen the landlord reads. */}
+              {t('{{count}} failed', { count: failedCount })}
+            </Badge>
+          )}
+        </div>
+
+        {results.map((result) => (
+          <ResultCard
+            key={result._uid}
+            result={result}
+            buildings={buildings}
+            openedFromBuilding={building}
+            assignment={assignments[result._uid]}
+            onAssignBuilding={assignBuilding}
+            onAssignExpense={assignExpense}
+            onCreateExpense={handleCreateExpense}
+            onChoose={handleChoose}
+            choices={choices}
+            earlier={earlier.get(result._uid)}
+            chargeFlags={chargeFlags}
+            onToggleCharge={handleToggleCharge}
+            amountOverride={amountOverrides[result._uid]}
+            onAmountChange={handleAmountChange}
+            typing={
+              // (part 3: a copy holds no box)
+              result.amountToType && result.copy !== true
+                ? (() => {
+                    const typed = typedOf(result);
+                    return {
+                      prior: result.parsed?.provider === 'eydap',
+                      priorValue: priorOverrides[result._uid],
+                      onPriorChange: (v) => handlePriorChange(result._uid, v),
+                      refused: typed.refused,
+                      message: typed.refused
+                        ? t('Please enter a valid amount for {{name}}', {
+                            name: result.match?.expenseName || result.filename
+                          })
+                        : null
+                    };
+                  })()
+                : null
+            }
+            typedArrears={
+              result.amountToType && typedOf(result).ready && typedOf(result).prior > 0
+                ? {
+                    arrears: typedOf(result).prior,
+                    current: typedOf(result).chargeableAmount
+                  }
+                : null
+            }
+          />
+        ))}
+      </div>
+    );
 
   return (
     <>
@@ -1695,104 +1916,8 @@ export default function BillImportDialog({ open, setOpen, building }) {
               </div>
             )}
 
-            {state === 'preview' && results.length > 0 && (
-              <div className="space-y-4 max-h-[60vh] overflow-y-auto">
-                <div className="flex gap-2 flex-wrap">
-                  {confirmableCount > 0 && (
-                    <Badge variant="default" className="gap-1">
-                      <LuCheckCircle className="size-3" />
-                      {t('{{count}} ready', { count: confirmableCount })}
-                    </Badge>
-                  )}
-                  {unassignedCount > 0 && (
-                    <Badge variant="secondary" className="gap-1">
-                      <LuAlertTriangle className="size-3" />
-                      {t('{{count}} need assignment', { count: unassignedCount })}
-                    </Badge>
-                  )}
-                  {failedCount > 0 && (
-                    <Badge variant="destructive" className="gap-1">
-                      <LuFileWarning className="size-3" />
-                      {/* Greek needs the VERB to agree with the count: «1
-                          απέτυχε» but «2 απέτυχαν». The bare `t('failed')` key
-                          is an adjective/verb fragment shared with other
-                          surfaces, and rendering "2 απέτυχε" is a visible
-                          grammar error on the screen the landlord reads. */}
-                      {t('{{count}} failed', { count: failedCount })}
-                    </Badge>
-                  )}
-                </div>
-
-                {results.map((result) => (
-                  <ResultCard
-                    key={result._uid}
-                    result={result}
-                    buildings={buildings}
-                    openedFromBuilding={building}
-                    assignment={assignments[result._uid]}
-                    onAssignBuilding={assignBuilding}
-                    onAssignExpense={assignExpense}
-                    onCreateExpense={handleCreateExpense}
-                    onChoose={handleChoose}
-                    choices={choices}
-                    earlier={earlier.get(result._uid)}
-                    chargeFlags={chargeFlags}
-                    onToggleCharge={handleToggleCharge}
-                    amountOverride={amountOverrides[result._uid]}
-                    onAmountChange={handleAmountChange}
-                    typing={
-                      result.amountToType
-                        ? (() => {
-                            const typed = typedOf(result);
-                            return {
-                              prior: result.parsed?.provider === 'eydap',
-                              priorValue: priorOverrides[result._uid],
-                              onPriorChange: (v) => handlePriorChange(result._uid, v),
-                              refused: typed.refused,
-                              message: typed.refused
-                                ? t('Please enter a valid amount for {{name}}', {
-                                    name: result.match?.expenseName || result.filename
-                                  })
-                                : null
-                            };
-                          })()
-                        : null
-                    }
-                    typedArrears={
-                      result.amountToType && typedOf(result).ready && typedOf(result).prior > 0
-                        ? {
-                            arrears: typedOf(result).prior,
-                            current: typedOf(result).chargeableAmount
-                          }
-                        : null
-                    }
-                  />
-                ))}
-              </div>
-            )}
-
-            {state === 'done' && done.length > 0 && (
-              <div
-                className="space-y-4 max-h-[60vh] overflow-y-auto"
-                data-cy="billImportResult"
-              >
-                <div className="flex gap-2 flex-wrap">
-                  <Badge variant="default" className="gap-1">
-                    <LuCheckCircle className="size-3" />
-                    {t('{{count}} recorded', { count: done.length })}
-                  </Badge>
-                </div>
-                {done.map((bill) => (
-                  <ImportedBillCard
-                    key={bill.uid}
-                    bill={bill}
-                    building={(buildings || []).find(
-                      (b) => String(b._id) === String(bill.buildingId)
-                    )}
-                  />
-                ))}
-              </div>
-            )}
+            {recordedResults}
+            {cardsLeft}
           </div>
         )}
         renderFooter={() =>

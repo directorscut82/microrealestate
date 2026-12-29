@@ -23,8 +23,13 @@ jest.mock('next-translate/useTranslation', () => ({
     const strings = require('../../locales/el/common.json');
     return {
       lang: 'el',
+      // (as next-translate: with a `count`, the key of its plural form when the language has one)
       t: (key, values = {}) =>
-        (strings[key] || key).replace(
+        (
+          (typeof values.count === 'number' && strings[`${key}_${new Intl.PluralRules('el').select(values.count)}`]) ||
+          strings[key] ||
+          key
+        ).replace(
           /\{\{(\w+)\}\}/g,
           (m, name) => values[name] ?? m
         )
@@ -63,12 +68,13 @@ jest.mock('../hooks/useFormatNumber', () => ({
   __esModule: true,
   default: () => (value) => mockMoney(value)
 }));
-const mockToast = { error: jest.fn(), success: jest.fn(), warning: jest.fn() };
+const mockToast = { error: jest.fn(), success: jest.fn(), warning: jest.fn(), dismiss: jest.fn() };
 jest.mock('sonner', () => ({
   toast: {
     error: (...a) => mockToast.error(...a),
     success: (...a) => mockToast.success(...a),
-    warning: (...a) => mockToast.warning(...a)
+    warning: (...a) => mockToast.warning(...a),
+    dismiss: (...a) => mockToast.dismiss(...a)
   }
 }));
 // the window without its frame: its content and its buttons
@@ -209,6 +215,7 @@ beforeEach(() => {
   mockConfirmBills.mockReset();
   mockConfirmInbox.mockReset();
   mockToast.error.mockReset();
+  mockToast.dismiss.mockReset();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -735,5 +742,629 @@ describe('the new label in the six languages', () => {
     }
     expect(words.el).toBe('Προηγούμενες οφειλές');
     expect(new Set(Object.values(words)).size).toBe(6);
+  });
+});
+
+// ── CARD-Q (the owner's three choices of 29/12/2026) ─────────────────────────────────────────────
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// the amount code of a ΔΕΗ bill that carries 100,00, as the api answers it with its picture
+const CODE_100 = { paymentCode: '000000100003', irisCodeBase64: PIXEL, paymentCodeKind: 'barcode', paymentCodeCents: 10000 };
+const codeLine = () => $('[data-cy="codeAmount"]')?.textContent ?? null;
+const SAID_100 = 'Ο κωδικός πληρωμής αφορά 100,00 €.';
+// `a` comes before `b` in the card
+const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+const header = (text) => [...host.querySelectorAll('div')].find((d) => d.textContent === text && d.children.length === 0);
+const switches = () => host.querySelectorAll('[role="switch"]');
+
+describe('CARD-Q part 1: the line under the payment code, only when its amount is not the card\'s', () => {
+  it('code line, the window\'s card to type: none before an amount is typed; 105,00 over a code of 100,00 says it; 100,00 or a text that is no amount says nothing', async () => {
+    await openWindow([typedResult('deh', { parsed: { provider: 'deh', ...READ, ...CODE_100, warnings: [] } })]);
+    expect(codeLine()).toBeNull();
+    await type(amountBox(), '105,00');
+    expect(codeLine()).toBe(SAID_100);
+    // under the code, as the code is shown (the code itself unchanged)
+    expect($('[data-cy="codeAmount"]').closest('div[class*="shrink-0"]').querySelector('img')).not.toBeNull();
+    await type(amountBox(), '100,00');
+    expect(codeLine()).toBeNull();
+    await type(amountBox(), '100,01');
+    expect(codeLine()).toBe(SAID_100);
+    await type(amountBox(), '1e2');
+    expect(codeLine()).toBeNull();
+    await type(amountBox(), '');
+    expect(codeLine()).toBeNull();
+  });
+  it('code line, the window\'s accepted card: none while its box holds the code\'s amount; edited to 105,00 it says it', async () => {
+    await openWindow([{ ...accepted, parsed: { ...accepted.parsed, totalAmount: 100, ...CODE_100 } }]);
+    expect(codeLine()).toBeNull();
+    const box = host.querySelector('input[aria-label="Ποσό"]');
+    await type(box, '105,00');
+    expect(codeLine()).toBe(SAID_100);
+    await type(box, '100,00');
+    expect(codeLine()).toBeNull();
+  });
+  it('code line, the bell\'s accepted card: 110,00 read over a code of 100,00 says it; ΕΥΔΑΠ compares «Ποσό», not the tenants\' share', async () => {
+    const readItem = (parsed, extra = {}) =>
+      bellItem(parsed.provider, { readReason: undefined, parseError: undefined, parsed: { ...READ, proposedTerm: 2026060100, ...parsed }, ...extra });
+    await bell(readItem({ provider: 'deh', totalAmount: 110 }, { irisCodeBase64: PIXEL, paymentCodeKind: 'qr', paymentCodeCents: 10000 }));
+    expect(codeLine()).toBe(SAID_100);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await bell(readItem({ provider: 'deh', totalAmount: 100 }, { irisCodeBase64: PIXEL, paymentCodeKind: 'qr', paymentCodeCents: 10000 }));
+    expect(codeLine()).toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await bell(readItem({ provider: 'eydap', totalAmount: 275.87, chargeableAmount: 75.87, priorBalance: 200 }, { irisCodeBase64: PIXEL, paymentCodeKind: 'barcode', paymentCodeCents: 27587 }));
+    expect(codeLine()).toBeNull();
+  });
+  it('code line: no picture, no line (the amount alone says nothing)', async () => {
+    await openWindow([typedResult('deh', { parsed: { provider: 'deh', ...READ, paymentCodeCents: 10000, warnings: [] } })]);
+    await type(amountBox(), '105,00');
+    expect(codeLine()).toBeNull();
+  });
+});
+
+describe('CARD-Q part 3: the window\'s copy of a bill to type holds no box', () => {
+  it('copy box: «Ποσό —», «Δεν διαβάστηκε: το ποσό.» and the copy notice stay; no switch, nothing to record', async () => {
+    await openWindow([typedResult('deh', { parsed: { provider: 'deh', ...READ, ...CODE_100, warnings: [] }, copy: true, copyOfTyped: true, existingAmounts: [105], existingAmount: 105 })]);
+    expect(host.querySelectorAll('input').length).toBe(0);
+    expect(amountBox()).toBeNull();
+    expect($('[data-cy="amountNotRead"]').textContent).toBe('Δεν διαβάστηκε: το ποσό.');
+    expect($('[data-cy="billCopy"]')).not.toBeNull();
+    const amountRow = [...host.querySelectorAll('dt')].find((d) => d.textContent === 'Ποσό');
+    expect(amountRow.nextElementSibling.textContent).toBe('—');
+    expect(switches().length).toBe(0);
+    expect(recordAction()).toBeNull();
+    // its code, without an amount on the card: no line
+    expect(codeLine()).toBeNull();
+    // the large-text rule of a card that carries boxes is not applied to it
+    expect(host.innerHTML).not.toMatch(/typed-card-|data-typed-/);
+  });
+  it('copy box: a copy of a bill to type over a bill without the mark is the same card', async () => {
+    await openWindow([typedResult('deh', { copy: true, existingAmounts: [110], existingAmount: 110 })]);
+    expect(host.querySelectorAll('input').length).toBe(0);
+    expect($('[data-cy="amountNotRead"]')).not.toBeNull();
+  });
+});
+
+describe('CARD-Q part 2: the copy of a bill recorded with a typed amount and not charged charges it, showing ITS figures', () => {
+  const STORED = { totalAmount: 105 };
+  const copyOf = (r, figures = STORED) => ({ ...r, copy: true, copyOfTyped: true, copyUncharged: true, storedFigures: figures, existingAmounts: [figures.totalAmount], existingAmount: figures.totalAmount });
+  const storedBlock = () => $('[data-cy="storedFigures"]');
+  it('stored card, the window, the same photo again: the notices, then «Ποσό 105,00 €», then this file\'s fields («Ποσό —»); no box; the switch; recorded only with it on, the stored figures sent', async () => {
+    await openWindow([copyOf(typedResult('deh', { parsed: { provider: 'deh', ...READ, ...CODE_100, warnings: [] } }))]);
+    expect($('[data-cy="amountNotRead"]').textContent).toBe('Δεν διαβάστηκε: το ποσό.');
+    expect($('[data-cy="billCopy"]').textContent).toBe('Ο λογαριασμός φαίνεται να έχει καταχωρηθεί ήδη');
+    expect($('[data-cy="billCopyUncharged"]').textContent).toBe('Ο λογαριασμός έχει καταχωρηθεί χωρίς χρέωση ενοικιαστών.');
+    expect(storedBlock().textContent).toBe('Ποσό105,00 €');
+    // under the notices, above the section of what was read of THIS file
+    expect(before($('[data-cy="billCopyUncharged"]'), storedBlock())).toBe(true);
+    expect(before(storedBlock(), header('Από την εικόνα (OCR)'))).toBe(true);
+    const fileAmount = [...host.querySelectorAll('dt')].filter((d) => d.textContent === 'Ποσό').at(-1);
+    expect(fileAmount.nextElementSibling.textContent).toBe('—');
+    expect(host.querySelectorAll('input').length).toBe(0);
+    // the code's 100,00 against the STORED 105,00
+    expect(codeLine()).toBe(SAID_100);
+    expect(switches().length).toBe(1);
+    expect(recordAction()).toBeNull();
+    await press(switches()[0]);
+    expect(recordAction().disabled).toBe(false);
+    expect(recordAction().textContent).toBe('Επιβεβαίωση Εισαγωγής (1)');
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-1', totalAmount: 105, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true, chargedStored: true, chargeRequested: true }]);
+    await press(recordAction());
+    const [bill] = sentBills();
+    expect([bill.totalAmount, bill.chargeableAmount, bill.amountTyped, bill.chargeThisMonth]).toEqual([105, undefined, true, true]);
+  });
+  it('stored card, the window, the document as a text PDF read 110,00: the stored 105,00 above, «Ποσό 110,00 €» of this file read-only, no box; 105,00 sent', async () => {
+    const pdf = { ...accepted, filename: 'tb-deh.pdf', parsed: { ...accepted.parsed, totalAmount: 110, textSource: 'pdf-text', proposedTerm: 2026060100, ...CODE_100, paymentCodeKind: 'qr' } };
+    await openWindow([copyOf(pdf)]);
+    expect(storedBlock().textContent).toBe('Ποσό105,00 €');
+    expect(before(storedBlock(), header('Από το κείμενο του PDF'))).toBe(true);
+    const fileAmount = [...host.querySelectorAll('dt')].filter((d) => d.textContent === 'Ποσό').at(-1);
+    expect(fileAmount.nextElementSibling.textContent).toBe('110,00 €');
+    expect(host.querySelectorAll('input').length).toBe(0);
+    expect(codeLine()).toBe(SAID_100);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-1', totalAmount: 105, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true }]);
+    await press(recordAction());
+    const [bill] = sentBills();
+    expect([bill.totalAmount, bill.amountTyped, bill.chargeThisMonth, bill.identityKey]).toEqual([105, undefined, true, accepted.identityKey]);
+  });
+  it('stored card, the window, ΕΥΔΑΠ: the stored payable and the note of its earlier debts, the stored share sent', async () => {
+    await openWindow([copyOf(typedResult('eydap'), { totalAmount: 275.87, chargeableAmount: 85.87, priorBalance: 190 })]);
+    expect(storedBlock().textContent).toBe(
+      'Ποσό275,87 €Ο λογαριασμός περιλαμβάνει 190,00 € από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα 85,87 € της τρέχουσας.'
+    );
+    expect(priorBox()).toBeNull();
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-1', totalAmount: 275.87, buildingId: 'b1', expenseId: 'e1', term: 2026060100, existed: true }]);
+    await press(recordAction());
+    const [bill] = sentBills();
+    expect([bill.totalAmount, bill.chargeableAmount, bill.amountTyped]).toEqual([275.87, 85.87, true]);
+  });
+  it('stored card, the window: a copy of a typed bill that IS charged, or of a bill without the mark, is given no stored figures', async () => {
+    await openWindow([{ ...typedResult('deh'), copy: true, copyOfTyped: true, existingAmounts: [105] }]);
+    expect([storedBlock(), switches().length, recordAction()]).toEqual([null, 0, null]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    // an unmarked uncharged bill: nas's «charge later», the card showing the incoming reading
+    await openWindow([{ ...accepted, copy: true, copyUncharged: true, existingAmounts: [80] }]);
+    expect(storedBlock()).toBeNull();
+    expect(host.querySelector('input[aria-label="Ποσό"]').value).toBe('80,00');
+  });
+  // R1 (the lead's look at the as-built sheet): on a card that shows the stored figures nothing of THIS
+  // reading says what the tenants are charged; every other card keeps its note as today
+  const EYDAP_READ = { provider: 'eydap', ...READ, totalAmount: 275.87, chargeableAmount: 75.87, priorBalance: 200, textSource: 'pdf-text', proposedTerm: 2026060100 };
+  const STORED_EYDAP = { totalAmount: 275.87, chargeableAmount: 85.87, priorBalance: 190 };
+  const NOTE_75 = 'Ο λογαριασμός περιλαμβάνει 200,00 € από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα 75,87 € της τρέχουσας.';
+  // (a figure on its own: «75,87» inside «275,87» is not it)
+  const times = (text, part) => (text.match(new RegExp(`(^|[^\\d.])${part}`, 'g')) || []).length;
+  it('R1 the window: the ΕΥΔΑΠ copy read 275,87 / 75,87 over a bill typed with 85,87: 75,87 and 200,00 nowhere, 85,87 and 190,00 once', async () => {
+    const pdf = { filename: 'tb-eydap.pdf', success: true, match: WATER_MATCH, identityKey: 'A99E90001||2026-05-09|2026-06-09|27587|', parsed: { ...EYDAP_READ, warnings: [{ code: 'prior-balance-included-in-payable' }, { code: 'subtotal-derived-from-breakdown' }] } };
+    await openWindow([copyOf(pdf, STORED_EYDAP)]);
+    const text = host.textContent;
+    expect([times(text, '75,87'), times(text, '200,00'), times(text, '85,87'), times(text, '190,00')]).toEqual([0, 0, 1, 1]);
+    expect(storedBlock().textContent).toContain('85,87');
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-1', totalAmount: 275.87, buildingId: 'b1', expenseId: 'e1', term: 2026060100, existed: true }]);
+    await press(recordAction());
+    expect(sentBills()[0].chargeableAmount).toBe(85.87);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    // a plain copy of the same reading (a typed bill that was charged): its note as today
+    await openWindow([{ ...pdf, copy: true, copyOfTyped: true, existingAmounts: [275.87] }]);
+    expect(times(host.textContent, '75,87')).toBeGreaterThan(0);
+    expect(host.textContent).toContain('200,00');
+  });
+  it('R1 the bell: the ΕΥΔΑΠ copy read 275,87 / 75,87 over a bill typed with 85,87: 75,87 and 200,00 nowhere, 85,87 and 190,00 once', async () => {
+    const item = bellItem('eydap', {
+      readReason: undefined,
+      parseError: undefined,
+      parsed: EYDAP_READ,
+      warnings: [{ level: 'info', code: 'prior-balance-included-in-payable', message: NOTE_75 }]
+    });
+    await bell(copyOf(item, STORED_EYDAP));
+    const text = host.textContent;
+    expect([times(text, '75,87'), times(text, '200,00'), times(text, '85,87'), times(text, '190,00')]).toEqual([0, 0, 1, 1]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    // the same item as a copy of a bill without the mark (nas's «charge later»): its note as today
+    await bell({ ...item, copy: true, copyUncharged: true, existingAmounts: [275.87] });
+    expect(host.textContent).toContain(NOTE_75);
+  });
+  it('nas charge later in the window: the copy of an uncharged bill without the mark, the switch on, sends its own card\'s amount', async () => {
+    await openWindow([{ ...accepted, copy: true, copyUncharged: true, existingAmounts: [80] }]);
+    expect(storedBlock()).toBeNull();
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-1', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100, existed: true }]);
+    await press(recordAction());
+    const [bill] = sentBills();
+    expect([bill.totalAmount, bill.amountTyped, bill.chargeThisMonth, bill.identityKey]).toEqual([80, undefined, true, accepted.identityKey]);
+  });
+  it('stored card, the bell, the same photo again: notices first, then the stored figures, then the picture and this file\'s fields; «Καταχώρηση» only with the switch on, nothing typed sent', async () => {
+    await bell(copyOf(bellItem('deh', { irisCodeBase64: PIXEL, paymentCodeKind: 'barcode', paymentCodeCents: 10000 })));
+    expect(storedBlock().textContent).toBe('Ποσό105,00 €');
+    expect(before($('[data-cy="inboxPartialReason"]'), $('[data-cy="billCopy"]'))).toBe(true);
+    expect(before($('[data-cy="billCopyUncharged"]'), storedBlock())).toBe(true);
+    expect(before(storedBlock(), host.querySelector('img'))).toBe(true);
+    expect(host.querySelectorAll('input').length).toBe(0);
+    expect(codeLine()).toBe(SAID_100);
+    expect(switches().length).toBe(1);
+    expect(bellButton('Καταχώρηση').disabled).toBe(true);
+    await press(switches()[0]);
+    expect(bellButton('Καταχώρηση').disabled).toBe(false);
+    mockConfirmInbox.mockResolvedValue({ _id: 'bill-1', totalAmount: 105, term: 2026060100, existed: true, confirmedAs: 'charged' });
+    await press(bellButton('Καταχώρηση'));
+    const body = sentFromBell();
+    expect([body.chargeThisMonth, 'typedAmount' in body, 'typedPriorBalance' in body, 'totalAmount' in body]).toEqual([true, false, false, false]);
+  });
+  it('stored card, the bell, the document read 110,00 over a bill typed 105,00: 105,00 under the notices, this file\'s 110,00 below the picture', async () => {
+    await bell(
+      copyOf(
+        bellItem('deh', { readReason: undefined, parseError: undefined, parsed: { provider: 'deh', ...READ, totalAmount: 110, proposedTerm: 2026060100 }, irisCodeBase64: PIXEL, paymentCodeKind: 'qr', paymentCodeCents: 10000 })
+      )
+    );
+    expect(storedBlock().textContent).toBe('Ποσό105,00 €');
+    const fileAmount = [...host.querySelectorAll('dt')].filter((d) => d.textContent === 'Ποσό').at(-1);
+    expect(fileAmount.nextElementSibling.textContent).toBe('110,00 €');
+    expect(before(host.querySelector('img'), fileAmount)).toBe(true);
+    expect(codeLine()).toBe(SAID_100);
+  });
+  it('stored card, the bell, ΕΥΔΑΠ read whole (275,87 / 75,87) over a bill typed with 85,87: the card shows 85,87', async () => {
+    await bell(
+      copyOf(
+        bellItem('eydap', { readReason: undefined, parseError: undefined, parsed: { provider: 'eydap', ...READ, totalAmount: 275.87, chargeableAmount: 75.87, priorBalance: 200, proposedTerm: 2026060100 } }),
+        { totalAmount: 275.87, chargeableAmount: 85.87, priorBalance: 190 }
+      )
+    );
+    expect(storedBlock().textContent.replace(/\s/g, ' ')).toBe(
+      'Ποσό275,87 €Ο λογαριασμός περιλαμβάνει 190,00 € από προηγούμενη περίοδο. Οι ενοικιαστές χρεώνονται μόνο τα 85,87 € της τρέχουσας.'
+    );
+    expect(switches().length).toBe(1);
+  });
+  // CARD-Q R2 (the lead's ruling on the first review): the charge is bound to what the card showed: the
+  // offer of the stored bill (its id and figures) goes back with the confirm, unchanged; a card whose
+  // stored bill is no longer as shown is refused (`outdated`): no sentence, the card drawn again
+  const OFFER = { billId: 'bill-typed-1', totalAmount: 105 };
+  const OFFER_EYDAP = { billId: 'bill-typed-2', ...STORED_EYDAP };
+  const OUTDATED = { saveFailed: true, status: 409, outdated: true, error: 'the stored bill this card showed is no longer as it showed it' };
+  const said = () => [mockToast.error.mock.calls.length, mockToast.warning.mock.calls.length, mockToast.success.mock.calls.length];
+  const CHANGED = 'Ο λογαριασμός άλλαξε στο μεταξύ. Ελέγξτε την κάρτα και δοκιμάστε πάλι.';
+  it('R2 proof, the window: the stored card sends back the offer it was given, unchanged; a card without one sends none', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER), accepted]);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([
+      { _id: 'bill-typed-1', totalAmount: 105, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true },
+      { _id: 'bill-2', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100 }
+    ]);
+    await press(recordAction());
+    const [stored, other] = sentBills();
+    expect([stored.storedFigures, 'storedFigures' in other]).toEqual([OFFER, false]);
+  });
+  it('R2 proof, the window: a card out of date is asked again: no sentence, the window open on the card as it now is, its switch off', async () => {
+    mockToast.warning.mockReset();
+    mockToast.success.mockReset();
+    await openWindow([copyOf(typedResult('deh'), OFFER)]);
+    await press(switches()[0]);
+    // the stored bill deleted meanwhile: the file is now a card to type
+    mockConfirmBills.mockResolvedValue([OUTDATED]);
+    mockParse.mockResolvedValue([typedResult('deh')]);
+    await press(recordAction());
+    expect(mockParse.mock.calls.length).toBe(2);
+    expect(mockParse.mock.calls[1][0].map((f) => f.name)).toEqual(['tb-bill.pdf']);
+    // (the owner's sentence, once, where a refused confirm says why)
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([CHANGED]);
+    expect(said()).toEqual([1, 0, 0]);
+    expect([storedBlock(), !!amountBox(), $('[data-cy="billCopy"]')]).toEqual([null, true, null]);
+    expect([...switches()].every((x) => x.getAttribute('aria-checked') === 'false')).toBe(true);
+    // corrected meanwhile: the card shows the stored bill's figures now, and sends them
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openWindow([copyOf(typedResult('deh'), OFFER)]);
+    mockParse.mockResolvedValue([copyOf(typedResult('deh'), { ...OFFER, totalAmount: 133 })]);
+    mockConfirmBills.mockResolvedValue([OUTDATED]);
+    await press(switches()[0]);
+    await press(recordAction());
+    expect(storedBlock().textContent).toBe('Ποσό133,00 €');
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-typed-1', totalAmount: 133, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true }]);
+    await press(recordAction());
+    expect(sentBills()[0].storedFigures).toEqual({ ...OFFER, totalAmount: 133 });
+    expect(said()).toEqual([2, 0, 1]);
+  });
+  // CARD-Q R7: an out-of-date card never goes on claiming its offer; a batch keeps its results
+  it('R7 the window: an out-of-date card whose re-reading fails shows nothing of its offer: the card of a file that could not be read, not confirmable, the failure sentence', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER)]);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([OUTDATED]);
+    mockParse.mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503, data: {} } }));
+    await press(recordAction());
+    expect(mockParse.mock.calls.length).toBe(2);
+    expect([storedBlock(), switches().length, $('[data-cy="billCopyUncharged"]'), amountBox()]).toEqual([null, 0, null, null]);
+    expect(host.textContent).not.toContain('105,00');
+    expect(host.textContent).toContain('Μη αναγνώσιμο');
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual(['Αποτυχία ανάλυσης PDF λογαριασμών']);
+    expect(recordAction()).toBeNull();
+  });
+  it('R7 the window: a press of two, one out of date and one recorded and charged: the recorded one\'s results per tenant are shown, above the card asked again', async () => {
+    mockToast.success.mockReset();
+    await openWindow([copyOf(typedResult('deh'), OFFER), accepted]);
+    for (const sw of switches()) await press(sw);
+    mockConfirmBills.mockResolvedValue([
+      OUTDATED,
+      {
+        _id: 'bill-2', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100, chargeRequested: true, charged: true,
+        chargeOutcome: [{ propertyId: 'p1', tenantId: 't1', tenantName: 'ΔΟΚΙΜΗ ΑΛΦΑ', expenseId: 'e2', term: 2026050100, amount: 80, status: 'billed', billedTerm: 2026050100, billedAmount: 80 }]
+      }
+    ]);
+    mockParse.mockResolvedValue([typedResult('deh')]);
+    await press(recordAction());
+    const done = $('[data-cy="billImportResult"]');
+    expect(!!done).toBe(true);
+    expect(done.textContent).toContain('tb-accepted.png');
+    expect(done.textContent).toContain('ΔΟΚΙΜΗ ΑΛΦΑ');
+    // the out-of-date one asked again, as it now is (a card to type), nothing of its offer
+    expect([storedBlock(), !!amountBox()]).toEqual([null, true]);
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([CHANGED]);
+  });
+  it('the owner\'s sentence, the window: once a press for two out-of-date cards read again; never for a refusal that is not one, nor for a success', async () => {
+    mockToast.warning.mockReset();
+    mockToast.success.mockReset();
+    await openWindow([copyOf(typedResult('deh'), OFFER), copyOf({ ...typedResult('eydap'), filename: 'tb-eydap2.png' }, OFFER_EYDAP)]);
+    for (const sw of switches()) await press(sw);
+    mockConfirmBills.mockResolvedValue([OUTDATED, OUTDATED]);
+    mockParse.mockResolvedValue([typedResult('deh'), typedResult('eydap')]);
+    await press(recordAction());
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([CHANGED]);
+    // a plain copy refused (409, not out of date): its own sentences, not this one
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    mockToast.error.mockReset();
+    await openWindow([accepted]);
+    mockConfirmBills.mockResolvedValue([{ saveFailed: true, status: 409, el: true, copyOf: 'bill-1', error: 'Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί για τον Μάιο 2026.' }]);
+    await press(recordAction());
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual(['Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί για τον Μάιο 2026.']);
+    // a success: not this one
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    mockToast.error.mockReset();
+    await openWindow([copyOf(typedResult('deh'), OFFER)]);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([{ _id: 'bill-typed-1', totalAmount: 105, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true }]);
+    await press(recordAction());
+    expect(mockToast.error.mock.calls.length).toBe(0);
+  });
+  // CARD-Q R11 (the third review): the owner's sentence only when a card WAS read again, and closed by the next press
+  const NOT_READ = { filename: 'tb-deh.png', success: false, error: 'OCR no text' };
+  it('R11 the window: a re-reading that answers 200 with that file not read (`success: false`): the card of a file that could not be read, no owner\'s sentence; with another card read again, the sentence once', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER)]);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([OUTDATED]);
+    mockParse.mockResolvedValue([NOT_READ]);
+    await press(recordAction());
+    expect(mockParse.mock.calls.length).toBe(2);
+    expect([storedBlock(), switches().length, amountBox(), recordAction()]).toEqual([null, 0, null, null]);
+    expect(host.textContent).toContain('Μη αναγνώσιμο');
+    expect(host.textContent).not.toContain('105,00');
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([]);
+    // two out of date in one press, one read again and one not: one sentence (a card WAS read again)
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openWindow([copyOf(typedResult('deh'), OFFER), copyOf({ ...typedResult('eydap'), filename: 'tb-eydap2.png' }, OFFER_EYDAP)]);
+    for (const sw of switches()) await press(sw);
+    mockConfirmBills.mockResolvedValue([OUTDATED, OUTDATED]);
+    mockParse.mockResolvedValue([NOT_READ, typedResult('eydap')]);
+    await press(recordAction());
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([CHANGED]);
+    expect(host.textContent).toContain('Μη αναγνώσιμο');
+    expect(!!amountBox()).toBe(true);
+  });
+  it('R11 the window: the owner\'s sentence is closed by the next press of the record action: one message a press, none left behind a success', async () => {
+    mockToast.success.mockReset();
+    await openWindow([copyOf(typedResult('deh'), OFFER), copyOf({ ...typedResult('eydap'), filename: 'tb-eydap2.png' }, OFFER_EYDAP)]);
+    for (const sw of switches()) await press(sw);
+    mockConfirmBills.mockResolvedValue([OUTDATED, OUTDATED]);
+    // corrected meanwhile, both: the cards show the stored figures now
+    mockParse.mockResolvedValue([
+      copyOf(typedResult('deh'), { ...OFFER, totalAmount: 133 }),
+      copyOf({ ...typedResult('eydap'), filename: 'tb-eydap2.png' }, { ...OFFER_EYDAP, chargeableAmount: 90.87, priorBalance: 185 })
+    ]);
+    await press(recordAction());
+    expect(mockToast.error.mock.calls.map((c) => c[0])).toEqual([CHANGED]);
+    const shownAs = mockToast.error.mock.calls[0][1]?.id;
+    expect([shownAs !== undefined, mockToast.dismiss.mock.calls.length]).toEqual([true, 0]);
+    for (const sw of switches()) await press(sw);
+    mockConfirmBills.mockResolvedValue([
+      { _id: 'bill-typed-1', totalAmount: 133, buildingId: 'b1', expenseId: 'e2', term: 2026060100, existed: true },
+      { _id: 'bill-typed-2', totalAmount: 275.87, buildingId: 'b1', expenseId: 'e1', term: 2026060100, existed: true }
+    ]);
+    await press(recordAction());
+    // closed as the record action was pressed, before the request went
+    expect(mockToast.dismiss.mock.calls).toEqual([[shownAs]]);
+    expect(mockToast.dismiss.mock.invocationCallOrder[0]).toBeLessThan(mockConfirmBills.mock.invocationCallOrder.at(-1));
+    expect([mockToast.error.mock.calls.length, mockToast.success.mock.calls.length]).toEqual([1, 1]);
+  });
+  // CARD-Q R12: what a press recorded comes FIRST, above the cards it left; a press that leaves none: the result screen
+  it('R12 the window: a press that recorded one bill and left one card: the recorded bill\'s file and tenants above the card that remains; a press that leaves none: the result screen alone', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER), accepted]);
+    for (const sw of switches()) await press(sw);
+    const recorded = {
+      _id: 'bill-2', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100, chargeRequested: true, charged: true,
+      chargeOutcome: [{ propertyId: 'p1', tenantId: 't1', tenantName: 'ΔΟΚΙΜΗ ΑΛΦΑ', expenseId: 'e2', term: 2026050100, amount: 80, status: 'billed', billedTerm: 2026050100, billedAmount: 80 }]
+    };
+    mockConfirmBills.mockResolvedValue([OUTDATED, recorded]);
+    mockParse.mockResolvedValue([typedResult('deh')]);
+    await press(recordAction());
+    const done = $('[data-cy="billImportResult"]');
+    const cards = host.querySelectorAll('[data-cy="billImportCard"]');
+    expect([!!done, cards.length]).toEqual([true, 1]);
+    expect([done.textContent.includes('tb-accepted.png'), done.textContent.includes('ΔΟΚΙΜΗ ΑΛΦΑ')]).toEqual([true, true]);
+    expect(before(done, cards[0])).toBe(true);
+    // the same press with no card left: the result screen, no card
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openWindow([accepted]);
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([recorded]);
+    await press(recordAction());
+    expect([!!$('[data-cy="billImportResult"]'), host.querySelectorAll('[data-cy="billImportCard"]').length, !!$('[data-cy="closeBillImport"]')]).toEqual([true, 0, true]);
+  });
+  // CARD-Q R14 (the fourth review): the block lists EVERY bill the press recorded, charged or not, drawn as the
+  // result screen draws an uncharged bill (its file, provider · month · amount, the expense; no tenant line)
+  const accepted2 = {
+    ...accepted,
+    filename: 'tb-accepted2.png',
+    parsed: { ...accepted.parsed, provider: 'eydap', billingId: 'A99E90002', totalAmount: 60 },
+    match: WATER_MATCH,
+    identityKey: 'A99E90002||2026-05-09|2026-06-09|6000|'
+  };
+  it('R14 the window: a press that recorded one bill with its switch off and left one card: «1 καταχωρήθηκε», its file and expense, no tenant line, above the card that remains', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER), accepted]);
+    // the copy's switch on (it records only so); the other bill's left off
+    await press(switches()[0]);
+    mockConfirmBills.mockResolvedValue([OUTDATED, { _id: 'bill-2', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100 }]);
+    mockParse.mockResolvedValue([typedResult('deh')]);
+    await press(recordAction());
+    expect(sentBills().map((b) => b.chargeThisMonth)).toEqual([true, false]);
+    const done = $('[data-cy="billImportResult"]');
+    const cards = host.querySelectorAll('[data-cy="billImportCard"]');
+    expect([!!done, cards.length]).toEqual([true, 1]);
+    const text = done.textContent;
+    expect([text.includes('1 καταχωρήθηκε'), text.includes('tb-accepted.png'), text.includes('ΔΟΚΙΜΗ Ρεύμα'), text.includes('80,00 €')]).toEqual([true, true, true, true]);
+    expect([done.querySelectorAll('[data-cy="importedBill"]').length, done.querySelectorAll('[data-cy="importedBillCharge"]').length]).toEqual([1, 0]);
+    expect(before(done, cards[0])).toBe(true);
+  });
+  it('R14 the window: a press that recorded two bills, one charged and one with its switch off, and left one card: both listed, the charged one with its tenant lines', async () => {
+    await openWindow([copyOf(typedResult('deh'), OFFER), accepted, accepted2]);
+    await press(switches()[0]);
+    await press(switches()[1]);
+    mockConfirmBills.mockResolvedValue([
+      OUTDATED,
+      {
+        _id: 'bill-2', totalAmount: 80, buildingId: 'b1', expenseId: 'e2', term: 2026050100, chargeRequested: true, charged: true,
+        chargeOutcome: [{ propertyId: 'p1', tenantId: 't1', tenantName: 'ΔΟΚΙΜΗ ΑΛΦΑ', expenseId: 'e2', term: 2026050100, amount: 80, status: 'billed', billedTerm: 2026050100, billedAmount: 80 }]
+      },
+      { _id: 'bill-3', totalAmount: 60, buildingId: 'b1', expenseId: 'e1', term: 2026050100 }
+    ]);
+    mockParse.mockResolvedValue([typedResult('deh')]);
+    await press(recordAction());
+    expect(sentBills().map((b) => b.chargeThisMonth)).toEqual([true, true, false]);
+    const done = $('[data-cy="billImportResult"]');
+    const listed = [...done.querySelectorAll('[data-cy="importedBill"]')];
+    expect(done.textContent.includes('2 καταχωρήθηκαν')).toBe(true);
+    expect(listed.map((b) => [b.textContent.includes('tb-accepted.png'), b.textContent.includes('tb-accepted2.png'), b.querySelectorAll('[data-cy="importedBillCharge"]').length]).sort()).toEqual([[false, true, 0], [true, false, 1]]);
+    expect(before(done, $('[data-cy="billImportCard"]'))).toBe(true);
+  });
+  it('R3, the window: a note built from typed figures is shown only while its boxes are: the card asked again as a copy that charges the stored bill says only the stored note', async () => {
+    await openWindow([typedResult('eydap')]);
+    await type(amountBox(), '275,87');
+    await type(priorBox(), '200,00');
+    expect(times(host.textContent, '75,87')).toBe(1);
+    mockConfirmBills.mockResolvedValue([OUTDATED]);
+    mockParse.mockResolvedValue([copyOf(typedResult('eydap'), OFFER_EYDAP)]);
+    await press(recordAction());
+    const text = host.textContent;
+    expect([amountBox(), times(text, '75,87'), times(text, '200,00'), times(text, '85,87'), times(text, '190,00')]).toEqual([null, 0, 0, 1, 1]);
+  });
+  it('R2 proof, the bell: the stored card sends back the offer it was given, unchanged; an out-of-date card: no sentence, its switch off, the list asked again', async () => {
+    await bell(copyOf(bellItem('deh'), OFFER));
+    await press(switches()[0]);
+    mockConfirmInbox.mockRejectedValueOnce(
+      Object.assign(new Error('409'), { response: { status: 409, data: { status: 409, message: OUTDATED.error, outdated: true } } })
+    );
+    await press(bellButton('Καταχώρηση'));
+    expect(sentFromBell().storedFigures).toEqual(OFFER);
+    expect(host.textContent).not.toContain('Αποτυχία');
+    expect(host.textContent).not.toContain(OUTDATED.error);
+    // (R7: its offer and its switch no more; nothing to record until the list is read again)
+    expect([storedBlock(), switches().length]).toEqual([null, 0]);
+    expect(bellButton('Καταχώρηση').disabled).toBe(true);
+    // a card without the offer sends none
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await bell(bellItem('deh'));
+    await type(amountBox(), '110,00');
+    mockConfirmInbox.mockResolvedValue({ _id: 'bill-1', totalAmount: 110, term: 2026060100 });
+    await press(bellButton('Καταχώρηση'));
+    expect('storedFigures' in sentFromBell()).toBe(false);
+  });
+  it('R7 the bell: from the `outdated` answer on, no stored figures and no switch; its list not read again: the card of a bill that could not be read, «Απόρριψη» only', async () => {
+    const client = new QueryClient();
+    const item = copyOf(bellItem('deh'), OFFER);
+    const draw = () =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <InboxCard item={item} buildings={mockBuildings} onGone={() => {}} onConfirmed={() => {}} />
+          </QueryClientProvider>
+        )
+      );
+    await draw();
+    await press(switches()[0]);
+    mockConfirmInbox.mockRejectedValueOnce(
+      Object.assign(new Error('409'), { response: { status: 409, data: { status: 409, message: OUTDATED.error, outdated: true } } })
+    );
+    await press(bellButton('Καταχώρηση'));
+    // the list not answered yet: the same item, its offer no more
+    expect([storedBlock(), switches().length]).toEqual([null, 0]);
+    expect(host.textContent).not.toContain('105,00');
+    // the list asked again and not read
+    await act(async () => {
+      client.getQueryCache().build(client, { queryKey: ['inbox'] }).setState({ status: 'error', error: new Error('503'), errorUpdatedAt: Date.now() + 1, fetchStatus: 'idle' });
+    });
+    await draw();
+    expect([storedBlock(), switches().length, bellButton('Καταχώρηση'), !!bellButton('Απόρριψη')]).toEqual([null, 0, undefined, true]);
+    expect($('[data-cy="inboxRefusal"]').textContent).toBe('Κάτι πήγε στραβά');
+    expect(host.textContent).not.toContain('Ο λογαριασμός άλλαξε στο μεταξύ.');
+    expect(host.textContent).not.toContain('105,00');
+  });
+  it('the owner\'s sentence, the bell: said once the list is read again after `outdated`; not before, not when the list fails, not on another refusal', async () => {
+    const client = new QueryClient();
+    const item = copyOf(bellItem('deh'), OFFER);
+    const draw = (it = item) =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <InboxCard item={it} buildings={mockBuildings} onGone={() => {}} onConfirmed={() => {}} />
+          </QueryClientProvider>
+        )
+      );
+    await draw();
+    await press(switches()[0]);
+    mockConfirmInbox.mockRejectedValueOnce(
+      Object.assign(new Error('409'), { response: { status: 409, data: { status: 409, message: OUTDATED.error, outdated: true } } })
+    );
+    await press(bellButton('Καταχώρηση'));
+    expect(host.textContent).not.toContain(CHANGED);
+    // the list read again: the card as it now is (a plain copy of a typed bill), the sentence once
+    const now = { ...bellItem('deh'), copy: true, copyOfTyped: true, existingAmounts: [105] };
+    await act(async () => {
+      client.getQueryCache().build(client, { queryKey: ['inbox'] }).setState({ status: 'success', data: [now], dataUpdatedAt: Date.now() + 1, fetchStatus: 'idle' });
+    });
+    await draw(now);
+    expect(host.textContent.split(CHANGED).length - 1).toBe(1);
+    // another refusal (409 of an occupied month): its own sentence only
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await bell(bellItem('deh'));
+    await type(amountBox(), '110,00');
+    mockConfirmInbox.mockRejectedValueOnce(
+      Object.assign(new Error('409'), { response: { status: 409, data: { status: 409, el: true, message: 'Η δαπάνη «ΔΟΚΙΜΗ Ρεύμα» έχει ήδη λογαριασμό για τον Ιούνιο 2026.' } } })
+    );
+    await press(bellButton('Καταχώρηση'));
+    expect(host.textContent).not.toContain(CHANGED);
+  });
+  it('R11 the bell: the list read again after `outdated` gives that item as a bill that could not be read: its card of a failure, no owner\'s sentence', async () => {
+    const client = new QueryClient();
+    const item = copyOf(bellItem('deh'), OFFER);
+    const draw = (it = item) =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <InboxCard item={it} buildings={mockBuildings} onGone={() => {}} onConfirmed={() => {}} />
+          </QueryClientProvider>
+        )
+      );
+    await draw();
+    await press(switches()[0]);
+    mockConfirmInbox.mockRejectedValueOnce(
+      Object.assign(new Error('409'), { response: { status: 409, data: { status: 409, message: OUTDATED.error, outdated: true } } })
+    );
+    await press(bellButton('Καταχώρηση'));
+    const unreadable = { ...bellItem('deh'), readReason: undefined, parseError: 'Αποτυχία ανάλυσης λογαριασμού', parsed: { provider: 'deh' } };
+    await act(async () => {
+      client.getQueryCache().build(client, { queryKey: ['inbox'] }).setState({ status: 'success', data: [unreadable], dataUpdatedAt: Date.now() + 1, fetchStatus: 'idle' });
+    });
+    await draw(unreadable);
+    expect(host.textContent).toContain('Μη αναγνώσιμο');
+    expect(host.textContent).toContain('αποτυχία ανάλυσης λογαριασμού');
+    expect([storedBlock(), switches().length, bellButton('Καταχώρηση'), host.textContent.includes(CHANGED), host.textContent.includes('105,00')]).toEqual([null, 0, undefined, false, false]);
+  });
+  it('R3, the bell: a note built from typed figures is shown only while its boxes are: refreshed into the copy that charges the stored bill, 75,87 and 200,00 nowhere', async () => {
+    const item = bellItem('eydap');
+    await bell(item);
+    await type(amountBox(), '275,87');
+    await type(priorBox(), '200,00');
+    expect(times(host.textContent, '75,87')).toBe(1);
+    // the same item listed again: the bill was recorded elsewhere, uncharged, with 190,00 earlier
+    await bell(copyOf(item, OFFER_EYDAP));
+    const text = host.textContent;
+    expect([amountBox(), times(text, '75,87'), times(text, '200,00'), times(text, '85,87'), times(text, '190,00')]).toEqual([null, 0, 0, 1, 1]);
+  });
+});
+
+describe('CARD-Q: the line in the six languages', () => {
+  const fs = require('fs');
+  const path = require('path');
+  it('«The payment code is for {{amount}}.»: the owner\'s Greek, each language its own sentence, beside «Scan to pay»', () => {
+    const said = {};
+    for (const lang of ['el', 'en', 'de-DE', 'es-CO', 'fr-FR', 'pt-BR']) {
+      const strings = JSON.parse(fs.readFileSync(path.join(__dirname, `../../locales/${lang}/common.json`), 'utf8'));
+      const keys = Object.keys(strings);
+      expect([lang, keys.indexOf('The payment code is for {{amount}}.')]).toEqual([lang, keys.indexOf('Scan to pay') + 1]);
+      said[lang] = strings['The payment code is for {{amount}}.'];
+      expect(said[lang]).toContain('{{amount}}');
+    }
+    expect(said.el).toBe('Ο κωδικός πληρωμής αφορά {{amount}}.');
+    expect(new Set(Object.values(said)).size).toBe(6);
   });
 });

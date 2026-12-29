@@ -21,7 +21,14 @@ import * as billStorage from './billstorage.js';
 import { buildE9Preview } from './buildingmanager.js';
 import { classifyAgainstExisting } from './pdfimportmanager.js';
 import { confirmBills, takeChargeBack } from './billmanager.js';
-import { amountToType, copyAmong, typedAmountsOf } from './billparser/amounttotype.js';
+import {
+  amountToType,
+  copyAmong,
+  storedOfferOf,
+  typedAmountsOf,
+  typedFiguresOf
+} from './billparser/amounttotype.js';
+import { paymentCodeCentsOf } from './billparser/codeamount.js';
 import { billIdentityKey, findDuplicateBillByIdentity } from './billidentity.js';
 import { refusal } from '../utils/refusal.js';
 import {
@@ -143,6 +150,9 @@ export async function list(req: Req, res: Res): Promise<void> {
           importDoc: { ...item.importDoc, parsed: undefined }
         };
       }
+      // CARD-Q part 1: the amount its payment code carries, beside the picture (derived, never stored)
+      const cents = item?.irisCodeBase64 ? paymentCodeCentsOf(item.parsed) : null;
+      if (cents !== null) item = { ...item, paymentCodeCents: cents };
       if (await staleKnownMatch(realmId, item, known)) return listedUnmatched(item);
       const p = item?.parsed || {};
       const m = item?.suggestedMatch;
@@ -185,7 +195,13 @@ export async function list(req: Req, res: Res): Promise<void> {
                     ? { copyUncharged: true }
                     : {}),
                   // (R11: such a copy is a plain copy: its card offers no charge at all)
-                  ...(same.amountTyped === true ? { copyOfTyped: true } : {})
+                  ...(same.amountTyped === true ? { copyOfTyped: true } : {}),
+                  // CARD-Q part 2: ...unless it was not charged: its card shows the STORED bill's own
+                  // figures and charges them (any copy, read or to type); R2: offered with the
+                  // stored bill's id, the proof its confirm sends back (`storedOfferOf`)
+                  ...(storedOfferOf(same)
+                    ? { copyUncharged: true, storedFigures: storedOfferOf(same) }
+                    : {})
                 }
               : {})
           }
@@ -417,7 +433,16 @@ export async function confirm(req: Req, res: Res): Promise<void> {
   // (billparser/amounttotype.ts `copyAmong`) is closed on it WHATEVER was typed, as the copy of an
   // accepted item is: its card under the bell, as on `nas`, sends no figure.
   const copyTerm = Number(term !== undefined ? term : item.parsed?.proposedTerm);
-  if (toType && Number.isInteger(copyTerm)) {
+  // CARD-Q R2: the offer the card of a copy showed (the list's `storedFigures`: the stored bill's id and
+  // figures), sent back as the proof of it: confirmBills charges THAT bill with its own figures only
+  // while it still is as shown (billparser/amounttotype.ts `offerStands`), else refuses it
+  // (`outdated`, no sentence: the card is asked again). Without it, every copy as on `nas`.
+  const shownOffer = req.body?.storedFigures;
+  const proved = shownOffer !== undefined && shownOffer !== null;
+  const outdated = (message: string) => {
+    (res as any).status(409).json({ status: 409, message, outdated: true });
+  };
+  if (toType && !proved && Number.isInteger(copyTerm)) {
     const stored: any[] = await Collections.Bill.find({
       realmId,
       buildingId,
@@ -430,10 +455,15 @@ export async function confirm(req: Req, res: Res): Promise<void> {
       return;
     }
   }
+  // (R2: on a card to type that carries the proof, the figures it showed stand for the typed ones,
+  // nothing typed taken; confirmBills holds them to the stored bill to the cent)
   const typed = toType
-    ? typedAmountsOf(item.parsed?.provider, req.body?.typedAmount, req.body?.typedPriorBalance)
+    ? proved
+      ? typedFiguresOf(item.parsed?.provider, shownOffer?.totalAmount, shownOffer?.chargeableAmount)
+      : typedAmountsOf(item.parsed?.provider, req.body?.typedAmount, req.body?.typedPriorBalance)
     : null;
   if (toType && !typed) {
+    if (proved) return outdated('the stored bill this card showed is no longer as it showed it');
     throw refusal('Καταχωρίστε έγκυρο ποσό για αυτόν τον λογαριασμό.', 422);
   }
 
@@ -479,6 +509,8 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     // typed amount among them, and its copy check looks for it without its total: F-a)
     identityKey: billIdentityKey(p) || undefined,
     ...(typed ? { amountTyped: true } : {}),
+    // CARD-Q R2: the proof, as the card sent it (confirmBills decides on it)
+    ...(proved ? { storedFigures: shownOffer } : {}),
     chargeThisMonth: !!chargeThisMonth,
     expenseName
   };
@@ -503,6 +535,9 @@ export async function confirm(req: Req, res: Res): Promise<void> {
     // between the Bill save and the status flip below is recovered: its retry replays
     // the same document. Any other 409 (another bill in an occupied month, no choice
     // made) leaves the item pending, with its choice.
+    // CARD-Q R2: the card's proof no longer holds: nothing written, the item stays pending, the
+    // card is asked again
+    if (row?.status === 409 && row.outdated === true) return outdated(row.error);
     if (row?.status === 409 && row.copyOf) {
       const existing: any = await Collections.Bill.findOne({
         _id: row.copyOf,

@@ -1,7 +1,61 @@
+import { amountOnCard, codeAmountSaid } from '../../utils/paymentCodeAmount';
 import { Input } from '../ui/input';
+import { LuAlertTriangle } from 'react-icons/lu';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
 import useTranslation from 'next-translate/useTranslation';
+
+/**
+ * CARD-Q part 1: «Ο κωδικός πληρωμής αφορά 100,00 €.» under the code, the amount in the mono face
+ * (the owner's wording); said only when the code's amount is not the amount on the card.
+ */
+function CodeAmountLine({ cents, t }) {
+  const AT = '\u0001';
+  const [before, after = ''] = t('The payment code is for {{amount}}.', { amount: AT }).split(AT);
+  return (
+    <div className="mt-1 text-center text-xs leading-snug text-ink" data-cy="codeAmount">
+      {before}
+      <NumberFormat value={cents / 100} showZero />
+      {after}
+    </div>
+  );
+}
+
+/**
+ * CARD-Q part 2: the STORED bill's own figures on the card of a copy that charges it (the api's
+ * `storedFigures`), read-only, directly under the card's notices and above what was read of this file:
+ * «Ποσό» and, for ΕΥΔΑΠ, the existing note of its earlier debts. What the switch charges is these.
+ * `formatNumber` is the caller's (the bell formats money without the organisation's store).
+ */
+export function StoredFigures({ figures, formatNumber }) {
+  const { t } = useTranslation('common');
+  const note =
+    figures.chargeableAmount !== undefined && figures.priorBalance > 0.005
+      ? t(
+          'This bill carries {{arrears}} from an earlier period. Tenants are charged only this period’s {{current}}.',
+          {
+            arrears: formatNumber(figures.priorBalance),
+            current: formatNumber(figures.chargeableAmount)
+          }
+        )
+      : null;
+  return (
+    <div className="space-y-1.5" data-cy="storedFigures">
+      <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm">
+        <dt className="text-muted-foreground">{t('Amount')}</dt>
+        <dd className="min-w-0 font-medium">
+          <NumberFormat value={figures.totalAmount} />
+        </dd>
+      </dl>
+      {note ? (
+        <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200" data-cy="storedArrears">
+          <LuAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+          <span>{note}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * The amount as the landlord would write it — «110,00», not «110».
@@ -38,7 +92,10 @@ export default function BillReadFields({
   // (`amountOverride` as typed, nothing seeded), and for ΕΥΔΑΠ «Προηγούμενες οφειλές» too
   // (`typing.prior`). `typing.refused` names the box whose text is no amount, `typing.message`
   // says so under them.
-  typing = null
+  typing = null,
+  // CARD-Q part 2: the amount the payment code is held against when it is not this file's (the STORED
+  // bill's, on the card of a copy that charges it)
+  cardAmount
 }) {
   const { t } = useTranslation('common');
   // R10 (review of AMOUNT-G-2): a typed box and its «€» are ONE group that neither breaks nor
@@ -57,6 +114,18 @@ export default function BillReadFields({
         ? 'typed-card-barcode'
         : 'typed-card-qr'
       : '';
+  // CARD-Q part 1: the amount the code carries (the api's `paymentCodeCents`), said under it when it is
+  // not the amount on the card (utils/paymentCodeAmount.js)
+  const codeSays = codeAmountSaid(
+    parsed.paymentCodeCents,
+    amountOnCard({
+      typing: !!typing,
+      readOnly: readOnlyAmount,
+      amountOverride,
+      read: parsed.totalAmount,
+      stored: cardAmount
+    })
+  );
   const amountBox = typing ? (
     // (R10: one group, its box of a fixed width: it never shrinks, the «€» never leaves it)
     <span className="flex w-max shrink-0 items-center gap-1.5" data-typed-group>
@@ -116,6 +185,7 @@ export default function BillReadFields({
             <div className="mt-1 text-center text-[0.6875rem] leading-tight text-muted-foreground">
               {t('Scan to pay')}
             </div>
+            {codeSays !== null ? <CodeAmountLine cents={codeSays} t={t} /> : null}
           </div>
         ) : (
           <div
@@ -130,6 +200,11 @@ export default function BillReadFields({
             <div className="mt-1 w-40 text-center text-[0.6875rem] leading-tight text-muted-foreground">
               {t('Scan to pay (IRIS)')}
             </div>
+            {codeSays !== null ? (
+              <div className="w-40">
+                <CodeAmountLine cents={codeSays} t={t} />
+              </div>
+            ) : null}
           </div>
         )
       ) : null}

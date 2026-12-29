@@ -573,3 +573,13 @@ export function dehAmountNotRead(bill: ParsedBill): BillParseResult {
   };
   return { success: false, error: 'Δεν βρέθηκε ποσό πληρωμής', partial, amountNotKept: true };
 }
+
+/**
+ * CARD-Q: the amount the ΔΕΗ amount code carries, in cents: the code as `parseDehBill` builds it from
+ * the printed «000000173,48 3» (its 6 to 12 digits, its 2 decimals, its check digit), the figure being
+ * all but the check digit. Undefined for anything else.
+ */
+export function amountCodeCents(code: unknown): number | undefined {
+  const m = typeof code === 'string' ? /^(\d{6,12})(\d{2})\d$/.exec(code) : null;
+  return m ? Number(m[1]) * 100 + Number(m[2]) : undefined;
+}

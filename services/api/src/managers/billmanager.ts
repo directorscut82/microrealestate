@@ -33,7 +33,14 @@ import {
   type BillElements
 } from './billparser/matching.js';
 import { paymentStringDocumentKey } from './billparser/eydap.js';
-import { amountToType, copyAmong, typedFiguresOf } from './billparser/amounttotype.js';
+import {
+  amountToType,
+  copyAmong,
+  offerStands,
+  storedOfferOf,
+  typedFiguresOf
+} from './billparser/amounttotype.js';
+import { paymentCodeCentsOf } from './billparser/codeamount.js';
 import { validateObjectId } from '../validators.js';
 // The pure reading of a stored bill, shared with the statement save, the owner writer and the
 // owner readers (deep path: the barrel of common is replaced wholesale in the suites).
@@ -143,6 +150,20 @@ function storedDoc(stored: any): any {
 }
 
 export { isChargedBill, legacyChargedOf, monthChargeOf, monthFigureOf, ownChargeOf };
+
+/**
+ * CARD-Q R9: what charging a stored bill from the card of its copy takes: the STORED bill's own figure
+ * (`ownChargeOf`), whatever the proof the card sent back says; the proof only decided that it may.
+ */
+export function storedChargeOf(stored: any, _proof?: unknown): number {
+  return ownChargeOf(stored);
+}
+
+/** CARD-Q part 1: `{ paymentCodeCents }` beside a payment code drawn, when the code carries an amount. */
+function codeCentsOf(reading: any, code: { irisCodeBase64?: string }): { paymentCodeCents?: number } {
+  const cents = code.irisCodeBase64 ? paymentCodeCentsOf(reading) : null;
+  return cents === null ? {} : { paymentCodeCents: cents };
+}
 
 async function bridgeChargeToStatement(
   realmId: string,
@@ -963,11 +984,16 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
               // the copy check of every door (amounttotype.ts `copyAmong`), its total not compared;
               // R2: a card to type that is a copy is never charged (no «charge later» is offered)
               const same: any = copyAmong(reading, true, stored);
+              // CARD-Q part 2: a bill stored with a TYPED amount and not charged is charged from the
+              // card of its copy, with its own figures, which the card shows; R2: offered with its id,
+              // the proof the card sends back (amounttotype.ts `storedOfferOf`, `offerStands`)
+              const figures = same ? storedOfferOf(same) : null;
               month = {
                 existingAmounts: stored.map((b) => b.totalAmount),
                 existingAmount: stored[0].totalAmount,
                 // R11: a copy of a bill stored with a TYPED amount offers no charge at all
                 ...(same?.amountTyped === true ? { copyOfTyped: true } : {}),
+                ...(figures ? { copyUncharged: true, storedFigures: figures } : {}),
                 ...(same ? { copy: true } : {})
               };
             } else {
@@ -1000,6 +1026,8 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
             rfCode: reading.rfCode,
             paymentCode: reading.paymentCode,
             ...code,
+            // CARD-Q part 1: the amount the code drawn carries, for the line under it
+            ...codeCentsOf(reading, code),
             proposedTerm,
             ocrText: ((parseResult as any).rawText || '').slice(0, 4000),
             textSource: reading.textSource,
@@ -1102,6 +1130,9 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
     let copyUncharged: true | undefined;
     // R11: a copy of a bill stored with a TYPED amount: a plain copy, never «charge later»
     let copyOfTyped: true | undefined;
+    // CARD-Q part 2: the stored figures the card of such a copy shows and charges, with the stored
+    // bill's id (R2: the proof its confirm sends back, amounttotype.ts `storedOfferOf`)
+    let storedFigures: ReturnType<typeof storedOfferOf> | undefined;
     // BILL-IDENTITY (bill-OCR audit 2026-07): the probe above keys on the term
     // DERIVED from the OCR'd periodEnd, so it is blind to the failure where the
     // same physical bill derives a DIFFERENT term (misread end date, or the
@@ -1130,6 +1161,10 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
           // (the mark): its figures are the landlord's, not this document's
           if (same.amountTyped === true) {
             copyOfTyped = true;
+            // CARD-Q part 2: ...unless it was not charged: then its card shows the STORED bill's own
+            // figures, and charges them (confirmBills)
+            storedFigures = storedOfferOf(same) ?? undefined;
+            if (storedFigures) copyUncharged = true;
           } else if (
             !isChargedBill(
               same,
@@ -1177,6 +1212,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
         rfCode: bill.rfCode,
         paymentCode: bill.paymentCode, // C1 fix: was omitted, confirm stores null
         irisCodeBase64,
+        ...codeCentsOf(bill, { irisCodeBase64 }),
         // 'qr' | 'barcode'. A Code 128 rendered in the QR's square box is squashed
         // unreadable, and an unreadable payment code is worse than none.
         paymentCodeKind,
@@ -1241,6 +1277,7 @@ export async function parseBills(req: Req, res: Res): Promise<void> {
       copy,
       copyUncharged,
       copyOfTyped,
+      storedFigures,
       // TWOBILLS T2: the identity of the document as it was READ; the card sends it back
       // at the confirm, so an amount edited on the card does not make it another bill
       identityKey: billIdentityKey(bill) || undefined,
@@ -1282,8 +1319,12 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
     // R13 (review of AMOUNT-G-2): figures TYPED on a card (`amountTyped`) by the one check of both
     // doors (billparser/amounttotype.ts `typedFiguresOf`), taken as the amounts they say; refused in
     // this bill's own entry below. A card's request without the mark is checked as it always was.
+    // CARD-Q R6: a confirm that carries the proof of a stored bill's offer (`storedFigures`) has the proof
+    // judged first (below, `offerStands`): this document's amount, share and earlier debts are then
+    // neither validated nor used; only a confirm without one is checked as on nas
+    const proved = sent?.storedFigures !== undefined && sent?.storedFigures !== null;
     const typedFigures =
-      sent?.amountTyped === true
+      sent?.amountTyped === true && !proved
         ? typedFiguresOf(sent.provider, sent.totalAmount, sent.chargeableAmount)
         : undefined;
     const billData = typedFigures ? { ...sent, ...typedFigures } : sent;
@@ -1326,7 +1367,10 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // looks, as the parse did, for the bill of the month this reading is without its total
       amountTyped,
       chargeThisMonth,
-      expenseName
+      expenseName,
+      // CARD-Q R2: the offer the card of a copy showed (the parse's `storedFigures`), sent back as
+      // the proof of it: read only to decide, below; nothing of it is a value
+      storedFigures: shownOffer
     } = billData;
 
     // TWOBILLS U2: the building and the expense by the ids of the LOADED documents, as
@@ -1425,7 +1469,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // dashboards and reconciliation. Allow a small tolerance for
       // floating-point dust.
       const _ta = Number(totalAmount);
-      if (!Number.isFinite(_ta) || _ta <= 0.005) {
+      if (!proved && (!Number.isFinite(_ta) || _ta <= 0.005)) {
         if (Number.isFinite(_ta)) {
           throw refusal(
             `Το ποσό του λογαριασμού είναι ${euro(_ta)}, γι' αυτό δεν μπορεί να καταχωρηθεί.`,
@@ -1442,7 +1486,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // amount; a €1,000,000 cap is orders of magnitude above any real utility
       // or repair bill, so it never rejects a legitimate figure but stops an
       // absurd misread from poisoning dashboards and the tenant-charge bridge.
-      if (_ta > 1_000_000) {
+      if (!proved && _ta > 1_000_000) {
         throw refusal(
           `Το ποσό του λογαριασμού (${euro(_ta)}) ξεπερνά τα 1.000.000,00 €. Ελέγξτε μήπως διαβάστηκε λάθος.`,
           422
@@ -1464,7 +1508,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       //     the CREDIT case — the landlord owes less than this period cost because
       //     an earlier overpayment absorbed part of it — and the tenants still owe
       //     this period in full. Capping it here would quietly under-charge them.
-      if (chargeableAmount !== undefined && chargeableAmount !== null) {
+      if (!proved && chargeableAmount !== undefined && chargeableAmount !== null) {
         const _ca = Number(chargeableAmount);
         if (!Number.isFinite(_ca) || _ca < 0) {
           throw new ServiceError(
@@ -1577,6 +1621,14 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           ),
           { copyOf: String(stored._id) }
         );
+      // CARD-Q R2: the card's proof of the stored bill it showed no longer holds. No sentence is TRUE
+      // for it in the app (none says «this card is out of date»): the text is not marked Greek, so no
+      // screen prints it; the screens ask the card again on `outdated`.
+      const outdatedCard = () =>
+        Object.assign(
+          new ServiceError('the stored bill this card showed is no longer as it showed it', 409),
+          { outdated: true as const }
+        );
       // U3: the key the parse SENT (when it has the key's shape) is the one stored; a
       // copy is found by it OR by the key of the fields, so a malformed key sent with
       // the same reading does not make it another bill.
@@ -1618,7 +1670,25 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // untouched. Any other copy is refused as a copy, and so is every copy whose amount was
       // TYPED, whatever the stored bill's state (R2: a typed figure never charges a copy).
       let chargeStored: any = null;
-      if (sameBill) {
+      // CARD-Q R2: the copy's card of a bill stored with a TYPED amount and not charged sends back the
+      // offer it showed (`storedFigures`: the stored bill's id and figures): only THAT bill, in the
+      // month this request points to, found again by the copy check, still offering its charge with
+      // the figures echoed (amounttotype.ts `offerStands`), is charged, with ITS figures. A proof that
+      // no longer holds is refused (`outdated`: the card asks again), never taken as a new bill; the
+      // switch off: a copy, as on nas. Without a proof every copy is answered as on nas, below.
+      if (shownOffer !== undefined && shownOffer !== null) {
+        const shown = monthBills.find((b) => String(b._id) === String((shownOffer as any)?.billId));
+        if (
+          !shown ||
+          String(sameBill?._id) !== String(shown._id) ||
+          !offerStands(shownOffer, shown) ||
+          isChargedBill(shown, figureBefore)
+        ) {
+          throw outdatedCard();
+        }
+        if (!chargeThisMonth) throw isCopyOf(shown);
+        chargeStored = shown;
+      } else if (sameBill) {
         if (
           !(
             sameBill === byParse &&
@@ -1632,9 +1702,11 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
           throw isCopyOf(sameBill);
         }
         chargeStored = sameBill;
+      }
+      if (chargeStored) {
         // W3: this bill existed before the request — whatever fails from here on, it
         // is answered «stored, not charged», never «not stored»
-        storedBill = storedDoc(sameBill);
+        storedBill = storedDoc(chargeStored);
         existedBefore = true;
       }
       // A3: another bill in an occupied month is kept only on the landlord's word, and
@@ -1665,7 +1737,7 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // is exactly the case that was wrong. (What THIS bill puts into the month's
       // figure: `chargedAmount`, B1.)
       const amountToCharge = chargeStored
-        ? ownChargeOf(chargeStored)
+        ? storedChargeOf(chargeStored, shownOffer)
         : chargeableAmount === undefined || chargeableAmount === null
           ? Number(totalAmount)
           : Number(chargeableAmount);
@@ -1775,8 +1847,10 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
 
       // T1: the bill is known to be storable before anything is written (a value that
       // cannot be cast — a date — is refused here, not half-way through).
-      const fresh = buildBill();
-      await fresh.validate();
+      // CARD-Q R10: with a proof that fits (above: the only way past it is `chargeStored`) the stored
+      // bill is charged as it is: no Bill is built or validated from this request's fields
+      const fresh: any = proved ? null : buildBill();
+      if (fresh) await fresh.validate();
       // B3: what was found on the month's older bills, written before this bill (U1: a
       // failure here ends the request with nothing else written).
       for (const { _id, found } of legacyFound) {
@@ -2003,7 +2077,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
       // replace the inline data-URI with the B2 key and drop the base64 blob
       // so the Bill doc doesn't carry a fat inline image. A failure leaves the
       // inline QR intact — archival is never allowed to fail the confirm.
-      if (b2On && irisCodeBase64) {
+      // (CARD-Q R10: never the request's picture over the stored bill a fitting proof charges)
+      if (b2On && irisCodeBase64 && !proved) {
         try {
           const key = billStorage.billObjectKey(
             realmName,
@@ -2213,6 +2288,8 @@ export async function confirmBills(req: Req, res: Res): Promise<void> {
         ...(err?.el === true ? { el: true } : {}),
         // a copy (A2): the stored bill it is a copy of
         ...(err?.copyOf ? { copyOf: String(err.copyOf) } : {}),
+        // CARD-Q R2: the card's proof no longer holds: the card asks again (no sentence)
+        ...(err?.outdated === true ? { outdated: true } : {}),
         // an occupied month (T6): the amounts of the bills that stand there
         ...(Array.isArray(err?.existingAmounts)
           ? { existingAmounts: err.existingAmounts }

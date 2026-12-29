@@ -164,3 +164,63 @@ export function copyAmong<T>(
   );
   return hits[0];
 }
+
+/**
+ * CARD-Q part 2 (the owner's choice of 29/12/2026): the stored bill a copy of it can CHARGE from its
+ * card, and the figures that card shows: a bill stored with a TYPED amount (`amountTyped`) that says it
+ * was not charged (`chargedAmount` the number 0), whose figures pass the check of typed figures
+ * (`typedFiguresOf`, numbers only: a figure stored as text, or not of whole cents, is no figure). The
+ * charge of such a copy (billmanager confirmBills) charges exactly these: `chargeableAmount`, else
+ * `totalAmount` (shown = charged). `priorBalance`: ΕΥΔΑΠ's earlier debts, the payable less the share.
+ * Null for every other stored bill (one without the mark, one that was charged: a plain copy).
+ */
+export function storedFiguresOf(
+  stored: any
+): { totalAmount: number; chargeableAmount?: number; priorBalance?: number } | null {
+  if (!stored || stored.amountTyped !== true || stored.chargedAmount !== 0) return null;
+  const share = stored.chargeableAmount;
+  if (typeof stored.totalAmount !== 'number') return null;
+  if (share !== undefined && share !== null && typeof share !== 'number') return null;
+  const figures = typedFiguresOf(stored.provider, stored.totalAmount, share ?? undefined);
+  if (!figures) return null;
+  return figures.chargeableAmount === undefined
+    ? figures
+    : {
+        ...figures,
+        priorBalance:
+          (Math.round(figures.totalAmount * 100) - Math.round(figures.chargeableAmount * 100)) / 100
+      };
+}
+
+/**
+ * CARD-Q R2 (the lead's ruling on the first review): what the server OFFERS on the card of such a copy
+ * (the window's parse, the bell's list), `storedFigures`: the stored bill's identity (`billId`, its id)
+ * with its figures (`storedFiguresOf`). The card sends it back unchanged with its confirm, as the
+ * proof of what it showed (`offerStands`); null when the stored bill offers no charge.
+ */
+export function storedOfferOf(
+  stored: any
+): { billId: string; totalAmount: number; chargeableAmount?: number; priorBalance?: number } | null {
+  const figures = storedFiguresOf(stored);
+  return figures && stored?._id ? { billId: String(stored._id), ...figures } : null;
+}
+
+/**
+ * CARD-Q R2, R8: the proof a card sends back (`storedFigures`, the offer above) still holds for `stored`,
+ * the bill the confirm found by that id in the month it points to: it names THAT bill (its id, a
+ * non-empty text), which still offers a charge (the mark, not charged, figures of whole cents), and
+ * EVERY figure the card showed of it is echoed and equal to the cent: the amount and, for a bill with
+ * a share, the tenants' share AND the earlier debts, each a finite number equal to itself in cents
+ * (no tolerance, no text). A key the server did not offer is not read. Read only to decide: what is
+ * charged is the stored bill's own figures, never the echoed ones.
+ */
+export function offerStands(proof: unknown, stored: any): boolean {
+  const now: Record<string, unknown> | null = storedOfferOf(stored);
+  if (!now || !proof || typeof proof !== 'object') return false;
+  const p: any = proof;
+  if (typeof p.billId !== 'string' || !p.billId || p.billId !== now.billId) return false;
+  const exact = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && centsOf(v) !== null;
+  return Object.keys(now)
+    .filter((k) => k !== 'billId')
+    .every((k) => exact(p[k]) && centsOf(p[k]) === centsOf(now[k]));
+}
