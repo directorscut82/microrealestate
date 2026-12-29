@@ -1624,6 +1624,11 @@ async function _saveVoiceSample(
     chatId: session.chatId,
     // (EARS-A2) the amount held came from a note that may be cut (both modes)
     ...(session.cutAmount ? { cutAmount: true } : {}),
+    // (EARS-B) the month held was heard in a spoken message's words (both modes)
+    ...(session.heardMonth ? { heardMonth: true } : {}),
+    // (EARS-B) the month question now open was put by the gate (both modes): written only while the
+    // dialogue is open at that question, so the record of one that ended or left it holds none
+    ...(session.monthGateAsked && !session.outcome && session.asked === 'month' ? { monthGateAsked: true } : {}),
     // (EXEC-1b) the organisation's answer the dialogue began with and the spoken flag when it
     // was true, the rest for an EXECUTE record only: a rehearsal organisation's record is
     // written as it was

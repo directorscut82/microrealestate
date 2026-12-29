@@ -97,6 +97,9 @@ function recordOf(s) {
       confirmationDelivered: s.confirmationDelivered,
       chatId: s.chatId,
       ...(s.cutAmount ? { cutAmount: true } : {}),
+      // (EARS-B) the scanner writes the heard month's mark and the gate's question too
+      ...(s.heardMonth ? { heardMonth: true } : {}),
+      ...(s.monthGateAsked && !s.outcome && s.asked === 'month' ? { monthGateAsked: true } : {}),
       ...(s.executeOrg ? { executeOrg: true, spoken: s.spoken } : {}),
       ...(s.mode === 'execute'
         ? { mode: s.mode, method: s.slots.method, candidates: s.candidates, buttonsDelivered: s.buttonsDelivered, quote: s.quote }
@@ -258,7 +261,9 @@ describe('the cut note is taken as before; the bot asks again where it would con
     expect(h.session().quote).toBeUndefined();
     // the method's buttons are gone with the question they answered
     expect(h.said.some((x) => x.buttons)).toBe(false);
-    const q = await h.send('87');
+    // (EARS-B) the month heard in the spoken opener is asked again before the quote
+    expect(await h.send('87')).toBe(MONTH_Q);
+    const q = await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') });
     expect(q).toMatch(/^Επιβεβαιώστε την καταβολή ενοικίου:\nΣΑΡΑΝΤΗΣ ΚΑΠΠΑ\n87,00\u00a0€ · Δεκέμβριος 2026 · μεταφορά/);
     expect(h.looks.at(-1)).toEqual({ tenantId: 't1', term: 2026120100, amountCents: 8700, type: 'transfer' });
   });
@@ -269,7 +274,9 @@ describe('the cut note is taken as before; the bot asks again where it would con
     expect(await h.send({ r: CUT_80 })).toBe(GATE);
     expect(await h.send({ r: amountNote(85, { truncMargin: -2, truncAlt: 86 }) })).toBe(GATE);
     expect(held(h).amount).toBe(85);
-    expect(await h.send({ r: WHOLE_87 })).toBe(CONFIRM('87,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send({ r: WHOLE_87 })).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('87,00'));
   });
 });
 
@@ -296,7 +303,9 @@ describe('the margin: a number of −4 or above marks the amount', () => {
   ])('a margin %s: confirmed as before', async (_n, extra) => {
     const h = harness();
     await h.send(OPEN_MONTH);
-    expect(await h.send({ r: amountNote(80, extra) })).toBe(CONFIRM('80,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send({ r: amountNote(80, extra) })).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('80,00'));
   });
   it('a refused note stays refused for its own reason, the margin speaks only of an accepted amount', async () => {
     const h = harness();
@@ -323,16 +332,22 @@ describe('the mark is cleared whenever the amount is given again or replaced', (
   };
   it('by a typed amount', async () => {
     const h = await gated();
-    expect(await h.send('87')).toBe(CONFIRM('87,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send('87')).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('87,00'));
     expect(h.session().cutAmount).toBeUndefined();
   });
   it('by the same amount typed (it is given again)', async () => {
     const h = await gated();
-    expect(await h.send('80')).toBe(CONFIRM('80,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send('80')).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('80,00'));
   });
   it('by a spoken amount that is not cut', async () => {
     const h = await gated();
-    expect(await h.send({ r: WHOLE_87 })).toBe(CONFIRM('87,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send({ r: WHOLE_87 })).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('87,00'));
   });
   it('not by a spoken amount that is cut again', async () => {
     const h = await gated();
@@ -348,7 +363,9 @@ describe('the mark is cleared whenever the amount is given again or replaced', (
   });
   it('switch on: by a typed amount with a method, the method taken as today', async () => {
     const h = await gated({ execute: true });
-    expect(await h.send('87 μετρητά')).toMatch(/87,00\u00a0€ · Δεκέμβριος 2026 · μετρητά/);
+    // (EARS-B) the month heard in the spoken opener is asked again before the quote
+    expect(await h.send('87 μετρητά')).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toMatch(/87,00\u00a0€ · Δεκέμβριος 2026 · μετρητά/);
     expect(h.session().cutAmount).toBeUndefined();
   });
   it('by a new command that replaces the dialogue (its own amount, unmarked)', async () => {
@@ -378,7 +395,9 @@ describe('the mark is stored with the dialogue and rebuilt after a restart', () 
     expect(h.store.record.voiceCommand).toMatchObject({ asked: 'amount', amount: 80, cutAmount: true });
     h.restart();
     expect(h.session()).toBeNull();
-    expect(await h.send('87')).toBe(CONFIRM('87,00'));
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    expect(await h.send('87')).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toBe(CONFIRM('87,00'));
   });
   it('rehearsal: no record before the gate, as before (the cut note and the month question store nothing)', async () => {
     const h = harness();
@@ -394,7 +413,9 @@ describe('the mark is stored with the dialogue and rebuilt after a restart', () 
     h.restart();
     expect(await h.press('Μεταφορά')).toBe(GATE);
     h.restart();
-    expect(await h.send('87')).toMatch(/87,00\u00a0€ · Δεκέμβριος 2026 · μεταφορά/);
+    // (EARS-B) the month heard in the spoken opener is asked again before the quote
+    expect(await h.send('87')).toBe(MONTH_Q);
+    expect(await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') })).toMatch(/87,00\u00a0€ · Δεκέμβριος 2026 · μεταφορά/);
   });
   it('switch on: a restart before the month answer keeps the mark', async () => {
     const h = harness({ execute: true });
@@ -436,6 +457,8 @@ describe('the mark is stored with the dialogue and rebuilt after a restart', () 
     await h.send(OPEN_MONTH);
     await h.send({ r: WHOLE_80 });
     await h.press('Μεταφορά');
+    // (EARS-B) the month heard in the spoken opener is asked again before the quote
+    await h.send({ r: monthNote(12, 'ΔΕΚΕΜΒΡΙΟΣ') });
     // the record as the code before this change wrote it: no mark
     delete h.store.record.voiceCommand.cutAmount;
     h.restart();
@@ -511,6 +534,8 @@ describe('parity: the gate is «Όχι» → «Ποσό»', () => {
     let r = await h.send({ r: cut ? CUT_80 : WHOLE_80 });
     if (r === MONTH_Q) r = await h.send('Δεκέμβριος');
     if (r === METHOD_Q) r = await h.press('Μεταφορά');
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    if (r === MONTH_Q) r = await h.send('Δεκέμβριος');
     if (cut) expect(r).toBe(GATE);
     else {
       expect(r).toMatch(/^Επιβεβαιώστε/);
@@ -520,7 +545,9 @@ describe('parity: the gate is «Όχι» → «Ποσό»', () => {
     if (restart) h.restart();
     const out = [];
     for (const st of steps) {
-      const said = st?.press ? await h.press(st.press) : await h.send(st);
+      let said = st?.press ? await h.press(st.press) : await h.send(st);
+      // (EARS-B) where the heard month is still held, its question comes before the confirmation
+      if (said === MONTH_Q && h.session()?.heardMonth) said = await h.send('Δεκέμβριος');
       out.push([said, held(h)]);
     }
     return out;
@@ -590,6 +617,8 @@ describe('two clocks: the gate renews the time limit as «Ποσό» does', () =
     let r = await h.send({ r: cut ? CUT_80 : WHOLE_80 });
     if (r === MONTH_Q) r = await h.send('Δεκέμβριος');
     if (r === METHOD_Q) r = typed ? await h.send('μεταφορά') : await h.press('Μεταφορά');
+    // (EARS-B) the month heard in the spoken opener is asked again before the confirmation
+    if (r === MONTH_Q) r = await h.send('Δεκέμβριος');
     const asked = h.processed();
     if (cut) expect(r).toBe(GATE);
     else {
@@ -602,7 +631,9 @@ describe('two clocks: the gate renews the time limit as «Ποσό» does', () =
     // the answer is dated two minutes after the question was sent (by the api's clock, which
     // timed the question; with that clock behind, it is dated before the cut note itself)
     h.tick(asked + 2 * MIN - 1000 - h.clock());
-    const answer = await h.send('87');
+    let answer = await h.send('87');
+    // (EARS-B) where the heard month is still held, its question comes before the confirmation
+    if (answer === MONTH_Q && h.session()?.heardMonth) answer = await h.send('Δεκέμβριος');
     return { limit: expiresAt - asked, answer, outcomes: h.saved.map((s) => s.outcome) };
   };
   const LAGS = [-9, -5, -1, 1, 5, 9].map((m) => [`${Math.abs(m)} min ${m < 0 ? 'behind' : 'ahead of'}`, m * MIN]);

@@ -644,7 +644,7 @@ const ROWS = [
   {'id': 'W9-004', 'people': 'G5', 'msgs': ['ενοίκιο Θήτα 317 Σαράντα Μάιος'], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 5, 2026, []]},
   {'id': 'W9-005', 'people': 'G4', 'msgs': ['ενοίκιο Μάιος 317'], 'want': ['month', 'ΜΑΙΟΣ', 317, null, null, []]},
   {'id': 'W9-006', 'people': 'G5', 'msgs': ['ενοίκιο 317 Αύγουστος', 'Σαράντα'], 'want': ['confirm', 'ΣΑΡΑΝΤΑ', 317, 8, 2026, []]},
-  {'id': 'W9-007', 'people': 'G5', 'msgs': [null, null], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΣΑΡΑΝΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΣΑΡΑΝΤΑ', 40]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 40, 8, 2026, []]},
+  {'id': 'W9-007', 'people': 'G5', 'msgs': [null, null, 'Αύγουστος'], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΣΑΡΑΝΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΣΑΡΑΝΤΑ', 40]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 40, 8, 2026, []]},
   // BUTTONS D1: a yes counts only as the same sender's first message after the confirmation
   {'id': 'BTN-D1-001', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', 'ναι'], 'want': ['validated', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
   {'id': 'BTN-D1-002', 'people': 'REV', 'msgs': ['ενοίκιο Θήτα 317 Αύγουστος', {'text': 'ναι', 'from': 2}], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 317, 8, 2026, []]},
@@ -699,7 +699,7 @@ const ROWS = [
   {'id': 'EARSA2-011', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'ενοίκιο Θήτα 87'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['month', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, null, null, ['abandoned']]},
   {'id': 'EARSA2-012', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα', null, 'Αύγουστος', null], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2], ['ΟΓΔΟΝΤΑ ΠΕΝΤΕ', 85, true, -0.5]], 'want': ['amount', 'ΘΗΤΑ ΩΜΕΓΑΣ', 85, 8, 2026, []]},
   {'id': 'EARSA2-013', 'people': 'BTN', 'msgs': ['ενοίκιο Θήτα Αύγουστος', null, 'ναι'], 'voice': [['ΟΓΔΟΝΤΑ', 80, true, -2]], 'want': ['amount', 'ΘΗΤΑ ΩΜΕΓΑΣ', 80, 8, 2026, []]},
-  {'id': 'EARSA2-014', 'people': 'BTN', 'msgs': [null, null, '87'], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΟΓΔΟΝΤΑ', 80, true, 0]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]}
+  {'id': 'EARSA2-014', 'people': 'BTN', 'msgs': [null, null, '87', 'Αύγουστος'], 'voice': ['ΕΝΟΙΚΙΟ ΘΗΤΑ ΑΥΓΟΥΣΤΟΣ', ['ΟΓΔΟΝΤΑ', 80, true, 0]], 'want': ['confirm', 'ΘΗΤΑ ΩΜΕΓΑΣ', 87, 8, 2026, []]}
 ];
 
 describe('the corpus of both review passes (fixed clock 22/12/2026)', () => {

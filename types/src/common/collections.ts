@@ -907,6 +907,10 @@ export namespace CollectionTypes {
     chatId?: string;
     // (EARS-A2) the amount held came from a voice note that may be cut (both modes)
     cutAmount?: boolean;
+    // (EARS-B) the month held was heard in a spoken message's words (both modes)
+    heardMonth?: boolean;
+    // (EARS-B) the month question now open was put by the gate (both modes)
+    monthGateAsked?: boolean;
     // EXECUTE records only: the buttons of the last message that carried them were accepted
     buttonsDelivered?: boolean;
     // EXECUTE mode (api botexecution.ts); absent: a rehearsal

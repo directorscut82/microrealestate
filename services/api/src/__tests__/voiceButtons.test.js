@@ -1243,16 +1243,20 @@ describe('FIX-2: a spoken yes that names another piece is a correction (D2), not
     return c.tick();
   };
   it.each([
-    ['ΝΑΙ ΓΙΑ ΙΟΥΛΙΟ', CONFIRM('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Ιούλιος 2026'), { person: 'ΘΗΤΑ ΩΜΕΓΑΣ', month: 7 }],
-    ['ΝΑΙ ΣΙΓΜΑ', CONFIRM('ΔΟΚΙΜΗ ΣΙΓΜΑ', '300,00', 'Αύγουστος 2026'), { person: 'ΔΟΚΙΜΗ ΣΙΓΜΑ', month: 8 }]
-  ])('«%s»: nothing validated, a new confirmation with the piece', async (transcript, confirmation, slots) => {
+    // (EARS-B) a month read out of the spoken correction is asked again before the confirmation
+    ['ΝΑΙ ΓΙΑ ΙΟΥΛΙΟ', CONFIRM('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', 'Ιούλιος 2026'), { person: 'ΘΗΤΑ ΩΜΕΓΑΣ', month: 7 }, 'Ιούλιος'],
+    ['ΝΑΙ ΣΙΓΜΑ', CONFIRM('ΔΟΚΙΜΗ ΣΙΓΜΑ', '300,00', 'Αύγουστος 2026'), { person: 'ΔΟΚΙΜΗ ΣΙΓΜΑ', month: 8 }, null]
+  ])('«%s»: nothing validated, a new confirmation with the piece', async (transcript, confirmation, slots, monthAnswer) => {
     const c = chat();
     await c.say('ενοίκιο Θήτα 300 Αύγουστος');
     const first = lastButtons();
     expect(tg.modes).toEqual([]);
     const t = await spoken(c, transcript);
     expect(tg.modes).toEqual(['yesno']);
-    expect(sent(t.calls)).toEqual([confirmation]);
+    if (monthAnswer) {
+      expect(sent(t.calls)).toEqual([D4]);
+      expect(sent(await c.say(monthAnswer))).toEqual([confirmation]);
+    } else expect(sent(t.calls)).toEqual([confirmation]);
     expect(lastButtons().nonce).not.toBe(first.nonce);
     expect(rows().filter((r) => r.status === 'validated')).toEqual([]);
     expect(brief()[0]).toMatchObject({ status: 'awaiting_confirmation', ...slots });

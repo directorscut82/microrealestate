@@ -207,6 +207,12 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
       // (EARS-A2) the amount held came from a voice note that may be cut: the bot asks it again
       // where it would confirm (both modes; absent: not marked)
       cutAmount: Boolean,
+      // (EARS-B) the month held was heard in a spoken message's words: the bot asks it again where
+      // it would confirm (both modes; absent: not marked)
+      heardMonth: Boolean,
+      // (EARS-B) the month question now open was put by the gate: only its answer keeps the year
+      // held (both modes; absent: not the gate's)
+      monthGateAsked: Boolean,
       // EXECUTE records only: Telegram accepted the buttons of the last message that carried them
       // (the nonce names that confirmation either way)
       buttonsDelivered: Boolean,

@@ -34,6 +34,7 @@ import {
   isCommand,
   isCutAmount,
   LEDGER_REFUSED,
+  monthGate,
   mustRerun,
   noteRerun,
   paymentOf,
@@ -683,8 +684,16 @@ async function look(
   reply: Reply,
   deps: VoiceHandlerDeps
 ): Promise<Reply> {
-  // (EARS-A2) THE GATE: a confirmation of an amount from a note that may be cut is not shown
-  if (!reply.preview) return reply.asked === 'confirm' && session.cutAmount ? cutGate(session, deps.now().getTime()) : reply;
+  // (EARS-A2) THE GATE: a confirmation of an amount from a note that may be cut is not shown;
+  // (EARS-B) nor one of a month heard in a spoken message, asked after the amount's gate. The
+  // gate's month question is open while the month is asked: any other reply leaves it
+  if (reply.asked !== 'month') delete session.monthGateAsked;
+  if (!reply.preview) {
+    if (reply.asked !== 'confirm') return reply;
+    if (session.cutAmount) return cutGate(session, deps.now().getTime());
+    if (session.heardMonth) return monthGate(session, deps.now().getTime());
+    return reply;
+  }
   if (!session.quote) {
     let answer: Awaited<ReturnType<NonNullable<VoiceHandlerDeps['previewPayment']>>>;
     try {
@@ -701,6 +710,8 @@ async function look(
   }
   // (EARS-A2) THE GATE in EXECUTE mode: at the quote that «Ναι» would record
   if (session.cutAmount) return cutGate(session, deps.now().getTime());
+  // (EARS-B) THE GATE in EXECUTE mode, after the amount's
+  if (session.heardMonth) return monthGate(session, deps.now().getTime());
   return quoteConfirm(session, !!reply.hint);
 }
 

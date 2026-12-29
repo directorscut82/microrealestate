@@ -923,7 +923,9 @@ describe('must-hold 4: a spoken turn', () => {
     c.st.recognize = (mode) => heard(mode, transcript);
     expect(await c.speak()).toEqual([dlg(D3)]); // the amount comes only from its own question
     c.st.recognize = (mode) => heard(mode, 'ΤΡΙΑΚΟΣΙΑ', 300);
-    expect(await c.speak()).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', monthYear))]);
+    // (EARS-B) the month read out of the spoken command is asked again before the confirmation
+    expect(await c.speak()).toEqual([dlg(D4)]);
+    expect(await c.say(monthYear.split(' ')[0])).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '300,00', monthYear))]);
   });
 
   it('a spoken given name is the person, not a month (B1 on the transcript)', async () => {
@@ -1184,7 +1186,9 @@ describe('T6: the bare form knows a name that only looks like a month', () => {
     c.st.recognize = (mode) => heard(mode, transcript);
     expect(await c.speak()).toEqual([dlg(D3)]);
     c.st.recognize = (mode) => heard(mode, 'ΤΡΙΑΚΟΣΙΑ', 300);
-    expect(await c.speak()).toEqual([dlg(D1(name, '300,00', month))]);
+    // (EARS-B) the month read out of the spoken command is asked again before the confirmation
+    expect(await c.speak()).toEqual([dlg(D4)]);
+    expect(await c.say(month.split(' ')[0])).toEqual([dlg(D1(name, '300,00', month))]);
   });
 
   it('spoken, a typing-style near miss of a name does not name the tenant in the bare form', async () => {
@@ -1483,7 +1487,9 @@ describe('W9: a month or a number word is a month or a number first', () => {
     c.st.recognize = (mode) => heard(mode, 'ΕΝΟΙΚΙΟ ΘΗΤΑ ΣΑΡΑΝΤΑ ΑΥΓΟΥΣΤΟΣ');
     expect(await c.speak()).toEqual([dlg(D3)]);
     c.st.recognize = (mode) => heard(mode, 'ΣΑΡΑΝΤΑ', 40);
-    expect(await c.speak()).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '40,00', 'Αύγουστος 2026'))]);
+    // (EARS-B) the month read out of the spoken command is asked again before the confirmation
+    expect(await c.speak()).toEqual([dlg(D4)]);
+    expect(await c.say('Αύγουστος')).toEqual([dlg(D1('ΘΗΤΑ ΩΜΕΓΑΣ', '40,00', 'Αύγουστος 2026'))]);
   });
   it('only such a word names a tenant: «ενοίκιο Μάιος 317 Αύγουστο» → ΜΑΙΟΣ, August; «ενοίκιο Μάιος 317» → ΜΑΙΟΣ, the month asked', async () => {
     const c = chat({ people: MAIOS });
@@ -1512,7 +1518,9 @@ describe('W10: in the spoken bare form the exact word belongs to the tenant who 
     c.st.recognize = (mode) => heard(mode, 'ΞΕΝΟΦ ΔΟΚΙΜ ΤΡΙΑΚΟΣΙΑ ΜΑΙΟΣ');
     expect(await c.speak()).toEqual([dlg(D3)]);
     c.st.recognize = (mode) => heard(mode, 'ΤΡΙΑΚΟΣΙΑ', 300);
-    expect(await c.speak()).toEqual([dlg(D1('ΞΕΝΟΦ ΔΟΚΙΜΗ', '300,00', 'Μάιος 2026'))]);
+    // (EARS-B) the month read out of the spoken command is asked again before the confirmation
+    expect(await c.speak()).toEqual([dlg(D4)]);
+    expect(await c.say('Μάιος')).toEqual([dlg(D1('ΞΕΝΟΦ ΔΟΚΙΜΗ', '300,00', 'Μάιος 2026'))]);
   });
 });
 

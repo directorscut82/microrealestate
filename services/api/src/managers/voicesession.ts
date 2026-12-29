@@ -198,6 +198,19 @@ export interface VoiceSession {
    * (`cutGate`). Cleared whenever the amount is given again or replaced.
    */
   cutAmount?: true;
+  /**
+   * (EARS-B) The month held was read out of the words of a SPOKEN message that was not an answer
+   * recognised by the month grammar (a spoken command, a spoken correction, a month word inside
+   * another spoken answer): where the confirmation would be shown the month is asked again
+   * (`monthGate`). Cleared whenever the month is given again or replaced.
+   */
+  heardMonth?: true;
+  /**
+   * (EARS-B) The month question now open was put by the gate (`monthGate`), not by a press of
+   * «Μήνας»: only there does an answer naming the month held with no year keep the year held.
+   * Gone once the dialogue is at anything but the month question (answered or left).
+   */
+  monthGateAsked?: true;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
@@ -380,6 +393,10 @@ function isYearCandidate(w: Word, now: number): boolean {
 const SPOKEN = new WeakSet<Reading>();
 // (EARS-A2) the readings whose amount came from a note that may be cut, kept apart the same way
 const CUT = new WeakSet<Reading>();
+// (EARS-B) the readings of a voice note whose month came from its words, not from the month
+// grammar's verdict; and the readings whose month came with no year said beside it
+const HEARD = new WeakSet<Reading>();
+const NO_YEAR = new WeakSet<Reading>();
 
 /**
  * (EARS-A2) An accepted amount whose truncation margin is a number of −4 or above: a LONGER
@@ -624,7 +641,10 @@ export function extractSlots(
     const values = new Set(monthWords.map((i) => months[i]!.value));
     const tie = monthWords.some((i) => kinds[i] === 'monthTie');
     // Two months, or one equidistant typo: ask, never guess.
-    if (values.size === 1 && !tie) out.month = [...values][0];
+    if (values.size === 1 && !tie) {
+      out.month = [...values][0];
+      if (utt.source === 'voice') HEARD.add(out);
+    }
   }
 
   // ── year: a year candidate beside the month word (nothing between them but «του»,
@@ -642,6 +662,7 @@ export function extractSlots(
   const yearAt = after ?? before;
   if (out.month) {
     out.year = yearAt !== undefined ? Number(ws[yearAt].raw) : yearOfMonth(out.month, now);
+    if (yearAt === undefined) NO_YEAR.add(out);
   }
 
   // Amount: the modality decides the parser. Voice amounts are only trusted through the
@@ -869,7 +890,7 @@ export interface Reply {
   preview?: true;
   /** (EXEC-1b-B1b) The confirmation shown again because only its button counts: T5 at its end. */
   hint?: true;
-  /** (EARS-A2) The amount asked again where the confirmation would be: stored as that confirmation is. */
+  /** (EARS-A2, EARS-B) The amount or the month asked again where the confirmation would be: stored as that confirmation is. */
   gate?: true;
 }
 
@@ -1202,6 +1223,25 @@ export function cutGate(session: VoiceSession, now: number): Reply {
   return { ...again, say: again.say + ' Η ηχογράφηση κόπηκε — πείτε το ξανά.', gate: true };
 }
 
+/**
+ * (EARS-B) THE GATE, where a dialogue whose month was heard in a spoken message would be shown
+ * its confirmation (in EXECUTE mode its quote): the existing month question, and the dialogue
+ * where «Όχι» → «Μήνας» puts it (every piece held, the month being asked, a voice answer read by
+ * the month grammar), so the answer is read by the code of that state. Not a correction of the
+ * landlord's: `corrections` stays as it is.
+ */
+export function monthGate(session: VoiceSession, now: number): Reply {
+  // the question is the gate's own (`monthGateAsked`): its answer alone keeps the year held
+  session.monthGateAsked = true;
+  // the time limit runs from when the question is sent, as a press of «Μήνας» renews it (`now`:
+  // the api's clock, not the message's date)
+  session.expiresAt = now + TTL_MS;
+  session.quote = undefined;
+  session.asked = 'month';
+  session.phase = 'collecting';
+  return { ...askFor('month'), gate: true };
+}
+
 /** The next question, or the confirmation when every piece is there. */
 function proceed(session: VoiceSession): Reply {
   const miss = missingPiece(session);
@@ -1264,8 +1304,14 @@ function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month' | 'meth
     session.quote = undefined;
   }
   else {
+    // (EARS-B) the one exception: at the gate's own question, the month held named again with no
+    // year keeps its year (after a press of «Μήνας» the month is read as today)
+    const sameMonth = !!session.monthGateAsked && found.month === session.slots.month && NO_YEAR.has(found);
     session.slots.month = found.month;
-    session.slots.year = found.year;
+    if (!sameMonth) session.slots.year = found.year;
+    // (EARS-B) the mark follows the month held: set by one heard in a spoken message's words, gone with any other
+    if (HEARD.has(found)) session.heardMonth = true;
+    else delete session.heardMonth;
   }
 }
 
@@ -1431,6 +1477,9 @@ export function sessionFromRecord(row: any): VoiceSession | null {
     ...(vc.spoken ? { spoken: true } : {}),
     // (EARS-A2) in both modes; a record made before it has none
     ...(vc.cutAmount === true ? { cutAmount: true as const } : {}),
+    // (EARS-B) in both modes; a record made before it has none
+    ...(vc.heardMonth === true ? { heardMonth: true as const } : {}),
+    ...(vc.monthGateAsked === true ? { monthGateAsked: true as const } : {}),
     ...(execute
       ? {
           mode: 'execute' as const,

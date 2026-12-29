@@ -243,7 +243,9 @@ describe('what the router claims', () => {
     // only through the container's amount-mode verdict).
     await handleVoiceCommand(REALM, { message_id: 1, chat: { id: 5 }, from: { id: 1 }, voice: { file_id: 'v1' } }, deps);
     await handleVoiceCommand(REALM, { message_id: 2, chat: { id: 5 }, from: { id: 1 }, text: '350' }, deps);
-    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
+    // (EARS-B) the month heard in the spoken command is asked again before the confirmation
+    await handleVoiceCommand(REALM, { message_id: 3, chat: { id: 5 }, from: { id: 1 }, text: 'Αύγουστος' }, deps);
+    await handleVoiceCommand(REALM, { message_id: 4, chat: { id: 5 }, from: { id: 1 }, text: 'ναι' }, deps);
     expect(saved).toHaveLength(1);
     expect(saved[0].decodes).toHaveLength(1);
     expect(saved[0].decodes[0].nFrames).toBeNull();
