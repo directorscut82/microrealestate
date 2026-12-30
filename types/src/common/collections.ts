@@ -911,6 +911,10 @@ export namespace CollectionTypes {
     heardMonth?: boolean;
     // (EARS-B) the month question now open was put by the gate (both modes)
     monthGateAsked?: boolean;
+    // (EARS-C) the tenant held was named by a word that sounds like a number (both modes)
+    numberName?: boolean;
+    // (EARS-C) the person question now open was put by the gate (both modes)
+    nameGateAsked?: boolean;
     // EXECUTE records only: the buttons of the last message that carried them were accepted
     buttonsDelivered?: boolean;
     // EXECUTE mode (api botexecution.ts); absent: a rehearsal

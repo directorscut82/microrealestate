@@ -35,6 +35,7 @@ import {
   isCutAmount,
   LEDGER_REFUSED,
   monthGate,
+  nameGate,
   mustRerun,
   noteRerun,
   paymentOf,
@@ -688,8 +689,12 @@ async function look(
   // (EARS-B) nor one of a month heard in a spoken message, asked after the amount's gate. The
   // gate's month question is open while the month is asked: any other reply leaves it
   if (reply.asked !== 'month') delete session.monthGateAsked;
+  // (EARS-C) nor one of a tenant named by a word that sounds like a number, asked FIRST; the gate's
+  // person question is open while the person is asked: any other reply leaves it
+  if (reply.asked !== 'person') delete session.nameGateAsked;
   if (!reply.preview) {
     if (reply.asked !== 'confirm') return reply;
+    if (session.numberName) return nameGate(session, deps.now().getTime());
     if (session.cutAmount) return cutGate(session, deps.now().getTime());
     if (session.heardMonth) return monthGate(session, deps.now().getTime());
     return reply;
@@ -708,6 +713,8 @@ async function look(
     }
     session.quote = answer.quote;
   }
+  // (EARS-C) THE GATE in EXECUTE mode, before the amount's and the month's
+  if (session.numberName) return nameGate(session, deps.now().getTime());
   // (EARS-A2) THE GATE in EXECUTE mode: at the quote that «Ναι» would record
   if (session.cutAmount) return cutGate(session, deps.now().getTime());
   // (EARS-B) THE GATE in EXECUTE mode, after the amount's

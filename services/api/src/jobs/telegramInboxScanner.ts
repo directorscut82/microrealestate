@@ -1629,6 +1629,10 @@ async function _saveVoiceSample(
     // (EARS-B) the month question now open was put by the gate (both modes): written only while the
     // dialogue is open at that question, so the record of one that ended or left it holds none
     ...(session.monthGateAsked && !session.outcome && session.asked === 'month' ? { monthGateAsked: true } : {}),
+    // (EARS-C) the tenant held was named by a word that sounds like a number (both modes); the person
+    // question now open was put by the gate: written only while the dialogue is open at that question
+    ...(session.numberName ? { numberName: true } : {}),
+    ...(session.nameGateAsked && !session.outcome && session.asked === 'person' ? { nameGateAsked: true } : {}),
     // (EXEC-1b) the organisation's answer the dialogue began with and the spoken flag when it
     // was true, the rest for an EXECUTE record only: a rehearsal organisation's record is
     // written as it was

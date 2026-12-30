@@ -63,6 +63,7 @@ import {
   numberWordConfidence,
   parseAmountText,
   skeleton,
+  splitNumberWord,
   wordConfidence,
   words,
   WRITTEN_NUMBER
@@ -211,6 +212,19 @@ export interface VoiceSession {
    * Gone once the dialogue is at anything but the month question (answered or left).
    */
   monthGateAsked?: true;
+  /**
+   * (EARS-C) The tenant held was named by a word of a SPOKEN free-text message that sounds like a
+   * number (the split or the rival, `extractSlots`): where the confirmation would be shown the tenant is asked again
+   * (`nameGate`). Cleared whenever the tenant is given again or replaced; never set by the answer
+   * to the gate's own question.
+   */
+  numberName?: true;
+  /**
+   * (EARS-C) The person question now open was put by the gate (`nameGate`), not by today's code nor
+   * a press of «Όνομα»: its answer never sets `numberName`. Gone once the dialogue is at anything but
+   * the person question (answered or left).
+   */
+  nameGateAsked?: true;
 }
 
 // A dialogue is a human typing/talking — minutes, not the 2 of recapture.
@@ -397,6 +411,8 @@ const CUT = new WeakSet<Reading>();
 // grammar's verdict; and the readings whose month came with no year said beside it
 const HEARD = new WeakSet<Reading>();
 const NO_YEAR = new WeakSet<Reading>();
+// (EARS-C) the readings of a voice note whose tenant was taken from a word that sounds like a number
+const NUMBER_NAME = new WeakSet<Reading>();
 
 /**
  * (EARS-A2) An accepted amount whose truncation margin is a number of −4 or above: a LONGER
@@ -470,10 +486,21 @@ export function extractSlots(
 ): Reading {
   const out: Reading = {};
   if (utt.source === 'voice') SPOKEN.add(out);
+  // (EARS-C) the words of the reading that had a payment-method word, taken out below, right before
+  // them: no split joins two words that were not heard next to each other
+  const afterMethod: boolean[] = [];
   if (opts.methods) {
     // before the name is looked for and before the checks of a command: «επιταγή» named
     // the tenant ΕΠΙΤΑΓΗΣ, and «Θήτα 368 Δεκέμβριος μετρητά» was a sentence (W1)
     const taken = takeMethods(utt.text);
+    let gap = false;
+    for (const piece of utt.text.split(/\s+/)) {
+      if (methodOfPiece(piece)) gap = true;
+      else if (words(piece).length) {
+        afterMethod.push(gap);
+        gap = false;
+      }
+    }
     utt = { ...utt, text: taken.text };
     if (taken.found.size === 1) out.method = [...taken.found][0];
     if (taken.found.size > 1) out.methodTie = true;
@@ -601,9 +628,14 @@ export function extractSlots(
   }
   // (BOTV) only when nobody is named or offered: a surname said in the genitive («Λιάκου» for
   // ΛΙΑΚΟΣ). A word that is a tenant's own name word was read above and stays his.
+  // (EARS-C) which pass named the tenant, for the rival's fit below: the reading's own functions
+  let genitivePass = false;
   if (!pass.ranked.length) {
     const third = readPeople(false, true);
-    if (third.ranked.length) pass = third;
+    if (third.ranked.length) {
+      pass = third;
+      genitivePass = true;
+    }
   }
   const kinds = pass.kinds;
 
@@ -626,6 +658,24 @@ export function extractSlots(
       personWords = all.flatMap((r) => [...r.used]);
       winners = all.map((r) => r.p);
     }
+  }
+
+  // (EARS-C) The tenant taken, read as above, was named by a word of a recogniser's text that sounds
+  // like a number: the split («ΔΙΑΚΟΣ ΓΙΑ»), or the rival (a near number word while another word of
+  // the message names ANOTHER tenant, «ΣΑΡΑΝΤΗ ΔΙΑΚΟΣ»). Only marked: nothing of the reading changes.
+  if (utt.source === 'voice' && out.person) {
+    const heldId = out.person.id;
+    // no split with the word after it when the reading consumed that word for the tenant taken
+    // («ΔΙΑΚΟΣ ΖΗΤΑ» said in full is that tenant, not «διακόσια»), nor across a method word taken out
+    const apart = (j: number) => afterMethod.length === ws.length && afterMethod[j];
+    const split = (i: number) => !personWords.includes(i + 1) && !apart(i + 1) && splitNumberWord(ws[i], ws[i + 1]);
+    // the rival: a word read as a name, not consumed for the tenant taken, that fits another tenant
+    const fits = (j: number, n: (typeof names)[number]) =>
+      genitivePass ? n.genitives.includes(ws[j].skel) : n.labels.some((l) => wordConfidence(ws[j].skel, l) >= PERSON_FLOOR);
+    const rival = (i: number) =>
+      numberConf[i] > 0 &&
+      ws.some((_, j) => j !== i && !personWords.includes(j) && kinds[j] === 'person' && names.some((n) => n.p.id !== heldId && fits(j, n)));
+    if (personWords.some((i) => split(i) || rival(i))) NUMBER_NAME.add(out);
   }
 
   // MONTH by modality, same rule as the amount: when the container was asked
@@ -1242,6 +1292,24 @@ export function monthGate(session: VoiceSession, now: number): Reply {
   return { ...askFor('month'), gate: true };
 }
 
+/**
+ * (EARS-C) THE GATE, where a dialogue whose tenant was named by a word that sounds like a number
+ * would be shown its confirmation (in EXECUTE mode its quote): the existing person question, and the
+ * dialogue where «Όχι» → «Όνομα» puts it (every piece held, the name being asked), so the answer is
+ * read by the code of that state. Not a correction of the landlord's: `corrections` stays as it is.
+ */
+export function nameGate(session: VoiceSession, now: number): Reply {
+  // the question is the gate's own (`nameGateAsked`): its answer never sets the mark
+  session.nameGateAsked = true;
+  // the time limit runs from when the question is sent, as a press of «Όνομα» renews it (`now`:
+  // the api's clock, not the message's date)
+  session.expiresAt = now + TTL_MS;
+  session.quote = undefined;
+  session.asked = 'person';
+  session.phase = 'collecting';
+  return { ...askFor('person'), gate: true };
+}
+
 /** The next question, or the confirmation when every piece is there. */
 function proceed(session: VoiceSession): Reply {
   const miss = missingPiece(session);
@@ -1292,6 +1360,10 @@ function fill(session: VoiceSession, slot: 'person' | 'amount' | 'month' | 'meth
   if (slot === 'person') {
     session.slots.person = found.person;
     session.candidates = undefined;
+    // (EARS-C) the mark follows the tenant held: set by one named by a word that sounds like a number,
+    // never by the answer to the gate's own question (no loop), gone with any other
+    if (NUMBER_NAME.has(found) && !session.nameGateAsked) session.numberName = true;
+    else delete session.numberName;
   } else if (slot === 'amount') {
     session.slots.amount = found.amount;
     // (EARS-A2) the mark follows the amount held: set by a cut note's, gone with any other
@@ -1480,6 +1552,9 @@ export function sessionFromRecord(row: any): VoiceSession | null {
     // (EARS-B) in both modes; a record made before it has none
     ...(vc.heardMonth === true ? { heardMonth: true as const } : {}),
     ...(vc.monthGateAsked === true ? { monthGateAsked: true as const } : {}),
+    // (EARS-C) in both modes; a record made before it has none
+    ...(vc.numberName === true ? { numberName: true as const } : {}),
+    ...(vc.nameGateAsked === true ? { nameGateAsked: true as const } : {}),
     ...(execute
       ? {
           mode: 'execute' as const,

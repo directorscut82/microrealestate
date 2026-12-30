@@ -568,6 +568,16 @@ export function numberWordConfidence(w: Word): number {
   return best >= 0.75 ? best : 0;
 }
 
+/**
+ * (EARS-C) A word the recogniser may have cut out of a number word: joined with the word after it,
+ * when that word has at most four letters, it reads as a number word («ΔΙΑΚΟΣ ΓΙΑ» for «διακόσια»).
+ * A reader only: it decides no kind of a word.
+ */
+export function splitNumberWord(w: Word, next: Word | undefined): boolean {
+  if (!next || next.raw.replace(/[^\p{L}]/gu, '').length > 4) return false;
+  const [joined] = words(w.raw + next.raw);
+  return !!joined && numberWordConfidence(joined) > 0;
+}
 // NOTE: services/voiceasr/src/pipeline.py carries the SAME month table for the
 // container's closed-set decode. Two runtimes, no shared source — if you add a
 // form here (e.g. another colloquial genitive), add it there too.
