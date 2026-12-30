@@ -105,7 +105,7 @@ type OwedLine = {
   buildingName?: string;
 };
 
-function _computeOwedLines(rent: AnyRecord): OwedLine[] {
+export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
   const lines: OwedLine[] = [];
   // Carry-forward from prior month: must be paid first per AUTO_SPREAD_ORDER.
   const balance = Math.max(0, Number(rent?.total?.balance) || 0);
@@ -192,7 +192,34 @@ function _computeOwedLines(rent: AnyRecord): OwedLine[] {
       amount: extracharge
     });
   }
-  return lines;
+  // A NEGATIVE building line (a credit: a building's bill fell after the month it
+  // is for had closed) is no line to pay. Their sum comes off the month's positive
+  // expense lines in stored order; a line brought to 0 is not listed. A repair line
+  // is never a credit. What the expense lines cannot absorb is a credit like one
+  // carried in, and the server takes that off no line (D-8: a payment is attributed
+  // to the month's lines, credit or no credit; the dashboard reads those). The payment
+  // window does the same with the expense lines and then reads the rest as it reads a
+  // carried credit (paymentAllocation.js `_ownLines`): keep the two in step
+  // (creditLine.cases.json).
+  const lineCredit = _negativeExpenseSum(buildingCharges);
+  if (lineCredit <= 0.005) return lines;
+  let credit = lineCredit;
+  for (const line of lines.filter((l) => l.category === 'buildingCharge')) {
+    if (credit <= 0.005) break;
+    const used = _round(Math.min(credit, line.amount));
+    line.amount = _round(line.amount - used);
+    credit = _round(credit - used);
+  }
+  return lines.filter((l) => l.amount > 0.005);
+}
+
+// The credit a month's negative expense lines hold (a positive figure; repairs never).
+function _negativeExpenseSum(buildingCharges: AnyRecord[]): number {
+  return buildingCharges.reduce((sum: number, c: AnyRecord) => {
+    if (c?.type === 'repair') return sum;
+    const amount = _round(Number(c?.amount) || 0);
+    return amount < -0.005 ? _round(sum - amount) : sum;
+  }, 0);
 }
 
 /**
@@ -226,6 +253,21 @@ export function _expressNetOwed(targetRent: AnyRecord): {
     const used = Math.min(paidSoFar, monthlyOwed);
     monthlyOwed = _round(monthlyOwed - used);
   }
+  // A credit line larger than the month's own lines leaves the month owing less than
+  // it carries in (300 + 20 − 350 beside a debt of 100: 70 is due): what is recorded
+  // never exceeds the month's total due. A rent without one is untouched. A PAIR with
+  // the drawer's cap (webapps/landlord/src/utils/expressOwed.js), operand for operand
+  // on the rounded figures: change one, change the other.
+  const buildingCharges = Array.isArray(targetRent?.buildingCharges)
+    ? targetRent.buildingCharges
+    : [];
+  if (_negativeExpenseSum(buildingCharges) > 0.005) {
+    const due = Math.max(
+      0,
+      _round(grandTotal - Math.max(0, Number(targetRent?.total?.payment) || 0))
+    );
+    previousOwed = Math.min(previousOwed, Math.max(0, _round(due - monthlyOwed)));
+  }
   return { monthlyOwed: _round(monthlyOwed), previousOwed: _round(previousOwed) };
 }
 
@@ -237,7 +279,7 @@ export function _expressNetOwed(targetRent: AnyRecord): {
  * them) and fills each line up to its owed amount until the payment is
  * exhausted.
  */
-function _computeAutoSpreadLines(
+export function _computeAutoSpreadLines(
   amount: number,
   lines: OwedLine[]
 ): { category: string; lineKey: string; amount: number }[] {

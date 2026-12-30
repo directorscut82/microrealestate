@@ -331,7 +331,55 @@ The attribution the SERVER stores with a payment is unchanged: a payment is
 attributed to the lines of the month it is saved on, credit or no credit. The
 dashboard reads those attributions, and shrinking the lines by the credit made the
 same month read differently depending on whether it was paid before or after the
-credit arrived (`paymentPathsWithCarriedCredit.test.js`).
+credit arrived (`paymentPathsWithCarriedCredit.test.js`). Since L1B-OWED (30/12/2026) a
+NEGATIVE building line ON the month (a credit for an earlier month whose bill fell; no stored
+rent holds one yet) is taken off that month's positive EXPENSE lines in stored order on both
+sides, before any payment is attributed (expenses carry no VAT). What those lines cannot
+absorb is read exactly as a carried credit is read above: the server takes it off no line;
+the window takes it off its other own lines in the order a payment fills them and then off the
+previous balance, but only where the month's lines hold its whole bill (the condition under
+which it takes a carried credit off them, `listsWholeBill`): there its lines add up to what
+the month still asks before its discounts (its lines are listed before them, as always). On a month whose lines do not hold the whole bill (a month that bills
+VAT, above all) the window takes the excess off nothing, and a credit line reads exactly as
+the same month with its expense lines netted and no credit line, before any payment and
+after every saved one. A month that bills VAT has no VAT line in the window (as on the main
+branch: once its visible lines are paid the window lists nothing though VAT may still be due;
+the header and the Rents row hold the true figure); on the main branch 300 + 20 − 16 + VAT 72
+listed a «Ρεύμα 16» the tenant never owed after 304 was paid. On the server the OWED amount of
+every line other than the expense lines is unchanged, so a payment's automatic spread reaches
+the later lines sooner (300 + 20 − 16 + a repair of 30, 330 paid: the main branch spreads
+expense 20 / repair 10, now expense 4 / repair 26). A rent without a credit line is read as
+before to the half cent. The express payment records, and its drawer
+(`utils/expressOwed.js`, with the row's `totalToPay`, its cap a pair with the server's
+operand for operand) offers, at most the month's total due, the same figure: true at cent
+precision, which is what the app stores. The drawer amount is guaranteed to match the stored amount at cent precision; with sub-cent inputs the amounts can still match, but agreement is not guaranteed.
+A legacy rent with sub-cent figures is not read exactly, nor
+as the main branch reads it (the pinned case below lists 9,99 where its twin on the main
+branch lists 10,00): its readings are bounded as measured below. Its drawer and server can
+differ by a cent, as on the main branch (1.568 of 40.000 generated sub-cent rents with
+credit lines already there; in that sample none newly, none further), and at a raw carry of
+0,005 the express figure can hold a cent that the route then drops (8,01 offered, 8 saved;
+on the main branch too). Every figure above holds at cent precision, which is what the app
+stores; a rent holding sub-cent figures (none is stored) lists rounded lines against a
+rounded total and is promised nothing more, on the main branch as with this change. On a
+month whose lines hold its whole bill (the window's own check, which allows half a cent)
+the window is at most ONE cent off the amount shown as due (before its discounts, with
+payments in cents), rounded lines against a rounded total: the pinned case of the table (10,0011 − 0,01 + a carry of 0,004: shown 10,00, listed
+and offered 9,99) is one such, a cent off beside a twin on the main branch that is not whole
+and happens to list 10,00. On a month that is not whole the window takes no carried credit
+and no excess off its lines and can be off by them. Measured on 40.000 such rents without
+VAT or discounts, at 0, 1 and 2 saved payments (120.000 readings each): on the main branch,
+without a credit line, the window is a cent or more off the due shown in 43.341, by up to
+299,94 on months that are not whole, at most a cent on whole ones; its express payment and
+drawer in 9.393 and 4.223, at most a cent in that sample. With a credit line, with this
+change: the window in 44.610, by up to 989,23 on months that are not whole, at most a cent on
+whole ones; on the months that are not whole, in that sample, never further off than the
+netted twin on the main branch; the express payment and drawer in 5.352 and 1.891, at most a
+cent in that sample. Timing, measured through
+the real save path: a credit that the expense lines absorb and that reaches an open month
+already partly paid reads on the dashboard as a figure lowered later does (Ρεύμα 12 or 4 by
+the order of events, rent the same); a credit beyond the expense lines leaves the rent
+bucket the same in both orders, as on the main branch (`creditLineOwed.test.js`).
 
 **Not rebuilt.** A ledger whose carried balances were already wrong before this
 shipped is not repaired by itself: it stays as stored until a payment is saved or

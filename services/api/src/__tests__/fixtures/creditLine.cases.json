@@ -1,0 +1,6750 @@
+{
+ "note": "L1B-OWED: a negative building line on a rent, read by the server (rentmanager.ts _computeOwedLines) and the payment window (paymentAllocation.js computeOwedLines / listsWholeBill / owedLinesOf). Read by services/api/src/__tests__/creditLineOwed.test.js and webapps/landlord/src/__tests__/creditLineOwed.test.js. `stored` is the rent as the database holds it, `row` what the window receives of it (frontdata.toRentData; the api test checks it), `server` / `window` the owed lines [lineKey, amount], `whole` listsWholeBill, `pays` the attribution of a payment with nothing saved yet, `full` a payment of the whole bill that leaves nothing owed, `windowAfter` what the window lists once that payment is saved, `express` what the express payment records (rentmanager._expressNetOwed). What the expense lines cannot absorb of a credit line is read as a carried credit: the server takes it off no line, the window off its other own lines and then the previous balance, not on a month that bills VAT. Amounts are synthetic.",
+ "cases": [
+  {
+   "name": "(a) a credit of 16 beside its expense line of 20",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 304,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 304,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 100,
+     "server": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "windowAfter": [
+      [
+       "preTax:0",
+       200
+      ],
+      [
+       "building:0",
+       4
+      ]
+     ]
+    },
+    {
+     "amount": 312,
+     "server": [
+      [
+       "preTax:0",
+       300
+      ],
+      [
+       "building:0",
+       4
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       300
+      ],
+      [
+       "building:0",
+       4
+      ]
+     ],
+     "windowAfter": [
+      [
+       "preTax:0",
+       0
+      ],
+      [
+       "building:0",
+       0
+      ]
+     ]
+    }
+   ],
+   "full": 304,
+   "express": {
+    "monthlyOwed": 304,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(a) the credit line stored before its expense line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 304,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 304,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:1",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:1",
+     4
+    ]
+   ],
+   "whole": true,
+   "full": 304
+  },
+  {
+   "name": "(b) a credit of 50 against an expense of 20: the server lists the rent whole, the window lowers it",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 270,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 270,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     270
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 100,
+     "server": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "windowAfter": [
+      [
+       "preTax:0",
+       170
+      ]
+     ]
+    },
+    {
+     "amount": 300,
+     "server": [
+      [
+       "preTax:0",
+       300
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       270
+      ]
+     ],
+     "windowAfter": [
+      [
+       "preTax:0",
+       0
+      ]
+     ]
+    }
+   ],
+   "full": 270,
+   "express": {
+    "monthlyOwed": 270,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(b) the same with a debt carried in: the previous balance whole while the own lines absorb the excess",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 370,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 100,
+    "totalToPay": 370,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     270
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 150,
+     "server": [
+      [
+       "previousBalance",
+       100
+      ],
+      [
+       "preTax:0",
+       50
+      ]
+     ],
+     "window": [
+      [
+       "previousBalance",
+       100
+      ],
+      [
+       "preTax:0",
+       50
+      ]
+     ],
+     "windowAfter": [
+      [
+       "previousBalance",
+       0
+      ],
+      [
+       "preTax:0",
+       220
+      ]
+     ]
+    }
+   ],
+   "full": 370,
+   "express": {
+    "monthlyOwed": 270,
+    "previousOwed": 100
+   }
+  },
+  {
+   "name": "(c) a credit larger than the whole own bill: no own line in the window, the server lists the rent whole",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": -30,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": -30,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 50,
+     "server": [
+      [
+       "preTax:0",
+       50
+      ]
+     ],
+     "window": [],
+     "windowAfter": []
+    }
+   ],
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(c) the same beside a debt of 100: 70 is due, the window lists 70 off the previous balance",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 100,
+    "totalToPay": 70,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [
+    [
+     "previousBalance",
+     70
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 70,
+     "server": [
+      [
+       "previousBalance",
+       70
+      ]
+     ],
+     "window": [
+      [
+       "previousBalance",
+       70
+      ]
+     ],
+     "windowAfter": [
+      [
+       "previousBalance",
+       0
+      ]
+     ]
+    },
+    {
+     "amount": 30,
+     "server": [
+      [
+       "previousBalance",
+       30
+      ]
+     ],
+     "window": [
+      [
+       "previousBalance",
+       30
+      ]
+     ],
+     "windowAfter": [
+      [
+       "previousBalance",
+       40
+      ]
+     ]
+    }
+   ],
+   "full": 70,
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 70
+   }
+  },
+  {
+   "name": "(c) an excess beside a carried credit: nothing listed",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": -50,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": -80,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": -50,
+    "totalToPay": -80,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [],
+   "whole": true,
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(c) an excess larger than the own lines and the previous balance together",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -500,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": -80,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 100,
+    "totalToPay": -80,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -500,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 10,
+     "server": [
+      [
+       "previousBalance",
+       10
+      ]
+     ],
+     "window": [],
+     "windowAfter": []
+    }
+   ],
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(d) two credits and two expense lines in stored order, a repair stored first",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": 40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     },
+     {
+      "description": "Νερό",
+      "amount": 30,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Νερό",
+      "amount": -20,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 354,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 354,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": 40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     },
+     {
+      "description": "Νερό",
+      "amount": 30,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Νερό",
+      "amount": -20,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     40
+    ],
+    [
+     "building:2",
+     14
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     40
+    ],
+    [
+     "building:2",
+     14
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 330,
+     "server": [
+      [
+       "preTax:0",
+       300
+      ],
+      [
+       "building:0",
+       30
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       300
+      ],
+      [
+       "building:0",
+       30
+      ]
+     ],
+     "windowAfter": [
+      [
+       "preTax:0",
+       0
+      ],
+      [
+       "building:0",
+       10
+      ],
+      [
+       "building:2",
+       14
+      ]
+     ]
+    }
+   ],
+   "full": 354
+  },
+  {
+   "name": "(d) a credit beyond the expense lines: the window lowers the rent, never the repair; the server lists both whole",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": 40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     },
+     {
+      "description": "Νερό",
+      "amount": 10,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Νερό",
+      "amount": -30,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 320,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 320,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": 40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     },
+     {
+      "description": "Νερό",
+      "amount": 10,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Νερό",
+      "amount": -30,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     40
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     280
+    ],
+    [
+     "building:0",
+     40
+    ]
+   ],
+   "whole": true,
+   "full": 320
+  },
+  {
+   "name": "(d) a negative repair line is never a credit (dropped, as today)",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Επισκευή στέγης",
+      "amount": -14,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 306,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 306,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Επισκευή στέγης",
+      "amount": -14,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "(d) a positive share carried in is an expense line too, in its stored place",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Νερό",
+      "amount": 12,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026100100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -30,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 302,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 302,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Νερό",
+      "amount": 12,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true,
+      "forTerm": 2026100100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -30,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:p1:water:2610",
+     2
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:p1:water:2610",
+     2
+    ]
+   ],
+   "whole": true,
+   "full": 302
+  },
+  {
+   "name": "(d) expense lines of two types are lowered in stored order, not by type",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Νερό",
+      "amount": 10,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 314,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 314,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Νερό",
+      "amount": 10,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:1",
+     14
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:1",
+     14
+    ]
+   ],
+   "whole": true,
+   "full": 314
+  },
+  {
+   "name": "(e) with a discount, an extra charge and a settlement discount",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "discounts": [
+     {
+      "origin": "contract",
+      "description": "Συμφωνημένη έκπτωση",
+      "amount": 10
+     },
+     {
+      "origin": "settlement",
+      "description": "Έκπτωση εξόφλησης",
+      "amount": 20
+     }
+    ],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 15,
+     "discount": 30,
+     "vat": 0,
+     "grandTotal": 294,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 294,
+    "vatAmount": 0,
+    "extracharge": 5,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [
+     {
+      "origin": "contract",
+      "description": "Συμφωνημένη έκπτωση",
+      "amount": 10
+     },
+     {
+      "origin": "settlement",
+      "description": "Έκπτωση εξόφλησης",
+      "amount": 20
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "charges:0",
+     15
+    ],
+    [
+     "building:0",
+     4
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "charges:0",
+     15
+    ],
+    [
+     "building:0",
+     4
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 100,
+     "server": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       100
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "(e) the same, a credit beyond the expense lines",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -40,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "discounts": [
+     {
+      "origin": "contract",
+      "description": "Συμφωνημένη έκπτωση",
+      "amount": 10
+     },
+     {
+      "origin": "settlement",
+      "description": "Έκπτωση εξόφλησης",
+      "amount": 20
+     }
+    ],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 15,
+     "discount": 30,
+     "vat": 0,
+     "grandTotal": 270,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 270,
+    "vatAmount": 0,
+    "extracharge": 5,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -40,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [
+     {
+      "origin": "contract",
+      "description": "Συμφωνημένη έκπτωση",
+      "amount": 10
+     },
+     {
+      "origin": "settlement",
+      "description": "Έκπτωση εξόφλησης",
+      "amount": 20
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "charges:0",
+     15
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     280
+    ],
+    [
+     "charges:0",
+     15
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "whole": true
+  },
+  {
+   "name": "(e) an excess beyond the rent: the window lowers the charge on the rent, then the extra charge",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -130,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 100,
+     "charges": 15,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 10,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 10,
+    "vatAmount": 0,
+    "extracharge": 5,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [
+     {
+      "description": "Θέση στάθμευσης",
+      "amount": 15
+     }
+    ],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -130,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 5
+     }
+    ],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     100
+    ],
+    [
+     "charges:0",
+     15
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "window": [
+    [
+     "charges:0",
+     5
+    ],
+    [
+     "extracharge",
+     5
+    ]
+   ],
+   "whole": true,
+   "full": 10,
+   "express": {
+    "monthlyOwed": 10,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(f) a credit carried in and a credit line: the carried credit as today",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": -50,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 254,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": -50,
+    "totalToPay": 254,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     250
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 100,
+     "server": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       100
+      ]
+     ]
+    }
+   ],
+   "full": 254,
+   "express": {
+    "monthlyOwed": 254,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(f) a carried credit that reaches the expense line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": -302,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 2,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": -302,
+    "totalToPay": 2,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "building:0",
+     2
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 2,
+     "server": [
+      [
+       "preTax:0",
+       2
+      ]
+     ],
+     "window": [
+      [
+       "building:0",
+       2
+      ]
+     ]
+    }
+   ],
+   "full": 2
+  },
+  {
+   "name": "(f) a debt carried in and a credit line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 404,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 100,
+    "totalToPay": 404,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "previousBalance",
+     100
+    ],
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": true,
+   "pays": [
+    {
+     "amount": 150,
+     "server": [
+      [
+       "previousBalance",
+       100
+      ],
+      [
+       "preTax:0",
+       50
+      ]
+     ],
+     "window": [
+      [
+       "previousBalance",
+       100
+      ],
+      [
+       "preTax:0",
+       50
+      ]
+     ]
+    }
+   ],
+   "full": 404,
+   "express": {
+    "monthlyOwed": 304,
+    "previousOwed": 100
+   }
+  },
+  {
+   "name": "(g) a month that bills VAT: the window lists no VAT line, as today",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 72,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 72,
+     "grandTotal": 376,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ],
+    [
+     "vat",
+     72
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": false,
+   "pays": [
+    {
+     "amount": 100,
+     "server": [
+      [
+       "preTax:0",
+       100
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       100
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "(g) a month that bills VAT, a credit beyond the expense lines: the excess is taken off no line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 72,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 72,
+     "grandTotal": 342,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 342,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "vat",
+     72
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "(g) the reviewer's VAT case: 100 + 20 + VAT 26,40 + extra 10 − 145, 11,40 due: before any payment the window lists 100 and 12,40",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -145,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10
+     }
+    ],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "Φ.Π.Α. ενοικίου",
+      "amount": 24,
+      "rate": 0.24
+     },
+     {
+      "origin": "settlement",
+      "description": "Φ.Π.Α. χρέωσης",
+      "amount": 2.4,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 100,
+     "charges": 0,
+     "discount": 0,
+     "vat": 26.4,
+     "grandTotal": 11.4,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 11.4,
+    "vatAmount": 24,
+    "extracharge": 12.4,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -145,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10
+     }
+    ],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     100
+    ],
+    [
+     "vat",
+     26.4
+    ],
+    [
+     "extracharge",
+     10
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     100
+    ],
+    [
+     "extracharge",
+     12.4
+    ]
+   ],
+   "whole": false,
+   "pays": [
+    {
+     "amount": 1,
+     "server": [
+      [
+       "preTax:0",
+       1
+      ]
+     ],
+     "window": [
+      [
+       "preTax:0",
+       1
+      ]
+     ]
+    }
+   ],
+   "express": {
+    "monthlyOwed": 11.4,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "(g) a credit crossing the VAT into the extra charge (6,40 due): the window lists its lines",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -150,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10
+     }
+    ],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "Φ.Π.Α. ενοικίου",
+      "amount": 24,
+      "rate": 0.24
+     },
+     {
+      "origin": "settlement",
+      "description": "Φ.Π.Α. χρέωσης",
+      "amount": 2.4,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 100,
+     "charges": 0,
+     "discount": 0,
+     "vat": 26.4,
+     "grandTotal": 6.4,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 6.4,
+    "vatAmount": 24,
+    "extracharge": 12.4,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 100
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -150,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10
+     }
+    ],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     100
+    ],
+    [
+     "vat",
+     26.4
+    ],
+    [
+     "extracharge",
+     10
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     100
+    ],
+    [
+     "extracharge",
+     12.4
+    ]
+   ],
+   "whole": false,
+   "express": {
+    "monthlyOwed": 6.4,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "a credit line whose amount is stored as text is read as that figure, as any line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "-16",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 304,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 304,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "-16",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": true,
+   "full": 304
+  },
+  {
+   "name": "lines whose amount is null, absent, empty text, 0 or not a figure are no credit",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": null,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "x",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 320,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 320,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": null,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": "x",
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "whole": true,
+   "full": 320
+  },
+  {
+   "name": "a line of less than half a cent below 0 is no credit",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.004,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 320,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 320,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.004,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "whole": true
+  },
+  {
+   "name": "a credit line with no type is an expense line",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Νερό",
+      "amount": 20,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Πίστωση",
+      "amount": -16
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 304,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 304,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Νερό",
+      "amount": 20,
+      "type": "water_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "water",
+      "fromRow": true
+     },
+     {
+      "description": "Πίστωση",
+      "amount": -16
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "whole": true
+  },
+  {
+   "name": "a credit line with no expense line beside it: the window lowers the rent, the server lists it whole",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 284,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 284,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     284
+    ]
+   ],
+   "whole": true,
+   "full": 284,
+   "express": {
+    "monthlyOwed": 284,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "no credit line: as today",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 320,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 320,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     20
+    ]
+   ],
+   "whole": true,
+   "full": 320,
+   "express": {
+    "monthlyOwed": 320,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "no building lines at all",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": null,
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 300,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 300,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "server": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ]
+   ],
+   "whole": true,
+   "full": 300
+  }
+ ],
+ "subCentCases": [
+  {
+   "name": "a carried balance of 0.004",
+   "row": {
+    "balance": 0.004,
+    "totalToPay": 320.004,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of 0.0049999",
+   "row": {
+    "balance": 0.0049999,
+    "totalToPay": 320.0049999,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of 0.005",
+   "row": {
+    "balance": 0.005,
+    "totalToPay": 320.005,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of 0.0050001",
+   "row": {
+    "balance": 0.0050001,
+    "totalToPay": 320.0050001,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of 0.006",
+   "row": {
+    "balance": 0.006,
+    "totalToPay": 320.006,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of 0.0149",
+   "row": {
+    "balance": 0.0149,
+    "totalToPay": 320.0149,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.004» (text)",
+   "row": {
+    "balance": "0.004",
+    "totalToPay": 320.004,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.0049999» (text)",
+   "row": {
+    "balance": "0.0049999",
+    "totalToPay": 320.0049999,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.005» (text)",
+   "row": {
+    "balance": "0.005",
+    "totalToPay": 320.005,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.0050001» (text)",
+   "row": {
+    "balance": "0.0050001",
+    "totalToPay": 320.0050001,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.006» (text)",
+   "row": {
+    "balance": "0.006",
+    "totalToPay": 320.006,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of «0.0149» (text)",
+   "row": {
+    "balance": "0.0149",
+    "totalToPay": 320.0149,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "previousBalance",
+      0.01
+     ],
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "previousBalance",
+      0
+     ],
+     [
+      "preTax:0",
+      200.01
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.004",
+   "row": {
+    "balance": -0.004,
+    "totalToPay": 319.996,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.0049999",
+   "row": {
+    "balance": -0.0049999,
+    "totalToPay": 319.9950001,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      300
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      200
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.005",
+   "row": {
+    "balance": -0.005,
+    "totalToPay": 319.995,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      299.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      199.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.0050001",
+   "row": {
+    "balance": -0.0050001,
+    "totalToPay": 319.9949999,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      299.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      199.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.006",
+   "row": {
+    "balance": -0.006,
+    "totalToPay": 319.994,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      299.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      199.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a carried balance of -0.0149",
+   "row": {
+    "balance": -0.0149,
+    "totalToPay": 319.9851,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common"
+     }
+    ],
+    "discounts": [],
+    "payments": []
+   },
+   "main": {
+    "lines": [
+     [
+      "preTax:0",
+      299.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ],
+    "whole": true,
+    "owed": [
+     [
+      "preTax:0",
+      199.99
+     ],
+     [
+      "building:0",
+      20
+     ]
+    ]
+   }
+  }
+ ],
+ "notWholeCases": [
+  {
+   "name": "his case: VAT only on the extra charge, no contract VAT entry (1 due): the excess is taken off nothing, the extra 10 is listed",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -31.4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "settlement",
+      "description": "Επιπλέον χρέωση T.V.A. (24%)",
+      "amount": 2.4,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 0,
+     "charges": 0,
+     "discount": 0,
+     "vat": 2.4,
+     "grandTotal": 1,
+     "payment": 0,
+     "debts": 10
+    }
+   },
+   "window": [
+    [
+     "extracharge",
+     10
+    ]
+   ],
+   "whole": false,
+   "row": {
+    "balance": 0,
+    "totalToPay": 1,
+    "vatAmount": 0,
+    "extracharge": 10,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -31.4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "payments": []
+   },
+   "twinRow": {
+    "balance": 0,
+    "totalToPay": 1,
+    "vatAmount": 0,
+    "extracharge": 10,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "payments": []
+   }
+  },
+  {
+   "name": "the control: the same month with its contract VAT entry of 0 (the extra sent gross): whole, 1 is listed",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -31.4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 0,
+      "rate": 0.24
+     },
+     {
+      "origin": "settlement",
+      "description": "Επιπλέον χρέωση T.V.A. (24%)",
+      "amount": 2.4,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 0,
+     "charges": 0,
+     "discount": 0,
+     "vat": 2.4,
+     "grandTotal": 1,
+     "payment": 0,
+     "debts": 10
+    }
+   },
+   "window": [
+    [
+     "extracharge",
+     1
+    ]
+   ],
+   "whole": true,
+   "row": {
+    "balance": 0,
+    "totalToPay": 1,
+    "vatAmount": 0,
+    "extracharge": 12.4,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -31.4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "payments": []
+   },
+   "twinRow": {
+    "balance": 0,
+    "totalToPay": 1,
+    "vatAmount": 0,
+    "extracharge": 12.4,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power"
+     }
+    ],
+    "discounts": [],
+    "debts": [
+     {
+      "description": "Επιπλέον χρέωση",
+      "amount": 10,
+      "origin": "settlement"
+     }
+    ],
+    "payments": []
+   }
+  }
+ ],
+ "subCentCreditCases": [
+  {
+   "name": "the reviewer's sub-cent rent: 10,0011 − 0,01 + a carry of 0,004 (9,9951, shown 10,00): 9,99 listed and offered",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 10.0011
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.01,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0.004,
+     "preTaxAmount": 10,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 9.9951,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0.004,
+    "totalToPay": 9.9951,
+    "vatAmount": 0,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 10.0011
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.01,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "expressRow": {
+    "totalToPay": 9.9951,
+    "totalWithoutBalanceAmount": 9.991100000000001,
+    "balance": 0.004,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.01,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "shown": 10,
+   "window": [
+    [
+     "preTax:0",
+     9.99
+    ]
+   ],
+   "whole": true,
+   "express": {
+    "monthlyOwed": 9.99,
+    "previousOwed": 0
+   }
+  }
+ ],
+ "vatCases": [
+  {
+   "name": "the reviewer's 376 case (300 + 20 − 16 + VAT 72) before any payment",
+   "saved": [],
+   "window": [
+    [
+     "preTax:0",
+     300
+    ],
+    [
+     "building:0",
+     4
+    ]
+   ],
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 72,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 72,
+     "grandTotal": 376,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "twinRow": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   }
+  },
+  {
+   "name": "the same after 304 paid (72 of VAT still due; the window has no VAT line, as on the main branch)",
+   "saved": [
+    {
+     "amount": 304,
+     "allocation": [
+      {
+       "category": "rent",
+       "lineKey": "preTax:0",
+       "amount": 300
+      },
+      {
+       "category": "buildingCharge",
+       "lineKey": "building:0",
+       "amount": 4
+      }
+     ]
+    }
+   ],
+   "window": [
+    [
+     "preTax:0",
+     0
+    ],
+    [
+     "building:0",
+     0
+    ]
+   ],
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 72,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 72,
+     "grandTotal": 376,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "twinRow": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   }
+  },
+  {
+   "name": "the same after 376 paid in full",
+   "saved": [
+    {
+     "amount": 376,
+     "allocation": [
+      {
+       "category": "rent",
+       "lineKey": "preTax:0",
+       "amount": 300
+      },
+      {
+       "category": "buildingCharge",
+       "lineKey": "building:0",
+       "amount": 4
+      },
+      {
+       "category": "vat",
+       "lineKey": "vat",
+       "amount": 72
+      }
+     ]
+    }
+   ],
+   "window": [
+    [
+     "preTax:0",
+     0
+    ],
+    [
+     "building:0",
+     0
+    ]
+   ],
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [
+     {
+      "origin": "contract",
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1 T.V.A. (24%)",
+      "amount": 72,
+      "rate": 0.24
+     }
+    ],
+    "payments": [],
+    "total": {
+     "balance": 0,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 72,
+     "grandTotal": 376,
+     "payment": 0
+    }
+   },
+   "row": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   },
+   "twinRow": {
+    "balance": 0,
+    "totalToPay": 376,
+    "vatAmount": 72,
+    "extracharge": 0,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 4,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "discounts": [],
+    "debts": [],
+    "payments": []
+   }
+  }
+ ],
+ "expressCases": [
+  {
+   "name": "the reviewer's third case: a debt of 100 beside 300 + 20 − 350 (70 due)",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 70,
+    "totalWithoutBalanceAmount": -30,
+    "balance": 100,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 70
+   }
+  },
+  {
+   "name": "the same after a part payment of 30",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 30,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 30
+    }
+   },
+   "row": {
+    "totalToPay": 70,
+    "totalWithoutBalanceAmount": -30,
+    "balance": 100,
+    "payment": 30,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 40
+   }
+  },
+  {
+   "name": "the same paid in full: nothing offered",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 70,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 70
+    }
+   },
+   "row": {
+    "totalToPay": 70,
+    "totalWithoutBalanceAmount": -30,
+    "balance": 100,
+    "payment": 70,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "a credit line the expense line absorbs, beside a debt",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 404,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 404,
+    "totalWithoutBalanceAmount": 304,
+    "balance": 100,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 304,
+    "previousOwed": 100
+   }
+  },
+  {
+   "name": "the same after a part payment of 150",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 150,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 404,
+     "payment": 150
+    }
+   },
+   "row": {
+    "totalToPay": 404,
+    "totalWithoutBalanceAmount": 304,
+    "balance": 100,
+    "payment": 150,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -16,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 254,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "an excess within the rent, beside a debt",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 370,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 370,
+    "totalWithoutBalanceAmount": 270,
+    "balance": 100,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -50,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 270,
+    "previousOwed": 100
+   }
+  },
+  {
+   "name": "an excess beside a carried credit: not offered",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": -50,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": -80,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": -80,
+    "totalWithoutBalanceAmount": -30,
+    "balance": -50,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "an excess larger than own lines and debt together: not offered",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -500,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": -80,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": -80,
+    "totalWithoutBalanceAmount": -180,
+    "balance": 100,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -500,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "no credit line, a debt and a part payment: as on the main branch",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 30,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 420,
+     "payment": 30
+    }
+   },
+   "row": {
+    "totalToPay": 420,
+    "totalWithoutBalanceAmount": 320,
+    "balance": 100,
+    "payment": 30,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 320,
+    "previousOwed": 70
+   }
+  },
+  {
+   "name": "a negative REPAIR line is no credit: as on the main branch",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 10
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": -40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100,
+     "preTaxAmount": 10,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 70,
+    "totalWithoutBalanceAmount": -30,
+    "balance": 100,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Επισκευή στέγης",
+      "amount": -40,
+      "type": "repair",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1"
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 100
+   }
+  },
+  {
+   "name": "the reviewer's sub-cent case: rent 0,19 + expense 0,20 − credit 0,10 + a carry of 0,015 (0,31 billed)",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0.19
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0.2,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.1,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 0.015,
+     "preTaxAmount": 0.19,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 0.31,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 0.31,
+    "totalWithoutBalanceAmount": 0.295,
+    "balance": 0.015,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0.2,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.1,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0.3,
+    "previousOwed": 0.01
+   }
+  },
+  {
+   "name": "the same with 0,01 already paid",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 0.19
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0.2,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.1,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 0.01,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 0.015,
+     "preTaxAmount": 0.19,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 0.31,
+     "payment": 0.01
+    }
+   },
+   "row": {
+    "totalToPay": 0.31,
+    "totalWithoutBalanceAmount": 0.295,
+    "balance": 0.015,
+    "payment": 0.01,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 0.2,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -0.1,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0.3,
+    "previousOwed": 0
+   }
+  },
+  {
+   "name": "a carry of 2,005 beside an excess (10 + 5 − 8,505), 1,50 already paid",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 10
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 5,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -8.505,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [
+     {
+      "amount": 1.5,
+      "date": "15/12/2026",
+      "type": "cash",
+      "reference": "",
+      "allocation": []
+     }
+    ],
+    "total": {
+     "balance": 2.005,
+     "preTaxAmount": 10,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 8.5,
+     "payment": 1.5
+    }
+   },
+   "row": {
+    "totalToPay": 8.5,
+    "totalWithoutBalanceAmount": 6.495,
+    "balance": 2.005,
+    "payment": 1.5,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 5,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -8.505,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 6.5,
+    "previousOwed": 0.5
+   }
+  },
+  {
+   "name": "a carry of 100,004 beside an excess larger than the own lines (300 + 20 − 350,005)",
+   "stored": {
+    "term": 2026120100,
+    "month": 12,
+    "year": 2026,
+    "preTaxAmounts": [
+     {
+      "description": "ΔΟΚΙΜΗ ΑΛΦΑ Δ1",
+      "amount": 300
+     }
+    ],
+    "charges": [],
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350.005,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ],
+    "debts": [],
+    "discounts": [],
+    "vats": [],
+    "payments": [],
+    "total": {
+     "balance": 100.004,
+     "preTaxAmount": 300,
+     "charges": 0,
+     "discount": 0,
+     "vat": 0,
+     "grandTotal": 70,
+     "payment": 0
+    }
+   },
+   "row": {
+    "totalToPay": 70,
+    "totalWithoutBalanceAmount": -30.004000000000005,
+    "balance": 100.004,
+    "payment": 0,
+    "buildingCharges": [
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": 20,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true
+     },
+     {
+      "description": "Κοινόχρηστο Ρεύμα",
+      "amount": -350.005,
+      "type": "electricity_common",
+      "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+      "propertyId": "p1",
+      "expenseId": "power",
+      "fromRow": true,
+      "forTerm": 2026110100
+     }
+    ]
+   },
+   "express": {
+    "monthlyOwed": 0,
+    "previousOwed": 70
+   }
+  }
+ ]
+}

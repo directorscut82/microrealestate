@@ -572,6 +572,19 @@ describe('a month whose lines are not its whole bill is listed as it always was'
       expect(whole({ totalToPay: '250', balance: '-150' })).toBe(true);
     });
 
+    // Until L1B-OWED this month was «not whole»: the window did not list the line.
+    // A negative expense line is a credit now, taken off the other lines
+    // (creditLineOwed.test.js holds the rule).
+    it('a line with a negative amount is taken off the other lines', () => {
+      const o = {
+        buildingCharges: [
+          { description: 'Credit note', amount: -10, type: 'cleaning' }
+        ]
+      };
+      expect(whole(o)).toBe(true);
+      expect(amounts(computeOwedLines(rent(o)))).toEqual([['preTax:0', 390]]);
+    });
+
     it.each([
       ['a total that is a cent more than the lines', { totalToPay: 400.01 }],
       ['a total that is 12 more than the lines', { totalToPay: 412 }],
@@ -603,10 +616,10 @@ describe('a month whose lines are not its whole bill is listed as it always was'
         { discounts: undefined, totalToPay: 300 }
       ],
       [
-        'a line with a negative amount, which the window does not list',
+        'a REPAIR line with a negative amount, which is no credit (L1B-OWED)',
         {
           buildingCharges: [
-            { description: 'Credit note', amount: -10, type: 'cleaning' }
+            { description: 'Credit note', amount: -10, type: 'repair' }
           ]
         }
       ],

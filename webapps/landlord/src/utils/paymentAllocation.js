@@ -205,7 +205,50 @@ function _ownLines(rent) {
     });
   }
 
-  return lines;
+  // A NEGATIVE building line (a credit: a building's bill fell after the month it
+  // is for had closed) is no line to pay. Their sum comes off the month's positive
+  // expense lines in stored order, as on the server (rentmanager.ts
+  // `_computeOwedLines`: keep the two in step, creditLine.cases.json). A repair line
+  // is never a credit. What the expense lines cannot absorb (the excess) is read as
+  // a credit carried in is read here: off the other own lines in the order a payment
+  // fills them, then (computeOwedLines) off what the month carries in — but only when
+  // the month's lines hold its whole bill, the condition under which a carried credit
+  // is taken off them (listsWholeBill); on any other month (one that bills VAT, above
+  // all) the excess is taken off nothing. A line brought to 0 is not listed. `excess`
+  // is what is left after the own lines.
+  const lineCredit = _negativeExpenseSum(buildingCharges);
+  if (lineCredit <= 0.005) return { lines, excess: 0 };
+  let excess = _takeOff(
+    lines.filter((l) => l.category === 'buildingCharge'),
+    lineCredit
+  );
+  if (!_holdsWholeBill(rent, lines, excess)) excess = 0;
+  excess = _takeOff(
+    lines.filter((l) => l.category !== 'buildingCharge'),
+    excess
+  );
+  return { lines: lines.filter((l) => l.amount > 0.005), excess };
+}
+
+// Takes `credit` off `lines` in their order; returns what is left of it.
+function _takeOff(lines, credit) {
+  let left = credit;
+  for (const line of lines) {
+    if (left <= 0.005) break;
+    const used = _round(Math.min(left, line.amount));
+    line.amount = _round(line.amount - used);
+    left = _round(left - used);
+  }
+  return left;
+}
+
+// The credit a month's negative expense lines hold (a positive figure; repairs never).
+function _negativeExpenseSum(buildingCharges) {
+  return buildingCharges.reduce((sum, c) => {
+    if (c?.type === 'repair') return sum;
+    const amount = _round(Number(c?.amount) || 0);
+    return amount < -0.005 ? _round(sum - amount) : sum;
+  }, 0);
 }
 
 /**
@@ -225,18 +268,27 @@ function _ownLines(rent) {
  * A row without a usable total is not «whole» either.
  */
 export function listsWholeBill(rent) {
-  if (!rent || billsVat(rent)) return false;
+  if (!rent) return false;
+  const own = _ownLines(rent);
+  return _holdsWholeBill(rent, own.lines, own.excess);
+}
+
+// listsWholeBill's identity for `lines` and what is left of a credit line beside them
+// (`excess`: taking it off the lines changes both sides alike, so the answer is the
+// same before and after it is taken off).
+function _holdsWholeBill(rent, lines, excess) {
+  if (billsVat(rent)) return false;
   const total = _figure(rent.totalToPay);
   const carriedIn =
     rent.balance === null || rent.balance === undefined
       ? 0
       : _figure(rent.balance);
   if (total === null || carriedIn === null) return false;
-  const listed = _ownLines(rent).reduce((sum, l) => sum + l.amount, 0);
+  const listed = lines.reduce((sum, l) => sum + l.amount, 0);
   const discounts = (
     Array.isArray(rent.discounts) ? rent.discounts : []
   ).reduce((sum, d) => sum + (Number(d?.amount) || 0), 0);
-  return Math.abs(listed - discounts - (total - carriedIn)) < 0.005;
+  return Math.abs(listed - excess - discounts - (total - carriedIn)) < 0.005;
 }
 
 /**
@@ -257,17 +309,24 @@ export function computeOwedLines(rent) {
   // category itself. Storing an empty description keeps the upstream
   // contract simple: description is the user-facing per-line text only
   // when the underlying source array entry has one.
+  const own = _ownLines(rent);
   const balance = Math.max(0, Number(rent?.balance) || 0);
-  if (balance > 0.005) {
+  // what a credit line leaves after the month's own lines comes off what it carries in;
+  // without one the cut-off is on the raw figure, then rounding, as it always was
+  const previous =
+    own.excess > 0.005
+      ? _round(balance - Math.min(own.excess, balance))
+      : balance;
+  if (previous > 0.005) {
     lines.push({
       category: 'previousBalance',
       lineKey: 'previousBalance',
       description: '',
-      amount: _round(balance)
+      amount: _round(previous)
     });
   }
 
-  lines.push(..._ownLines(rent));
+  lines.push(...own.lines);
 
   // A credit carried in from an earlier, overpaid month has already paid for
   // part of this month. Take it off the lines in the order a payment fills
