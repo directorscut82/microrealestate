@@ -406,7 +406,9 @@ function RentRow({ rent, isSelected, onSelect, onEdit, onHistory }) {
                     />
                   </div>
                 </TooltipTrigger>
-                <TooltipContent className="bg-popover/80 backdrop-blur-md border-border/50 shadow-lg p-3">
+                {/* never wider than the screen: a long name is cut («…») before the
+                    month it is for or an amount is pushed off it (L1B-LABEL R2) */}
+                <TooltipContent className="bg-popover/80 backdrop-blur-md border-border/50 shadow-lg p-3 max-w-[var(--radix-tooltip-content-available-width)]">
                   <MonthlyBreakdown rentAmounts={rentAmounts} />
                 </TooltipContent>
               </SCNTooltip>

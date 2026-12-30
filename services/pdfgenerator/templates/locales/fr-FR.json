@@ -14,6 +14,7 @@
   "Total before VAT": "Sous total HT",
   "Previous balance": "Solde antérieur",
   "for {{month}}": "pour {{month}}",
+  "refund for {{month}}": "remboursement pour {{month}}",
   "Total with VAT": "Total TTC",
   "PAYMENT METHODS": "MODALITES DE PAIEMENT",
   "By bank transfer": "Par virement bancaire",

@@ -1305,6 +1305,7 @@
   "Charge tenants this month": "Cobrar a los inquilinos este mes",
   "Charge tenants for {{month}}": "Cobrar a los inquilinos por {{month}}",
   "for {{month}}": "para {{month}}",
+  "refund for {{month}}": "reembolso para {{month}}",
   "charged on the rent of {{month}}": "cobrado en el arriendo de {{month}}",
   "not charged, the lease has ended": "no cobrado, el contrato terminó",
   "not charged": "no cobrado",

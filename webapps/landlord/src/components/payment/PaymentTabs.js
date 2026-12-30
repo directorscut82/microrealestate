@@ -32,10 +32,15 @@ import ConfirmDialog from '../ConfirmDialog';
 import { cn } from '../../utils';
 import moment from 'moment';
 import { payRent, QueryKeys } from '../../utils/restcalls';
-import { buildingLineOf, owedLinesOf } from '../../utils/paymentAllocation';
+import {
+  buildingLineKey,
+  buildingLineOf,
+  owedLinesOf
+} from '../../utils/paymentAllocation';
 import {
   BUILDING_TYPE_LABEL_KEY,
-  forMonthSuffix
+  forMonthSuffix,
+  isCreditLine
 } from '../../utils/lineLabels';
 import AllocationBlock from './AllocationBlock';
 import SavedPaymentEditForm from './SavedPaymentEditForm';
@@ -254,9 +259,10 @@ function _resolveLineSource(allocationEntry, rent, owedLines) {
       // The line these old attributions (a category, no line) are shown as is the
       // first building line of the month. When that is a share carried in from an
       // earlier month — the month has no building line of its own — it says which
-      // month it is for, like everywhere else.
+      // month it is for, like everywhere else. A credit line is no line a payment
+      // pays (it is netted off the others): it never names one (L1B-LABEL R3).
       if (category === 'buildingCharge') {
-        const entry = (rent.buildingCharges || [])[0];
+        const entry = (rent.buildingCharges || []).find((b) => !isCreditLine(b));
         return {
           description: String(entry?.description || ''),
           typeLabel: entry?.type ? String(entry.type) : '',
@@ -267,7 +273,8 @@ function _resolveLineSource(allocationEntry, rent, owedLines) {
       if (category === 'repair') {
         const list = rent.buildingCharges || [];
         const entry =
-          list.find((b) => String(b?.type || '') === 'repair') || list[0];
+          list.find((b) => String(b?.type || '') === 'repair') ||
+          list.find((b) => !isCreditLine(b));
         return {
           description: String(entry?.description || ''),
           typeLabel: entry?.type ? String(entry.type) : '',
@@ -304,7 +311,13 @@ function _resolveLineSource(allocationEntry, rent, owedLines) {
     // A position never names a carried line, and a line that has gone gives an
     // empty paren, as before.
     if (/^building:/.test(lineKey)) {
-      const entry = buildingLineOf(rent, lineKey);
+      // …nor when a credit line shares the key of the line that was paid
+      const named = buildingLineOf(rent, lineKey);
+      const entry = isCreditLine(named)
+        ? (rent.buildingCharges || []).find(
+            (b, i) => buildingLineKey(b, i) === lineKey && !isCreditLine(b)
+          ) || named
+        : named;
       return {
         description: String(entry?.description || ''),
         typeLabel: entry?.type ? String(entry.type) : '',
@@ -359,7 +372,8 @@ export function _allocationBullet(entry, t, rent, owedLines, lang) {
     if (buildingName && description) paren = ` (${buildingName} - ${description})`;
     else if (buildingName) paren = ` (${buildingName})`;
     else if (description) paren = ` (${description})`;
-    // a share carried in from an earlier month says which month it is for
+    // a share carried in from an earlier month says which month it is for (its
+    // amount is not handed on: what was paid is never named a refund)
     paren += forMonthSuffix(t, { forTerm }, lang);
     return { lead, paren };
   }

@@ -1450,6 +1450,7 @@
   "Charge tenants this month": "Charge tenants this month",
   "Charge tenants for {{month}}": "Charge tenants for {{month}}",
   "for {{month}}": "for {{month}}",
+  "refund for {{month}}": "refund for {{month}}",
   "charged on the rent of {{month}}": "charged on the rent of {{month}}",
   "not charged, the lease has ended": "not charged, the lease has ended",
   "not charged": "not charged",

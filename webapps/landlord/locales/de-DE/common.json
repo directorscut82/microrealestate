@@ -1305,6 +1305,7 @@
   "Charge tenants this month": "Mieter diesen Monat belasten",
   "Charge tenants for {{month}}": "Mieter für {{month}} belasten",
   "for {{month}}": "für {{month}}",
+  "refund for {{month}}": "Erstattung für {{month}}",
   "charged on the rent of {{month}}": "in der Miete für {{month}} berechnet",
   "not charged, the lease has ended": "nicht berechnet, der Mietvertrag ist beendet",
   "not charged": "nicht berechnet",

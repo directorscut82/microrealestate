@@ -1,0 +1,771 @@
+{
+ "note": "L1B-LABEL: how each printer names a building line carried onto a rent from another month (`forTerm`). `expect`: \"for\" = «… · για <μήνα>», \"refund\" = «… · επιστροφή για <μήνα>» (the amount below −0,005 after rounding, never a repair; the amount printed with the minus sign U+2212), \"none\" = the name alone. A `forTerm` names a month only when it is an integer that parses STRICTLY as YYYYMMDDHH; `month` is that month, in each language, as every printer prints it, and `sms` as the SMS prints it. `words` are the two keys of every locale file of the three packages. Read by services/api/src/__tests__/refundLineLabel.test.js (the PDF, the e-mail, the SMS) and webapps/landlord/src/__tests__/refundLineLabel.test.jsx (the app). Amounts are synthetic.",
+ "term": 2026120100,
+ "words": {
+  "el": {
+   "for": "για {{month}}",
+   "refund": "επιστροφή για {{month}}"
+  },
+  "en": {
+   "for": "for {{month}}",
+   "refund": "refund for {{month}}"
+  },
+  "fr-FR": {
+   "for": "pour {{month}}",
+   "refund": "remboursement pour {{month}}"
+  },
+  "de-DE": {
+   "for": "für {{month}}",
+   "refund": "Erstattung für {{month}}"
+  },
+  "es-CO": {
+   "for": "para {{month}}",
+   "refund": "reembolso para {{month}}"
+  },
+  "pt-BR": {
+   "for": "para {{month}}",
+   "refund": "reembolso para {{month}}"
+  }
+ },
+ "cases": [
+  {
+   "name": "a positive carried line",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a negative carried line",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026110100
+   },
+   "expect": "refund",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line of −0,004 (rounds to 0)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -0.004,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line of −0,005 (rounds to 0)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -0.005,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line of −0,006 (rounds to −0,01)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -0.006,
+    "forTerm": 2026110100
+   },
+   "expect": "refund",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line of 0",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 0,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a negative carried REPAIR line",
+   "line": {
+    "description": "ΔΟΚΙΜΗ ΕΠΙΣΚΕΥΗ",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "repair",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a negative line with no forTerm",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line with no forTerm",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 20
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative carried line, its amount as text",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": "-16",
+    "forTerm": 2026110100
+   },
+   "expect": "refund",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a positive carried line, its amount as text",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": "30",
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line whose amount is a word",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": "abc",
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line whose amount is null",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": null,
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a carried line with no amount",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "forTerm": 2026110100
+   },
+   "expect": "for",
+   "sms": "11/2026",
+   "month": {
+    "el": "Νοέμβριο 2026",
+    "en": "November 2026",
+    "fr-FR": "novembre 2026",
+    "de-DE": "November 2026",
+    "es-CO": "noviembre 2026",
+    "pt-BR": "novembro 2026"
+   }
+  },
+  {
+   "name": "a negative line whose forTerm is text",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": "2026110100"
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 0",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 0
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is a float",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026110100.5
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is no month",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026130100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative carried line of another year",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2025110100
+   },
+   "expect": "refund",
+   "sms": "11/2025",
+   "month": {
+    "el": "Νοέμβριο 2025",
+    "en": "November 2025",
+    "fr-FR": "novembre 2025",
+    "de-DE": "November 2025",
+    "es-CO": "noviembre 2025",
+    "pt-BR": "novembro 2025"
+   }
+  },
+  {
+   "name": "a positive line whose forTerm is 202611 (a month only)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 202611
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 202611 (a month only)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 202611
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is 2026113100 (31 November)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2026113100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 2026113100 (31 November)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026113100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is 2026113024 (hour 24 of 30 November: 1 December)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2026113024
+   },
+   "expect": "for",
+   "sms": "12/2026",
+   "month": {
+    "el": "Δεκέμβριο 2026",
+    "en": "December 2026",
+    "fr-FR": "décembre 2026",
+    "de-DE": "Dezember 2026",
+    "es-CO": "diciembre 2026",
+    "pt-BR": "dezembro 2026"
+   }
+  },
+  {
+   "name": "a negative line whose forTerm is 2026113024 (hour 24 of 30 November: 1 December)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026113024
+   },
+   "expect": "refund",
+   "sms": "12/2026",
+   "month": {
+    "el": "Δεκέμβριο 2026",
+    "en": "December 2026",
+    "fr-FR": "décembre 2026",
+    "de-DE": "Dezember 2026",
+    "es-CO": "diciembre 2026",
+    "pt-BR": "dezembro 2026"
+   }
+  },
+  {
+   "name": "a positive line whose forTerm is 2026130100 (month 13)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2026130100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 2026130100 (month 13)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026130100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is 2026110100.5",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2026110100.5
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 2026110100.5",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2026110100.5
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is \"2026110100\" (text)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": "2026110100"
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is \"2026110100\" (text)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": "2026110100"
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is −2026110100",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": -2026110100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is −2026110100",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": -2026110100
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is 0",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 0
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a negative line whose forTerm is 0",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 0
+   },
+   "expect": "none",
+   "month": null
+  },
+  {
+   "name": "a positive line whose forTerm is 1999110100 (1999)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 1999110100
+   },
+   "expect": "for",
+   "sms": "11/1999",
+   "month": {
+    "el": "Νοέμβριο 1999",
+    "en": "November 1999",
+    "fr-FR": "novembre 1999",
+    "de-DE": "November 1999",
+    "es-CO": "noviembre 1999",
+    "pt-BR": "novembro 1999"
+   }
+  },
+  {
+   "name": "a negative line whose forTerm is 1999110100 (1999)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 1999110100
+   },
+   "expect": "refund",
+   "sms": "11/1999",
+   "month": {
+    "el": "Νοέμβριο 1999",
+    "en": "November 1999",
+    "fr-FR": "novembre 1999",
+    "de-DE": "November 1999",
+    "es-CO": "noviembre 1999",
+    "pt-BR": "novembro 1999"
+   }
+  },
+  {
+   "name": "a positive line whose forTerm is 2101110100 (2101)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 2101110100
+   },
+   "expect": "for",
+   "sms": "11/2101",
+   "month": {
+    "el": "Νοέμβριο 2101",
+    "en": "November 2101",
+    "fr-FR": "novembre 2101",
+    "de-DE": "November 2101",
+    "es-CO": "noviembre 2101",
+    "pt-BR": "novembro 2101"
+   }
+  },
+  {
+   "name": "a negative line whose forTerm is 2101110100 (2101)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 2101110100
+   },
+   "expect": "refund",
+   "sms": "11/2101",
+   "month": {
+    "el": "Νοέμβριο 2101",
+    "en": "November 2101",
+    "fr-FR": "novembre 2101",
+    "de-DE": "November 2101",
+    "es-CO": "noviembre 2101",
+    "pt-BR": "novembro 2101"
+   }
+  },
+  {
+   "name": "a positive line whose forTerm is 1994123100 (a day Pacific/Kiritimati skipped: its local month is January)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": 30,
+    "forTerm": 1994123100
+   },
+   "expect": "for",
+   "sms": "12/1994",
+   "month": {
+    "el": "Δεκέμβριο 1994",
+    "en": "December 1994",
+    "fr-FR": "décembre 1994",
+    "de-DE": "Dezember 1994",
+    "es-CO": "diciembre 1994",
+    "pt-BR": "dezembro 1994"
+   }
+  },
+  {
+   "name": "a negative line whose forTerm is 1994123100 (a day Pacific/Kiritimati skipped: its local month is January)",
+   "line": {
+    "description": "Κοινόχρηστο Ρεύμα",
+    "buildingName": "ΟΔΟΣ ΑΛΦΑ 1",
+    "type": "electricity_common",
+    "propertyId": "p1",
+    "expenseId": "power",
+    "amount": -16,
+    "forTerm": 1994123100
+   },
+   "expect": "refund",
+   "sms": "12/1994",
+   "month": {
+    "el": "Δεκέμβριο 1994",
+    "en": "December 1994",
+    "fr-FR": "décembre 1994",
+    "de-DE": "Dezember 1994",
+    "es-CO": "diciembre 1994",
+    "pt-BR": "dezembro 1994"
+   }
+  }
+ ]
+}

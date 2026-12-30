@@ -1305,6 +1305,7 @@
   "Charge tenants this month": "Facturer les locataires ce mois-ci",
   "Charge tenants for {{month}}": "Facturer les locataires pour {{month}}",
   "for {{month}}": "pour {{month}}",
+  "refund for {{month}}": "remboursement pour {{month}}",
   "charged on the rent of {{month}}": "facturé sur le loyer de {{month}}",
   "not charged, the lease has ended": "non facturé, le bail est terminé",
   "not charged": "non facturé",

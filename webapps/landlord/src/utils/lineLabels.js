@@ -21,7 +21,8 @@
 // A building line billed on a LATER month than the one it is for (`forTerm`)
 // says which month it is for: «… · για Οκτώβριο 2026» (forMonthSuffix).
 
-import { termMonthYearAccusative } from './greekMonths';
+import moment from 'moment';
+import { monthYearAccusative } from './greekMonths';
 
 // SINGLE source of truth for the building-expense type → label. These MUST be
 // the SAME label keys the expense table (ExpenseList.js EXPENSE_TYPES) and the
@@ -73,10 +74,32 @@ export function chargeLineLabel(t, charge) {
 // The words of the suffix are joined by no-break spaces: where a label wraps, it
 // wraps BEFORE «· για Οκτώβριο 2026», never in the middle of it (a «2026» left alone
 // on a second line of the building page read as a figure).
+// A building line below 0 that is not a repair is a credit (its month's bill fell after
+// the month had closed): below −0,005 after rounding, as the server reads a credit line
+// (rentmanager.ts _negativeExpenseSum). It is named a refund (forMonthSuffix) and no
+// payment is ever named after it (PaymentTabs.js _resolveLineSource).
+export function isCreditLine(charge) {
+  if (!charge || charge.type === 'repair') return false;
+  return Math.round((Number(charge.amount) || 0) * 100) / 100 < -0.005;
+}
+
 export function forMonthSuffix(t, charge, lang) {
   if (!Number.isInteger(charge?.forTerm)) return '';
-  const month = termMonthYearAccusative(charge.forTerm, lang);
+  // a month only when the term parses STRICTLY as YYYYMMDDHH, as the PDF, the e-mail and
+  // the SMS read it (202611 or 2026113100 is none; 2026113024 is 1 December)
+  const month = monthYearAccusative(
+    moment.utc(String(charge.forTerm), 'YYYYMMDDHH', true),
+    lang
+  );
   if (!month) return '';
+  // A credit carried from another month: « · επιστροφή για Νοέμβριο 2026». The PDF, the
+  // e-mail and the SMS name it alike: refundLine.cases.json. Its first word may wrap
+  // apart from «για Νοέμβριο 2026» (held together as above): the whole phrase in one
+  // piece was wider than a phone's column and pushed the amount out.
+  if (isCreditLine(charge)) {
+    const refund = t('refund for {{month}}', { month }).replace(/ /g, '\u00a0');
+    return ` ·\u00a0${refund.replace('\u00a0', ' ')}`;
+  }
   const phrase = t('for {{month}}', { month }).replace(/ /g, '\u00a0');
   return ` ·\u00a0${phrase}`;
 }

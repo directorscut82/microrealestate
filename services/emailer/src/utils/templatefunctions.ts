@@ -42,8 +42,10 @@ export default function ({ locale, currency }: { locale: string; currency: strin
     // «<month> <year>» for the slot after «for»/«για»: a building-charge line billed on
     // a later month says which month it is FOR («… · για Οκτώβριο 2026»). '' when the
     // term is not a month, so a caller never prints today's month by accident.
+    // Read in UTC, as the app (lineLabels.js) and the SMS (smstext.ts) read it: on the
+    // local clock a zone that skipped a day named another month (L1B-LABEL R5).
     formatTermFor: (termTxt: string | number): string => {
-      const term = moment(String(termTxt), 'YYYYMMDDHH', true);
+      const term = moment.utc(String(termTxt), 'YYYYMMDDHH', true);
       if (!term.isValid()) {
         return '';
       }
@@ -52,6 +54,22 @@ export default function ({ locale, currency }: { locale: string; currency: strin
       }
       return term.format('MMMM YYYY');
     },
+    // A building line carried from another month (`forTerm`) whose amount is below 0 is a
+    // credit (that month's bill fell after the month had closed): it is named
+    // «… · επιστροφή για Νοέμβριο 2026» and its amount carries the minus sign the app
+    // prints («−16,00 €»). Never a repair; below −0,005 after rounding, as the server reads
+    // a credit line (rentmanager.ts _negativeExpenseSum). The same rule as the landlord app
+    // (lineLabels.js forMonthSuffix), the PDF and the SMS (smstext.ts): refundLine.cases.json.
+    isRefundLine: (
+      line:
+        | { forTerm?: unknown; amount?: unknown; type?: unknown }
+        | null
+        | undefined
+    ): boolean =>
+      Number.isInteger(line?.forTerm) &&
+      moment.utc(String(line?.forTerm), 'YYYYMMDDHH', true).isValid() &&
+      line?.type !== 'repair' &&
+      Math.round((Number(line?.amount) || 0) * 100) / 100 < -0.005,
     formatNumber: (value: number, style = 'decimal', minimumFractionDigits = 2) => {
       if (['currency', 'decimal'].includes(style)) {
         return Intl.NumberFormat(locale, {

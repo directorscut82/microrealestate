@@ -9,8 +9,9 @@ const _fmt = (n: number) =>
     maximumFractionDigits: 2
   }) + '€';
 
+// (an amount stored as text is read as the number it is: added as text it printed «030€»)
 const _sum = (lines: AnyRecord[]) =>
-  lines.reduce((s: number, c: AnyRecord) => s + (c.amount || 0), 0);
+  lines.reduce((s: number, c: AnyRecord) => s + (Number(c.amount) || 0), 0);
 
 /**
  * The month a building-charge line is FOR, as `MM/YYYY`, when the line is a share
@@ -87,7 +88,17 @@ export function rentSmsAmounts(
     .forEach(([month, { lines }]) => {
       const sum = _sum(lines);
       if (!sum) return;
-      parts.push(`Κοινόχρ ${month}: ${_fmt(sum)}`);
+      // a month whose carried lines are a credit, below −0,005 after rounding (the
+      // bill of that month fell after it had closed): «Κοινόχρ επιστροφή 11/2026: −16€»,
+      // the minus sign the app prints. The app, the PDF and the e-mail name each such
+      // line «· επιστροφή για …»: refundLine.cases.json. Repairs are never in `carried`.
+      if (Math.round(sum * 100) / 100 < -0.005) {
+        parts.push(
+          `Κοινόχρ επιστροφή ${month}: ${_fmt(sum).replace(/^-/, '\u2212')}`
+        );
+      } else {
+        parts.push(`Κοινόχρ ${month}: ${_fmt(sum)}`);
+      }
       dated = true;
     });
   if (repairSum) parts.push(`Επισκευή: ${_fmt(repairSum)}`);

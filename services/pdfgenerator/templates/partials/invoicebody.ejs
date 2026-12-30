@@ -53,7 +53,17 @@ function buildingLabel(charge) {
   // for the tenant when the bill arrived) says which month it is for:
   // «… · για Οκτώβριο 2026». Same wording as the landlord app (lineLabels.js).
   var forMonth = (charge && Number.isInteger(charge.forTerm)) ? _.formatTermFor(charge.forTerm) : '';
-  return forMonth ? (label + ' · ' + _.t('for {{month}}', { month: forMonth })) : label;
+  if (!forMonth) return label;
+  // …and a credit, «… · επιστροφή για Νοέμβριο 2026» (templatefunctions.ts isRefundLine), held
+  // together as on screen (lineLabels.js): it wraps after «επιστροφή» or not at all — a «2026»
+  // wrapped alone read as a figure
+  if (_.isRefundLine(charge)) return label + ' ·\u00a0' + _.t('refund for {{month}}', { month: forMonth }).replace(/ /g, '\u00a0').replace('\u00a0', ' ');
+  return label + ' · ' + _.t('for {{month}}', { month: forMonth });
+}
+// a building line's amount; a credit carried from another month with the app's minus sign
+function buildingAmount(charge) {
+  var printed = _.formatNumber(charge.amount, 'currency');
+  return _.isRefundLine(charge) ? String(printed).replace(/^-/, '\u2212') : printed;
 }
 function debtLabel(debt) {
   var d = (debt && debt.description ? String(debt.description).trim() : '');
@@ -160,8 +170,8 @@ function formatBasis(basis) {
       <% if (basisText) { %><div class="calc-basis"><%= basisText %></div><% } %>
     </td>
     <td class="txtAlignRight">1</td>
-    <td class="txtAlignRight"><%= _.formatNumber(charge.amount, 'currency') %></td>
-    <td class="txtAlignRight"><%= _.formatNumber(charge.amount, 'currency') %></td>
+    <td class="txtAlignRight"><%= buildingAmount(charge) %></td>
+    <td class="txtAlignRight"><%= buildingAmount(charge) %></td>
   </tr>
 <% }); %>
 

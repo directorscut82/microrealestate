@@ -1470,6 +1470,7 @@
   "Charge tenants this month": "Χρέωση ενοικιαστών αυτόν τον μήνα",
   "Charge tenants for {{month}}": "Χρέωση ενοικιαστών για {{month}}",
   "for {{month}}": "για {{month}}",
+  "refund for {{month}}": "επιστροφή για {{month}}",
   "charged on the rent of {{month}}": "χρεώθηκε στο ενοίκιο {{month}}",
   "not charged, the lease has ended": "δεν χρεώθηκε, η μίσθωση έχει λήξει",
   "not charged": "δεν χρεώθηκε",

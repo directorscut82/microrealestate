@@ -14,6 +14,7 @@
   "Total before VAT": "Gesamtbetrag vor MWST",
   "Previous balance": "Vorheriger Saldo",
   "for {{month}}": "für {{month}}",
+  "refund for {{month}}": "Erstattung für {{month}}",
   "Total with VAT": "Gesamtbetrag mit MWST",
   "PAYMENT METHODS": "ZAHLUNGSARTEN",
   "By bank transfer": "Per Banküberweisung",
