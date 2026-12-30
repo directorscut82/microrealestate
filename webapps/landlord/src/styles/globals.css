@@ -354,8 +354,11 @@
  * AMOUNT-G-2 R12: the card of a bill whose amount is typed (components/buildings/BillReadFields.js).
  * Its box and «€» never break or shrink; when the card has no room for a label, its column and the
  * box side by side, the typed rows' label takes a line of its own above the box. WHETHER is
- * decided here, from the list's own width in rem (it follows the text size) and the language: the
- * container's width does not depend on its content, so the decision moves nothing it is read from.
+ * decided here, from the width in rem (it follows the text size) of the list's container and the
+ * language (CARD-ZOOM: the bell's list `.bill-fields-stacked`, the upload window; no longer the list
+ * itself, whose zero width as a container shrank the window's card around it): that width does not
+ * depend on the content, so the decision moves nothing it is read from. (The CARD-ZOOM rule below
+ * puts every row's label above at a wider list, so these act only inside it.)
  * A measurement of the value column flickered (the label leaving the column moved the column).
  *
  * Each threshold is the widest label such a card can show in that language («Amount», «Previous
@@ -366,9 +369,6 @@
  * there «Ημερομηνία έκδοσης» is. A new or longer label of this card moves these numbers (the
  * landlord test billAmountTyped.test.jsx pins them).
  */
-.typed-amounts {
-  container-type: inline-size;
-}
 @container (width < 15.125rem) {
   .typed-amounts > [data-typed-row]:lang(en) {
     grid-column: 1 / -1;
@@ -424,51 +424,327 @@
 }
 
 /*
- * AMOUNT-G-2 R15: on a card to type in the upload window (BillReadFields `codeAbove`), the payment
- * code sits beside the fields only while the window has room for the code and a list that holds a
- * box and its «€» whole (7.94rem); otherwise it goes above them, the look below 640px. Decided from
- * the window's own width (`.bill-import-window`: the drawer below 768px, the dialog from 768px, as
- * ResponsiveDialog chooses), which no card moves: the drawer sizes its cards to their content, so a
- * card's own width could not say it. Threshold: what the window spends around the card (measured:
- * 4.17rem in the drawer, 8.25rem in the dialog), the code (QR 10rem, barcode 18rem), the gap
- * (1rem), the box with its «€» and 0.25rem, rounded up; at the default size every window from 640px
- * is wider, so nothing moves there. (Under the window's class: the responsive utilities the row
- * carries come later in the built sheet.)
+ * CARD-ZOOM: what was read of a bill (BillReadFields), whole at any text size (a device's large text
+ * is the root font size). Two parts:
+ * - THE CODE ABOVE (no number, any language): in the upload window the row of the payment code and
+ *   the fields wraps (`.bill-read-row`, the fields' basis their own width), so the code goes above the
+ *   fields exactly when they would not fit beside it at their widest row.
+ * - LABELS ABOVE VALUES: CSS cannot ask a grid whether its content fits, so a list narrower than its
+ *   label column, the gap (0.75rem) and its widest value (the period, 10.86rem) sets the properties
+ *   below and each label goes above its value; the period may then wrap at its dash. Per language,
+ *   from the widest label the list can show, measured in Chromium at text-sm (below 435px Greek's
+ *   «Προηγούμενες οφειλές» wraps at 8rem: there «Ημερομηνία έκδοσης» is), less the 0.125rem the list
+ *   may take of the card's 1rem padding, rounded up to an eighth of a rem. In the bell from the
+ *   list's own width (the panel's width does not depend on the card); in the window from the
+ *   window's content box (the drawer sizes a card to its content, so no box inside the card can be a
+ *   container), plus the 4.125rem it spends around the list. A new or longer label moves these
+ *   numbers: billAmountTyped.test.jsx holds each label's text with its width and fails when one
+ *   changes.
+ *
+ * WHICH BROWSER DRAWS WHAT (R17). All of CARD-ZOOM is in the block below, which only a browser with
+ * container queries applies (`@supports (container-type: inline-size)`: Chromium and Edge 105,
+ * Safari 16, Firefox 110 and later). One without them draws TODAY'S card, pixel for pixel: the
+ * elements carry today's utilities, and the classes this block gives them (bill-read-*,
+ * bill-amount-*, bill-file-name, bill-select-wrap) have no rule outside it. One with container
+ * queries but without `round()` (Chromium 105 to 124, Firefox 110 to 117) draws all of it, the
+ * amount box's giving-way padding unrounded (below).
+ * NO RULE HERE DEPENDS ON ITS PLACE IN THE SHEET (R21): the sheet emits the responsive and
+ * `[&>…]` utilities after this block, so wherever an element also carries a utility that sets a
+ * property a rule here sets (truncate, w-40, size-40, shrink-0, px-3.5, flex-1, sm:w-72, the
+ * select's `[&>span]:line-clamp-1` …), the rule's selector is the more specific one: an element
+ * name or a parent class more (billAmountTyped.test.jsx holds each pair; spec 130 checks in the
+ * browser that every declaration here that applies is the one the element shows).
  */
-.bill-import-window {
-  container-type: inline-size;
-}
-@media (width < 768px) {
-  @container (width < 23.5rem) {
-    .bill-import-window .typed-card-qr {
-      flex-direction: column;
-      align-items: stretch;
+@supports (container-type: inline-size) {
+  .bill-import-window {
+    container: billwindow / inline-size;
+  }
+  .bill-fields-stacked {
+    container: billfields / inline-size;
+  }
+  .bill-read-list > dt,
+  .bill-read-list > dd:not(.col-span-2) {
+    grid-column: var(--bill-read-row, auto);
+  }
+  .bill-read-list > dt:not(:first-child) {
+    margin-top: var(--bill-read-gap, 0);
+  }
+  .bill-read-list > .bill-read-period {
+    white-space: var(--bill-read-wrap, nowrap);
+  }
+  /* The supply number is never held on one line: it wraps, anywhere, when it does not fit. R12: under
+     the bell on a narrow screen every value may wrap (the panel's own rule, InboxBell
+     max-[435px]:[&_dd]:whitespace-normal): the period's rule must not take that back. */
+  .bill-read-list > .bill-read-supply {
+    white-space: normal;
+  }
+  @media (width <= 435px) {
+    [data-cy='inboxBillCard'] .bill-read-list > .bill-read-period {
+      white-space: normal;
     }
   }
-  @container (width < 31.5rem) {
-    .bill-import-window .typed-card-barcode {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .bill-import-window .typed-card-barcode > [data-typed-code] {
+  /*
+   * What the window's rule ASSUMES (R6): no card is wider than its window, so the window's width says
+   * the list's. What holds it (R5): no text a user or a file can make long sets a card's width; every
+   * text of the upload window and of the bell's bill card may break anywhere (a file name, an
+   * expense's or a building's name, a reason line), so none is wider than its line; the QR and an
+   * amount box with its «€» give way to their card too (the QR and the amount box below: from 320px
+   * with text up to 200 %; beyond that an amount box's floor wins).
+   */
+  .bill-import-window,
+  [data-cy='inboxBillCard'] {
+    overflow-wrap: anywhere;
+  }
+  /*
+   * The allowance (R1): in the dialog (from 768px, where a card is as wide as the window, never as its
+   * content) the code goes above only when the fields lack MORE than 0.375rem beside it, which the
+   * card's 1rem padding absorbs: at the default size the Greek typed ΕΥΔΑΠ card's list lacks 0.27rem
+   * beside its barcode (its period ends in the padding, nothing cut) and keeps its look. The list keeps
+   * its width (100%); only what it asks of the row is smaller. Not in the drawer, which sizes a card
+   * to its content: there it would narrow every card by as much.
+   */
+  @media (width >= 768px) {
+    .bill-import-window .bill-read-list {
       width: 100%;
+      margin-right: -0.375rem;
     }
   }
-}
-@media (width >= 768px) {
-  @container (width < 27.5rem) {
-    .bill-import-window .typed-card-qr {
-      flex-direction: column;
-      align-items: stretch;
+  @media (width < 435px) {
+    @container billfields (width < 20.125rem) {
+      .bill-read-list:lang(el) {
+        --bill-read-row: 1 / -1;
+        --bill-read-gap: 0.375rem;
+        --bill-read-wrap: normal;
+      }
+    }
+    @container billwindow (width < 24.25rem) {
+      .bill-read-list:lang(el) {
+        --bill-read-row: 1 / -1;
+        --bill-read-gap: 0.375rem;
+        --bill-read-wrap: normal;
+      }
     }
   }
-  @container (width < 35.5rem) {
-    .bill-import-window .typed-card-barcode {
-      flex-direction: column;
-      align-items: stretch;
+  @media (width >= 435px) {
+    @container billfields (width < 21rem) {
+      .bill-read-list:lang(el) {
+        --bill-read-row: 1 / -1;
+        --bill-read-gap: 0.375rem;
+        --bill-read-wrap: normal;
+      }
     }
-    .bill-import-window .typed-card-barcode > [data-typed-code] {
+    @container billwindow (width < 25.125rem) {
+      .bill-read-list:lang(el) {
+        --bill-read-row: 1 / -1;
+        --bill-read-gap: 0.375rem;
+        --bill-read-wrap: normal;
+      }
+    }
+  }
+  @container billfields (width < 19.625rem) {
+    .bill-read-list:lang(de) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 23.75rem) {
+    .bill-read-list:lang(de) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billfields (width < 17.625rem) {
+    .bill-read-list:lang(en) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 21.75rem) {
+    .bill-read-list:lang(en) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billfields (width < 20.375rem) {
+    .bill-read-list:lang(es) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 24.5rem) {
+    .bill-read-list:lang(es) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billfields (width < 20.125rem) {
+    .bill-read-list:lang(fr) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 24.25rem) {
+    .bill-read-list:lang(fr) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billfields (width < 21.5rem) {
+    .bill-read-list:lang(pt) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 25.625rem) {
+    .bill-read-list:lang(pt) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  /* a language with no rule of its own takes the widest of the six */
+  @container billfields (width < 21.5rem) {
+    .bill-read-list:not(:lang(el), :lang(de), :lang(en), :lang(es), :lang(fr), :lang(pt)) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  @container billwindow (width < 25.625rem) {
+    .bill-read-list:not(:lang(el), :lang(de), :lang(en), :lang(es), :lang(fr), :lang(pt)) {
+      --bill-read-row: 1 / -1;
+      --bill-read-gap: 0.375rem;
+      --bill-read-wrap: normal;
+    }
+  }
+  /* the code above: the row wraps; the fields' basis is their own width */
+  @media (width >= 640px) {
+    .bill-read-row {
+      flex-wrap: wrap;
+    }
+    .bill-read-row > .bill-read-fields {
+      flex-basis: auto;
+    }
+    /* the barcode: the row's width, at most 18rem (a fixed 18rem held a narrow window wider than the
+       screen at a large text size, and its picture's own 831px must not size the window); under the
+       row's class, as the sheet puts its responsive utilities (sm:w-72) after these rules */
+    .bill-read-row > .bill-read-barcode {
       width: 100%;
+      max-width: 18rem;
+    }
+  }
+  /* R10: the QR square, 10rem, never wider than its card (a phone at 200 %: a fixed 10rem held the
+     card wider than the screen); its caption and its line with it */
+  img.bill-read-qr {
+    height: auto;
+    max-width: 100%;
+    aspect-ratio: 1 / 1;
+  }
+  div.bill-read-qr-caption {
+    width: auto;
+    max-width: 10rem;
+  }
+  /* R2, R9: a card's file name wraps, anywhere, shown whole, and never sets the card's width (a drawer
+     sizes its card to its content: a 60-character name held it 555px wide on a 390px phone); R5: a
+     building chosen by hand shows its whole name, as «Έξοδο» (BillImportDialog EXPENSE_SELECT) */
+  div.bill-file-name {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    contain: inline-size;
+    overflow-wrap: anywhere;
+  }
+  button.bill-select-wrap {
+    height: auto;
+    min-height: 2.5rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    text-align: left;
+  }
+  /* R21, R24: the unreadable card's «Δημιουργία νέας δαπάνης» may wrap (a button never does: at 200 %
+     it held a phone's drawer 548px wide), its height today's at least, but ONLY in a window narrower
+     than the narrowest one at the default text size: 19.875rem is the upload window's own width on a
+     320px screen at 100 % (its content box, 318px, measured in Chromium: the drawer spends 2px). At
+     that width and above the button is as it was, on one line (at 320px / 100 % the French label runs
+     a pixel or two into the button's padding, unseen; wrapping there made it two lines and 45px). */
+  @container billwindow (width < 19.875rem) {
+    button.bill-create-wrap {
+      height: auto;
+      min-height: 2rem;
+      white-space: normal;
+    }
+  }
+  button.bill-select-wrap > span {
+    overflow: visible;
+    display: block;
+    -webkit-box-orient: horizontal;
+    -webkit-line-clamp: none;
+  }
+  /*
+   * THE AMOUNT BOX (R11, R16, R17), of a typed amount and of a read card: the room for what is typed
+   * (the box's width less its two paddings) is never less than today's, 5.25rem. Today's is the base
+   * (the element's utilities: 7rem, the Input's px-3.5, 0.875rem a side). Here the group (box, gap
+   * 0.375rem, «€» of 1ch) may run 0.75rem past its list, into the card's 1rem padding; past that the
+   * box shrinks, down to 5.375rem, and only its padding gives: the left one first, then the right one,
+   * each down to 0.0625rem, so that the room stays 5.25rem. `--bill-box-left` / `-right` are what
+   * each must be, from the group's width (a padding's % is of its containing block, the group);
+   * `--bill-box-today` is today's 0.875rem where the box has its 7rem (to 0.05px: three of layout's
+   * 1/64px roundings; at 110 % they came to more than 0.02px), and far below zero where it gave way:
+   * as the max() of each padding, it keeps today's padding exactly, at every text size, wherever the
+   * group fits.
+   * In order: today's padding (the utility); the padding that gives way, unrounded (a browser
+   * without `round()`); rounded down to a whole pixel, only where it gives way, so that the figures
+   * are drawn as crisply as at the default size (0.01px over first: a 13.999px of the arithmetic is the
+   * 14px it means). Measured in Chromium (every 2px from 320 to 400px and the grid's widths, text 100
+   * to 200 %): the room is never less than today's and the «€» stays inside its card; beyond 200 % the
+   * floor wins (at 320px / 350 % the box is wider than its row, as the bell already overflows there on
+   * the main branch).
+   */
+  span.bill-amount-group {
+    flex-shrink: 0;
+    width: max-content;
+    max-width: calc(100% + 0.75rem);
+  }
+  span.bill-amount-euro {
+    flex-shrink: 0;
+    width: 1ch;
+    font-variant-numeric: tabular-nums;
+  }
+  input.bill-amount-box {
+    --bill-box-left: calc(100% - 0.375rem - 1ch - 6.125rem);
+    --bill-box-right: calc(100% - 0.375rem - 1ch - 5.3125rem);
+    /* In plain words: the clamp() is 1px where the left padding the box would need is at least
+       0.875rem less 0.05px (the box has its 7rem: the group fits) and 0px where it is shorter
+       (× 100000 turns any shortfall past those 0.05px into the whole step); so this is today's
+       0.875rem where the group fits, and some 100000px below zero where it gives way, which the
+       max() of each padding below never picks. */
+    --bill-box-today: calc(
+      0.875rem - (1px - clamp(0px, (var(--bill-box-left) - 0.875rem + 0.05px) * 100000, 1px)) * 100000
+    );
+    flex-shrink: 1;
+    min-width: 5.375rem;
+    padding-left: max(var(--bill-box-today), clamp(0.0625rem, var(--bill-box-left), 0.875rem));
+    padding-right: max(var(--bill-box-today), clamp(0.0625rem, var(--bill-box-right), 0.875rem));
+  }
+  @supports (padding: round(down, 1px, 1px)) {
+    input.bill-amount-box {
+      padding-left: max(
+        var(--bill-box-today),
+        round(down, clamp(0.0625rem, var(--bill-box-left), 0.875rem) + 0.01px, 1px)
+      );
+      padding-right: max(
+        var(--bill-box-today),
+        round(down, clamp(0.0625rem, var(--bill-box-right), 0.875rem) + 0.01px, 1px)
+      );
     }
   }
 }

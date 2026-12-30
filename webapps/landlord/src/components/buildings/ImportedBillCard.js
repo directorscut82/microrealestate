@@ -44,7 +44,12 @@ export default function ImportedBillCard({ bill, building }) {
       <div className="flex items-start gap-3 border-b border-border bg-muted/20 px-4 py-3">
         <LuReceipt className="mt-0.5 size-5 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium" title={bill.filename}>
+          {/* CARD-ZOOM R9: as the read card's: a long name wraps, anywhere, shown whole, and never
+              sets the card's width */}
+          <div
+            className="bill-file-name truncate text-sm font-medium"
+            title={bill.filename}
+          >
             {bill.filename}
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground">

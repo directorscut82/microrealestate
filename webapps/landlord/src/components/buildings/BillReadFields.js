@@ -101,19 +101,15 @@ export default function BillReadFields({
   // R10 (review of AMOUNT-G-2): a typed box and its «€» are ONE group that neither breaks nor
   // shrinks (its box always shows «1.234,56» whole); when the card has no room for its label and the
   // group side by side (a large text size), the label takes a line of its own above it. R12: WHETHER
-  // is decided by CSS alone (styles/globals.css `.typed-amounts`): a container query on this list's
-  // own width in rem, which neither the label's place nor its column moves (a measurement of the
-  // value column flickered: moving the label moved the column). At the default size nothing moves.
-  // R15 (review of AMOUNT-G-2): on a card to type in the window, its payment code goes above the
-  // fields (the look below 640 px) when the window has no room for the code beside a list that holds
-  // the boxes whole; decided by CSS alone from the window's own width (styles/globals.css
-  // `.bill-import-window`). Every other card keeps the row as it is.
-  const codeAbove =
-    typing && !stacked && parsed.irisCodeBase64
-      ? parsed.paymentCodeKind === 'barcode'
-        ? 'typed-card-barcode'
-        : 'typed-card-qr'
-      : '';
+  // is decided by CSS alone (styles/globals.css `.typed-amounts`): a container query in rem on the
+  // width of the list's container (the bell's list, the window; CARD-ZOOM: no longer the list itself),
+  // which neither the label's place nor its column moves (a measurement of the value column
+  // flickered: moving the label moved the column). At the default size nothing moves.
+  // CARD-ZOOM: at a large text size nothing of what was read is cut (styles/globals.css
+  // `.bill-read-list`). In the window the payment code goes ABOVE the fields whenever they would not
+  // fit beside it: the row wraps, decided by the fields' own width (their widest row in any
+  // language), so no number is needed.
+  // A list narrower than its label column and its widest value puts each label above its value.
   // CARD-Q part 1: the amount the code carries (the api's `paymentCodeCents`), said under it when it is
   // not the amount on the card (utils/paymentCodeAmount.js)
   const codeSays = codeAmountSaid(
@@ -127,12 +123,13 @@ export default function BillReadFields({
     })
   );
   const amountBox = typing ? (
-    // (R10: one group, its box of a fixed width: it never shrinks, the «€» never leaves it)
-    <span className="flex w-max shrink-0 items-center gap-1.5" data-typed-group>
+    // (R10: one group, the «€» never leaves its box; the box today's fixed 7rem, and in a browser with
+    // container queries giving way to its list as styles/globals.css `input.bill-amount-box` says)
+    <span className="bill-amount-group flex w-max shrink-0 items-center gap-1.5" data-typed-group>
       <Input
         type="text"
         inputMode="decimal"
-        className="h-8 w-28 shrink-0 text-sm tabular-nums"
+        className="bill-amount-box h-8 w-28 shrink-0 text-sm tabular-nums"
         value={amountOverride ?? ''}
         onChange={(e) => onAmountChange(e.target.value)}
         required
@@ -141,7 +138,7 @@ export default function BillReadFields({
         aria-label={t('Amount')}
         data-cy="typedAmount"
       />
-      <span className="shrink-0 text-muted-foreground">€</span>
+      <span className="bill-amount-euro shrink-0 text-muted-foreground">€</span>
     </span>
   ) : null;
   return (
@@ -157,11 +154,7 @@ export default function BillReadFields({
     //   full value on hover instead of being cut, and nothing overflows.
     <div
       className={
-        stacked
-          ? 'flex flex-col gap-4'
-          : codeAbove
-            ? `flex flex-col gap-4 sm:flex-row sm:items-start ${codeAbove}`
-            : 'flex flex-col gap-4 sm:flex-row sm:items-start'
+        stacked ? 'flex flex-col gap-4' : 'bill-read-row flex flex-col gap-4 sm:flex-row sm:items-start'
       }
     >
       {/* The scannable payment code, on the left. ΔΕΗ prints an IRIS QR; ΕΥΔΑΠ
@@ -174,8 +167,9 @@ export default function BillReadFields({
       {parsed.irisCodeBase64 ? (
         parsed.paymentCodeKind === 'barcode' ? (
           <div
-            className={stacked ? 'w-full shrink-0' : 'w-full shrink-0 sm:w-72'}
-            {...(codeAbove ? { 'data-typed-code': '' } : {})}
+            // (CARD-ZOOM: the row's width, at most 18rem; a fixed 18rem held a narrow window wider than
+            // the screen at a large text size, and its picture's own 831px must not size the window)
+            className={stacked ? 'w-full shrink-0' : 'bill-read-barcode w-full shrink-0 sm:w-72'}
           >
             <img
               src={`data:image/png;base64,${parsed.irisCodeBase64}`}
@@ -190,18 +184,19 @@ export default function BillReadFields({
         ) : (
           <div
             className={stacked ? 'shrink-0 self-center' : 'shrink-0'}
-            {...(codeAbove ? { 'data-typed-code': '' } : {})}
           >
             <img
               src={`data:image/png;base64,${parsed.irisCodeBase64}`}
               alt={t('IRIS payment QR code')}
-              className="size-40 rounded border border-border bg-white p-2"
+              // CARD-ZOOM R10: square, 10rem, never wider than its card (a phone at 200 %: a fixed
+              // 10rem held the card wider than the screen); its caption and line with it
+              className="bill-read-qr size-40 rounded border border-border bg-white p-2"
             />
-            <div className="mt-1 w-40 text-center text-[0.6875rem] leading-tight text-muted-foreground">
+            <div className="bill-read-qr-caption mt-1 w-40 text-center text-[0.6875rem] leading-tight text-muted-foreground">
               {t('Scan to pay (IRIS)')}
             </div>
             {codeSays !== null ? (
-              <div className="w-40">
+              <div className="bill-read-qr-caption w-40">
                 <CodeAmountLine cents={codeSays} t={t} />
               </div>
             ) : null}
@@ -209,7 +204,13 @@ export default function BillReadFields({
         )
       ) : null}
 
-      <div className="min-w-0 flex-1">
+      <div
+        className={
+          stacked
+            ? 'bill-fields-stacked min-w-0 flex-1'
+            : 'bill-read-fields min-w-0 flex-1'
+        }
+      >
         <div className="mb-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-ink-muted">
           {/* WHERE the values came from. A figure lifted verbatim from a PDF's
               own text layer is trustworthy in a way an OCR'd one is not, and this
@@ -240,8 +241,8 @@ export default function BillReadFields({
         <dl
           className={
             typing
-              ? 'typed-amounts grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
-              : 'grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
+              ? 'bill-read-list typed-amounts grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
+              : 'bill-read-list grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
           }
         >
           <dt className="text-muted-foreground" {...(typing ? { 'data-typed-row': '' } : {})}>
@@ -259,11 +260,11 @@ export default function BillReadFields({
             ) : readOnlyAmount ? (
               <NumberFormat value={parsed.totalAmount} />
             ) : (
-              <span className="flex items-center gap-1.5">
+              <span className="bill-amount-group flex items-center gap-1.5">
                 <Input
                   type="text"
                   inputMode="decimal"
-                  className="h-8 w-28 text-sm tabular-nums"
+                  className="bill-amount-box h-8 w-28 text-sm tabular-nums"
                   value={
                     amountOverride !== undefined
                       ? amountOverride
@@ -277,7 +278,7 @@ export default function BillReadFields({
                   }}
                   aria-label={t('Amount')}
                 />
-                <span className="text-muted-foreground">€</span>
+                <span className="bill-amount-euro text-muted-foreground">€</span>
               </span>
             )}
           </dd>
@@ -288,11 +289,11 @@ export default function BillReadFields({
                 {t('Previous debts')}
               </dt>
               <dd className="min-w-0" data-typed-row>
-                <span className="flex w-max shrink-0 items-center gap-1.5" data-typed-group>
+                <span className="bill-amount-group flex w-max shrink-0 items-center gap-1.5" data-typed-group>
                   <Input
                     type="text"
                     inputMode="decimal"
-                    className="h-8 w-28 shrink-0 text-sm tabular-nums"
+                    className="bill-amount-box h-8 w-28 shrink-0 text-sm tabular-nums"
                     value={typing.priorValue ?? ''}
                     onChange={(e) => typing.onPriorChange(e.target.value)}
                     required
@@ -301,7 +302,7 @@ export default function BillReadFields({
                     aria-label={t('Previous debts')}
                     data-cy="typedPriorBalance"
                   />
-                  <span className="shrink-0 text-muted-foreground">€</span>
+                  <span className="bill-amount-euro shrink-0 text-muted-foreground">€</span>
                 </span>
               </dd>
             </>
@@ -313,13 +314,16 @@ export default function BillReadFields({
           ) : null}
 
           <dt className="text-muted-foreground">{t('Supply number')}</dt>
-          <dd className="min-w-0 whitespace-nowrap font-mono text-xs tabular-nums">
+          {/* CARD-ZOOM: one line, but on a list whose labels sit above their values it may wrap */}
+          <dd className="bill-read-supply min-w-0 whitespace-nowrap font-mono text-xs tabular-nums">
             {/* CARD C5: a part not read shows «—», as «Ποσό» does */}
             {String(parsed.billingId ?? '').trim() ? parsed.billingId : '—'}
           </dd>
 
           <dt className="text-muted-foreground">{t('Period')}</dt>
-          <dd className="min-w-0 whitespace-nowrap tabular-nums">
+          {/* CARD-ZOOM: one line, but on a list whose labels sit above their values it may wrap at its
+              dash (styles/globals.css `.bill-read-period`) */}
+          <dd className="bill-read-period min-w-0 whitespace-nowrap tabular-nums">
             {!parsed.periodStart && !parsed.periodEnd ? (
               '—'
             ) : (

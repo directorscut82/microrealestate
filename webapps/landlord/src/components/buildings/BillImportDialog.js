@@ -498,7 +498,8 @@ function ResultCard({
                 value={assignment?.buildingId || undefined}
                 onValueChange={(val) => onAssignBuilding(keyOf(result), val)}
               >
-                <SelectTrigger>
+                {/* CARD-ZOOM R5: a long building name on as many lines as it needs, as «Έξοδο» */}
+                <SelectTrigger className="bill-select-wrap">
                   <SelectValue placeholder={t('Select a building')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -536,6 +537,9 @@ function ResultCard({
                 <Button
                   variant="outline"
                   size="sm"
+                  // CARD-ZOOM R21: it may wrap (styles/globals.css): one line held a phone's drawer wider
+                  // than the window at a large text size
+                  className="bill-create-wrap"
                   onClick={() =>
                     onCreateExpense(keyOf(result), selectedBuildingForFail)
                   }
@@ -800,7 +804,13 @@ function ResultCard({
       <div className="flex items-start gap-3 border-b border-border bg-muted/20 px-4 py-3">
         <LuReceipt className="mt-0.5 size-5 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium" title={result.filename}>
+          {/* CARD-ZOOM R2: a long name wraps, anywhere, and is shown whole; it never sets the card's
+              width (a drawer sizes its card to its content: a 60-character name held it 555px wide on
+              a 390px phone) */}
+          <div
+            className="bill-file-name truncate text-sm font-medium"
+            title={result.filename}
+          >
             {result.filename}
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground">
@@ -1034,7 +1044,8 @@ function ResultCard({
                 value={buildingId || undefined}
                 onValueChange={(val) => onAssignBuilding(keyOf(result), val)}
               >
-                <SelectTrigger>
+                {/* CARD-ZOOM R5: a long building name on as many lines as it needs, as «Έξοδο» */}
+                <SelectTrigger className="bill-select-wrap">
                   <SelectValue placeholder={t('Select a building')} />
                 </SelectTrigger>
                 <SelectContent>

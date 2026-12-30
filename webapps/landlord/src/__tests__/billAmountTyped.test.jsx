@@ -4,7 +4,7 @@
 import 'moment/locale/el';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react-dom/test-utils';
-import BillImportDialog from '../components/buildings/BillImportDialog';
+import BillImportDialog, { EXPENSE_SELECT } from '../components/buildings/BillImportDialog';
 import { createRoot } from 'react-dom/client';
 import { InboxCard } from '../components/InboxBell';
 import React from 'react';
@@ -549,16 +549,20 @@ describe('the bell: the card of a bill whose amount was not kept is recorded on 
     expect(recordAction()).toBeNull();
   });
 
-  it('R10: each typed box and its «€» are one group that neither breaks nor shrinks', async () => {
+  it('R10: each typed box and its «€» are one group that never breaks (R11: the box gives way only to its list)', async () => {
     await bell(bellItem('eydap'));
     for (const box of [amountBox(), priorBox()]) {
       const row = box.parentElement;
       expect(row.hasAttribute('data-typed-group')).toBe(true);
       expect(row.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex', 'w-max', 'shrink-0']));
       expect(row.className).not.toMatch(/flex-wrap|min-w-0/);
-      expect(box.className.split(/\s+/)).toEqual(expect.arrayContaining(['w-28', 'shrink-0']));
-      expect(box.className).not.toMatch(/min-w-0|(^|\s)shrink(\s|$)/);
-      expect([row.lastElementChild.textContent, row.lastElementChild.className]).toEqual(['€', 'shrink-0 text-muted-foreground']);
+      // (CARD-ZOOM R11: the box is the one that gives way when its group is no wider than its list,
+      // never below «1.234,56»; where the group fits it is the fixed 7rem box it was)
+      // R17: today's utilities, and the class of the stylesheet's rule (applied only by a browser with
+      // container queries)
+      expect(row.className).toBe('bill-amount-group flex w-max shrink-0 items-center gap-1.5');
+      expect(box.className.split(/\s+/)).toEqual(expect.arrayContaining(['bill-amount-box', 'w-28', 'shrink-0']));
+      expect([row.lastElementChild.textContent, row.lastElementChild.className]).toEqual(['€', 'bill-amount-euro shrink-0 text-muted-foreground']);
     }
   });
   // R12 (review of AMOUNT-G-2): WHETHER the label is above is decided by CSS alone (styles/globals.css
@@ -607,19 +611,19 @@ describe('the bell: the card of a bill whose amount was not kept is recorded on 
     expect(host.querySelector('dl').className).not.toMatch(/typed-amounts/);
     expect(host.querySelectorAll('[data-typed-row]').length).toBe(0);
   });
-  it("R12: the rule reads the list's own width in rem, per language, at a threshold that holds the widest label", () => {
+  it("R12: the rule reads the width of the list's container in rem, per language, at a threshold that holds the widest label", () => {
     const fs = require('fs');
     const path = require('path');
     const css = fs.readFileSync(
       path.join(__dirname, '../styles/globals.css'),
       'utf8'
     );
-    // the container is the list itself: its width does not depend on where the labels sit
-    expect(css).toMatch(
-      /\n\.typed-amounts \{\n {2}container-type: inline-size;\n\}/
-    );
-    // (and the window, R15: no other)
-    expect(css.match(/container-type/g)).toHaveLength(2);
+    // CARD-ZOOM: the list itself is no container (as one its width counted as zero, and the drawer
+    // shrank the window's card around it); the rule reads the width of the list's container, the
+    // bell's list or the upload window, neither of which depends on where the labels sit. No other.
+    expect(css).not.toMatch(/\.typed-amounts \{[^}]*container/);
+    expect(css).toMatch(/\n {2}\.bill-fields-stacked \{\n {4}container: billfields \/ inline-size;\n {2}\}/);
+    expect(css.match(/^\s*container(-type)?:/gm)).toHaveLength(2);
     const rules = {};
     const re =
       /(?:@media \(width (<|>=) 435px\) \{\s*)?@container \(width < ([\d.]+)rem\) \{\s*\.typed-amounts > \[data-typed-row\]:lang\(([a-z]+)\) \{\s*grid-column: 1 \/ -1;\s*max-width: none;/g;
@@ -662,59 +666,469 @@ describe('the bell: the card of a bill whose amount was not kept is recorded on 
   });
 });
 
+// CARD-ZOOM: what each list of what was read needs to hold its labels beside their values, in rem at
+// text-sm, measured in Chromium on the app's own fonts (the cards of the upload window and of the bell,
+// in each language): each label's text and width; the widest value that never breaks is the period
+// (10.86rem, «04/12/2026 – 29/12/2026»; the amount's box with its «€» is 7.94rem); the column gap
+// 0.75rem; the list may take 0.125rem of the card's 1rem padding; the window spends 4.125rem of its
+// content box around the list. A label whose text changes fails the test below: measure it again.
+const LIST_GAP = 0.75;
+const WIDEST_VALUE = 10.86;
+const INTO_PADDING = 0.125;
+const AROUND_LIST = { billfields: 0, billwindow: 4.125 };
+const LABEL_WIDTHS = {
+  el: { Amount: ['Ποσό', 2.17], 'Previous debts': ['Προηγούμενες οφειλές', 9.405], 'Supply number': ['Αριθμός παροχής', 7.251], Period: ['Περίοδος', 3.894], 'Issue Date': ['Ημερομηνία έκδοσης', 8.53], 'Due Date': ['Ημερομηνία λήξης', 7.562], 'RF Code': ['Κωδικός RF', 4.588], 'Document no.': ['Αρ. παραστατικού', 7.314] },
+  de: { Amount: ['Betrag', 2.701], 'Previous debts': ['Frühere Rückstände', 8.125], 'Supply number': ['Zählernummer', 5.923], Period: ['Zeitraum', 3.65], 'Issue Date': ['Rechnungsdatum', 7.222], 'Due Date': ['Fälligkeitsdatum', 6.607], 'RF Code': ['RF-Code', 3.534], 'Document no.': ['Belegnummer', 5.63] },
+  en: { Amount: ['Amount', 3.202], 'Previous debts': ['Previous debts', 6.008], 'Supply number': ['Supply number', 6.063], Period: ['Period', 2.594], 'Issue Date': ['Issue Date', 4.248], 'Due Date': ['Due Date', 3.713], 'RF Code': ['RF Code', 3.341], 'Document no.': ['Document no.', 5.632] },
+  es: { Amount: ['Monto', 2.624], 'Previous debts': ['Deudas anteriores', 7.424], 'Supply number': ['Número de suministro', 8.857], Period: ['Período', 3.111], 'Issue Date': ['Fecha de emisión', 6.955], 'Due Date': ['Fecha de vencimiento', 8.742], 'RF Code': ['Código RF', 4.069], 'Document no.': ['N.º de documento', 7.15] },
+  fr: { Amount: ['Montant', 3.48], 'Previous debts': ['Dettes antérieures', 7.591], 'Supply number': ['Numéro de fourniture', 8.636], Period: ['Période', 3.107], 'Issue Date': ["Date d'émission", 6.403], 'Due Date': ["Date d'échéance", 6.804], 'RF Code': ['Code RF', 3.341], 'Document no.': ['N° de document', 6.521] },
+  pt: { Amount: ['Valor', 2.013], 'Previous debts': ['Débitos anteriores', 7.469], 'Supply number': ['Número de fornecimento', 10.013], Period: ['Período', 3.111], 'Issue Date': ['Data de emissão', 6.658], 'Due Date': ['Data de vencimento', 8.017], 'RF Code': ['Código RF', 4.069], 'Document no.': ['Nº do documento', 6.936] }
+};
+/** The stylesheet. */
+const cssText = () => require('fs').readFileSync(require('path').join(__dirname, '../styles/globals.css'), 'utf8');
+/** R17: CARD-ZOOM's block (`@supports (container-type: inline-size) { … }`) and the sheet outside it. */
+function supportsBlock(text = cssText()) {
+  const at = text.indexOf('\n@supports (container-type: inline-size) {\n');
+  if (at < 0) return { inside: '', outside: text };
+  const open = text.indexOf('{', at);
+  for (let j = open, depth = 0; j < text.length; j++) {
+    if (text[j] === '{') depth++;
+    else if (text[j] === '}' && --depth === 0) return { inside: text.slice(open + 1, j), outside: text.slice(0, at) + text.slice(j + 1) };
+  }
+  throw new Error('the block is not closed');
+}
+/** A rule at the top level of the block, its declarations on one line (null: none). */
+function blockRule(selector, inside = supportsBlock().inside) {
+  const m = new RegExp(`\\n {2}${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{\\n([^}]*)\\n {2}\\}`).exec(inside);
+  return m ? m[1].split('\n').map((l) => l.trim()).join(' ') : null;
+}
+const fileNameRule = () => blockRule('div.bill-file-name');
+/** The declarations of a rule's text: { property: value }. */
+const declarations = (body) =>
+  Object.fromEntries(
+    body
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split(';')
+      .map((d) => d.trim())
+      .filter(Boolean)
+      .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()])
+  );
+/** A length of the stylesheet's math (calc, clamp, max, round(down, …)) in px: R the root's px, C a ch's, G the group's width. */
+function cssPx(expr, vars, { R, C, G }) {
+  let e = expr;
+  for (let k = 0; k < 4; k++) e = e.replace(/var\((--[\w-]+)\)/g, (_, n) => `(${vars[n]})`);
+  e = e
+    .replace(/round\(down,/g, 'rdown(')
+    .replace(/calc\(/g, '(')
+    .replace(/(\d*\.?\d+)rem/g, '($1*R)')
+    .replace(/100%/g, '(G)')
+    .replace(/(\d*\.?\d+)ch/g, '($1*C)')
+    .replace(/(\d*\.?\d+)px/g, '($1)');
+  if (/[^\d\s.()+\-*/,RCG]/.test(e.replace(/\b(max|min|clamp|rdown)\(/g, '('))) throw new Error(`not evaluated: ${e}`);
+  // eslint-disable-next-line no-new-func
+  return new Function('R', 'C', 'G', 'max', 'min', 'clamp', 'rdown', `return ${e};`)(
+    R, C, G, Math.max, Math.min, (a, b, c) => Math.max(a, Math.min(b, c)), (a, b) => Math.floor(a / b) * b
+  );
+}
+/** The CARD-ZOOM rules of the stylesheet: `billfields el narrow` → { at: '20.125rem', body }. */
+function cardZoomRules(text) {
+  const out = {};
+  let media = '';
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m1 = /^ {2}@media \(width (<|>=) 435px\) \{$/.exec(lines[i]);
+    if (m1) {
+      media = m1[1] === '<' ? ' narrow' : ' wide';
+      continue;
+    }
+    if (lines[i] === '  }') media = '';
+    const m2 = /^\s*@container (billfields|billwindow) \(width < ([^)]*)\) \{$/.exec(lines[i]);
+    if (!m2) continue;
+    const sel = (lines[i + 1] || '').trim();
+    const lang = /^\.bill-read-list:lang\(([a-z]+)\) \{$/.exec(sel);
+    if (!lang && !sel.startsWith('.bill-read-list:not(')) continue;
+    const who = lang ? lang[1] : 'other';
+    out[`${m2[1]} ${who}${media}`] = {
+      at: m2[2],
+      body: lines.slice(i + 2, i + 5).map((l) => l.trim()).join(' ')
+    };
+  }
+  return out;
+}
+describe('CARD-ZOOM: the list of what was read is whole at any text size', () => {
+  const fs = require('fs');
+  const path = require('path');
+  it('the labels measured are the labels the app shows (a changed or longer label fails here: measure it again)', () => {
+    for (const [lang, labels] of Object.entries(LABEL_WIDTHS)) {
+      const dir = fs.readdirSync(path.join(__dirname, '../../locales')).find((d) => d.split('-')[0] === lang);
+      const json = JSON.parse(fs.readFileSync(path.join(__dirname, `../../locales/${dir}/common.json`), 'utf8'));
+      for (const [key, [text]] of Object.entries(labels)) expect([lang, key, json[key] ?? key]).toEqual([lang, key, text]);
+    }
+  });
+  it('the period: one line, unless its list puts the labels above (then it may wrap at its dash)', async () => {
+    await openWindow([accepted]);
+    const period = [...host.querySelectorAll('dl.bill-read-list > dt')].find((d) => d.textContent === 'Περίοδος').nextElementSibling;
+    // today's utilities (one line) and the class of the rule that lets it wrap (R17: only inside the block)
+    expect(period.className).toBe('bill-read-period min-w-0 whitespace-nowrap tabular-nums');
+    // the same reading order as before: the label, then the value; nothing added between
+    expect(period.previousElementSibling.tagName).toBe('DT');
+  });
+  it("R1: in the dialog the code goes above only when the fields lack more than an allowance the card's padding absorbs", () => {
+    const text = fs.readFileSync(path.join(__dirname, '../styles/globals.css'), 'utf8');
+    const m =
+      /\n {2}@media \(width >= 768px\) \{\n {4}\.bill-import-window \.bill-read-list \{\n {6}width: 100%;\n {6}margin-right: -([\d.]+)rem;\n {4}\}\n {2}\}/.exec(
+        text
+      );
+    expect(m).not.toBeNull();
+    // more than what the Greek typed ΕΥΔΑΠ card's list lacks beside its barcode at the default size
+    // (0.27rem, measured: it stays as it was), less than the card's 1rem padding (nothing is cut)
+    expect([Number(m[1]) > 0.27, Number(m[1]) < 1]).toEqual([true, true]);
+    // the list keeps its width; only in the dialog (the drawer sizes a card to its content)
+    expect(text.match(/margin-right: -[\d.]+rem;/g)).toHaveLength(1);
+  });
+  it("R5: no text a user or a file can make long sets a card's width: every one may break anywhere", async () => {
+    const text = fs.readFileSync(path.join(__dirname, '../styles/globals.css'), 'utf8');
+    // the upload window and the bell's bill card: every text inherits it (a file name, an expense's or a
+    // building's name, a reason line), so its narrowest width is a letter, never the whole string
+    expect(text).toMatch(/\n {2}\.bill-import-window,\n {2}\[data-cy='inboxBillCard'\] \{\n {4}overflow-wrap: anywhere;\n {2}\}/);
+    const long = 'ΑΛΦΑΒΗΤΑΓΑΜΜΑΔΕΛΤΑΕΨΙΛΟΝΖΗΤΑΗΤΑΘΗΤΑΙΩΤΑΚΑΠΠΑΛΑΜΔΑΜΙΝΙΞΙΟΜΙΚΡΟΝΠΙ';
+    const failed = {
+      filename: `tb_${long}.pdf`,
+      success: false,
+      error: 'Δεν διαβάστηκε',
+      partial: { billingId: '9 99977003-016' }
+    };
+    const expense = `ΕΞΟΔΟ_${long}`;
+    await openWindow([failed, { ...accepted, match: { ...POWER_MATCH, expenseName: expense } }]);
+    const leaf = (str) =>
+      [...host.querySelectorAll('div, span')].find((d) => d.textContent.includes(str) && d.children.length === 0);
+    // nothing of these keeps a string on one line or hides its end
+    const ONE_LINE = /truncate|whitespace-nowrap|text-ellipsis|line-clamp-1|overflow-hidden/;
+    // the failed card's name (no rule of CARD-ZOOM); the read card's is R2's below
+    expect(leaf(`tb_${long}.pdf`).className).not.toMatch(ONE_LINE);
+    expect(leaf(expense).textContent).toContain(`${expense} · `);
+    expect(leaf(expense).className).not.toMatch(ONE_LINE);
+    // the supply number: one line beside its label, wrapping on a list whose labels are above
+    const supply = [...host.querySelectorAll('dl.bill-read-list > dd')].find((d) => d.textContent === accepted.parsed.billingId);
+    expect(supply.className).toBe('bill-read-supply min-w-0 whitespace-nowrap font-mono text-xs tabular-nums');
+    expect(text).toMatch(/\n {2}\.bill-read-list > \.bill-read-supply \{\n {4}white-space: normal;\n {2}\}/);
+    // a building chosen by hand: the closed box shows its whole name, as «Έξοδο» (every closed box of
+    // the window; ui/select is a stand-in here, so read from the source)
+    const dialog = fs.readFileSync(path.join(__dirname, '../components/buildings/BillImportDialog.js'), 'utf8');
+    const triggers = dialog.match(/<SelectTrigger[^>]*>/g);
+    expect(triggers.length).toBeGreaterThanOrEqual(3);
+    for (const tag of triggers) expect(tag).toMatch(/EXPENSE_SELECT\.trigger|className="bill-select-wrap"/);
+    expect(triggers.filter((tag) => /bill-select-wrap/.test(tag))).toHaveLength(2);
+    expect(EXPENSE_SELECT.trigger).toMatch(/\[&>span\]:line-clamp-none/);
+    // (R17: the building's box as «Έξοδο», by the block's rule)
+    expect(text).toMatch(/\n {2}button\.bill-select-wrap > span \{\n {4}overflow: visible;\n {4}display: block;\n {4}-webkit-box-orient: horizontal;\n {4}-webkit-line-clamp: none;\n {2}\}/);
+  });
+  it("R9: the recorded card's file name wraps, shown whole, and never sets the card's width", async () => {
+    // eslint-disable-next-line global-require
+    const ImportedBillCard = require('../components/buildings/ImportedBillCard').default;
+    const long = 'tb_λογαριασμος_δεη_δεκεμβριος_2026_οδος_αλφα_9_σαρωση_01.pdf';
+    await act(async () =>
+      root.render(
+        <ImportedBillCard
+          bill={{ uid: `0:${long}`, filename: long, provider: 'deh', term: 2026050100, amount: 80, buildingId: 'b1', expenseName: 'ΔΟΚΙΜΗ Ρεύμα' }}
+          building={mockBuildings[0]}
+        />
+      )
+    );
+    const name = [...host.querySelectorAll('[data-cy="importedBill"] div')].find(
+      (d) => d.textContent === long && d.children.length === 0
+    );
+    expect(name.getAttribute('title')).toBe(long);
+    // today's utilities and the class of the block's rule that wraps it (R17)
+    expect(name.className).toBe('bill-file-name truncate text-sm font-medium');
+    expect(fileNameRule()).toBe('overflow: visible; text-overflow: clip; white-space: normal; contain: inline-size; overflow-wrap: anywhere;');
+  });
+  it('R10: the QR is square, 10rem, never wider than its card; its caption and its line with it', async () => {
+    const PNG = 'iVBORw0KGgo=';
+    await openWindow([{ ...accepted, parsed: { ...accepted.parsed, irisCodeBase64: PNG, paymentCodeKind: 'qr' } }]);
+    const qr = host.querySelector('img[src^="data:image/png"]');
+    expect(qr.className.split(/\s+/)).toEqual(expect.arrayContaining(['bill-read-qr', 'size-40']));
+    expect(blockRule('img.bill-read-qr')).toBe('height: auto; max-width: 100%; aspect-ratio: 1 / 1;');
+    // the caption: at most 10rem, never a fixed 10rem that holds the card wider than its window
+    const caption = qr.nextElementSibling;
+    expect(caption.className.split(/\s+/)).toEqual(expect.arrayContaining(['bill-read-qr-caption', 'w-40']));
+    expect(blockRule('div.bill-read-qr-caption')).toBe('width: auto; max-width: 10rem;');
+  });
+  it('R17 B: the amount box is ONE rule: today\'s padding where its group fits, at every text size; where it gives way the room for what is typed stays 5.25rem, unrounded or rounded', async () => {
+    const { inside } = supportsBlock();
+    // the group may run 0.75rem past its list; the «€» is 1ch of tabular figures (the padding's arithmetic)
+    expect(blockRule('span.bill-amount-group')).toBe('flex-shrink: 0; width: max-content; max-width: calc(100% + 0.75rem);');
+    expect(blockRule('span.bill-amount-euro')).toBe('flex-shrink: 0; width: 1ch; font-variant-numeric: tabular-nums;');
+    // in order: the base (the element's utilities: today's 7rem and 0.875rem), the padding unrounded,
+    // then the rounded one (a later rule of a browser with round())
+    const base = declarations(blockRule('input.bill-amount-box'));
+    const m = /\n {2}@supports \(padding: round\(down, 1px, 1px\)\) \{\n {4}input\.bill-amount-box \{\n([^}]*)\n {4}\}\n {2}\}/.exec(inside);
+    expect(m).not.toBeNull();
+    expect(inside.indexOf('\n  input.bill-amount-box {')).toBeLessThan(m.index);
+    const rounded = declarations(m[1].split('\n').map((l) => l.trim()).join(' '));
+    expect([base['flex-shrink'], base['min-width']]).toEqual(['1', '5.375rem']);
+    expect(`${base['padding-left']} ${base['padding-right']}`).not.toMatch(/round\(/);
+    expect(Object.keys(rounded)).toEqual(['padding-left', 'padding-right']);
+    const pads = (d, at) => [cssPx(d['padding-left'], base, at), cssPx(d['padding-right'], base, at)];
+    for (const R of [16, 17.6, 20, 24, 28, 32]) {
+      // a ch of text-sm's tabular figures (any figure: not one the arithmetic may count on)
+      const C = R * 0.875 * 0.6071;
+      // the group fits: the box is 7rem; its group's width as layout sums it (to 1/64px)
+      for (const jitter of [0, 1 / 64, -1 / 64, 3 / 64, -3 / 64]) {
+        const at = { R, C, G: 7 * R + 0.375 * R + C + jitter };
+        for (const d of [base, rounded]) expect([R, jitter, ...pads(d, at)]).toEqual([R, jitter, 0.875 * R, 0.875 * R]);
+      }
+      // the group gives way: the box from 7rem down to its floor
+      for (let box = 7 * R - 0.05; box >= 5.375 * R; box -= R / 16 + 0.013) {
+        const at = { R, C, G: box + 0.375 * R + C };
+        const [l, r] = pads(base, at);
+        expect([R, box, Math.abs(box - l - r - 5.25 * R) < 1e-9]).toEqual([R, box, true]);
+        // the left one gives first
+        if (box >= 6.1875 * R) expect([R, box, r]).toEqual([R, box, 0.875 * R]);
+        const [rl, rr] = pads(rounded, at);
+        expect([R, box, box - rl - rr >= 5.25 * R - 1e-9, Number.isInteger(rl), Number.isInteger(rr), rl >= 0, rr >= 0]).toEqual([R, box, true, true, true, true, true]);
+        expect([R, box, rl <= l + 0.01, rr <= r + 0.01]).toEqual([R, box, true, true]);
+      }
+    }
+    // the elements: today's utilities and the rule's classes
+    await bell(bellItem('eydap'));
+    for (const box of [amountBox(), priorBox()]) {
+      expect(box.className.split(/\s+/)).toEqual(expect.arrayContaining(['bill-amount-box', 'w-28', 'shrink-0']));
+      expect(box.parentElement.className).toBe('bill-amount-group flex w-max shrink-0 items-center gap-1.5');
+    }
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openWindow([accepted]);
+    const read = host.querySelector('input[aria-label="Ποσό"]');
+    expect(read.className.split(/\s+/)).toEqual(expect.arrayContaining(['bill-amount-box', 'w-28']));
+    expect([read.parentElement.className, read.nextElementSibling.className]).toEqual([
+      'bill-amount-group flex items-center gap-1.5',
+      'bill-amount-euro text-muted-foreground'
+    ]);
+  });
+  it('R21 B: no rule of the block depends on its place in the sheet: each is more specific than every utility its element carries for the same property', () => {
+    const { inside } = supportsBlock();
+    // specificity [ids, classes/attributes/pseudo-classes, elements] of a selector as the sheet writes it
+    const specificity = (sel) => {
+      let a = 0, b = 0, c = 0;
+      const plain = sel.replace(/\\./g, '_').replace(/:not\(([^)]*)\)/g, (_, x) => ' ' + x);
+      for (const part of plain.split(/[\s>+~,()]+/).filter(Boolean)) {
+        a += (part.match(/#/g) || []).length;
+        b += (part.match(/\.[^.#:[\]]+|\[[^\]]*\]|:(?!:)[a-z-]+/g) || []).length;
+        if (/^[a-z]/i.test(part)) c += 1;
+      }
+      return [a, b, c];
+    };
+    const more = (x, y) => x[0] !== y[0] ? x[0] > y[0] : x[1] !== y[1] ? x[1] > y[1] : x[2] > y[2];
+    // what the block sets on an element that also carries a utility for the same property (the
+    // utility as the compiled sheet writes its selector); the block's selector read from the sheet
+    const PAIRS = [
+      ['button.bill-select-wrap > span', ['.\\[\\&\\>span\\]\\:line-clamp-1>span']],
+      ['button.bill-select-wrap', ['.h-10', '.py-2']],
+      ['button.bill-create-wrap', ['.h-8', '.whitespace-nowrap']],
+      ['.bill-read-row > .bill-read-fields', ['.flex-1']],
+      ['.bill-read-row > .bill-read-barcode', ['.w-full', '.sm\\:w-72']],
+      ['img.bill-read-qr', ['.size-40']],
+      ['div.bill-read-qr-caption', ['.w-40']],
+      ['div.bill-file-name', ['.truncate']],
+      ['span.bill-amount-group', ['.w-max', '.shrink-0']],
+      ['span.bill-amount-euro', ['.shrink-0']],
+      ['input.bill-amount-box', ['.shrink-0', '.px-3\\.5']],
+      ['.bill-read-list > .bill-read-period', ['.whitespace-nowrap', '.max-\\[435px\\]\\:\\[\\&_dd\\]\\:whitespace-normal dd']],
+      ['.bill-read-list > .bill-read-supply', ['.whitespace-nowrap', '.max-\\[435px\\]\\:\\[\\&_dd\\]\\:whitespace-normal dd']]
+    ];
+    for (const [selector, utilities] of PAIRS) {
+      expect([selector, inside.includes(`\n  ${selector} {`) || inside.includes(`\n    ${selector} {`)]).toEqual([selector, true]);
+      for (const u of utilities) expect([selector, u, more(specificity(selector), specificity(u))]).toEqual([selector, u, true]);
+    }
+    // the one-class selectors that tied (and lost to the later utility) are gone
+    expect(inside).not.toMatch(/\n {2,4}\.bill-(select-wrap|read-qr|read-qr-caption|file-name|amount-group|amount-euro|amount-box|read-fields|read-barcode)( > span)? \{/);
+  });
+  it("R24: «Δημιουργία νέας δαπάνης» may wrap only in a window narrower than the narrowest at the default text size (19.875rem: the window on a 320px screen)", () => {
+    const { inside } = supportsBlock();
+    // the upload window's own width on a 320px screen at 100 %: its content box, measured in Chromium
+    const WINDOW_AT_320_PX = 318;
+    const m = /\n {2}@container billwindow \(width < ([\d.]+)rem\) \{\n {4}button\.bill-create-wrap \{\n([^}]*)\n {4}\}\n {2}\}/.exec(inside);
+    expect(m).not.toBeNull();
+    expect(Number(m[1])).toBe(WINDOW_AT_320_PX / 16);
+    expect(m[2].split('\n').map((l) => l.trim()).join(' ')).toBe('height: auto; min-height: 2rem; white-space: normal;');
+    // nowhere else: the button wraps under that query only
+    expect(inside.match(/button\.bill-create-wrap/g)).toHaveLength(1);
+  });
+  it("R17 A: a browser without container queries draws today's card: CARD-ZOOM is one block of the sheet, its classes have no rule outside it, every element keeps today's utilities", async () => {
+    const { inside, outside } = supportsBlock();
+    expect(inside.length).toBeGreaterThan(2000);
+    const rules = outside.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(rules).not.toMatch(/\.bill-|billwindow|billfields|inboxBillCard|overflow-wrap|margin-right: -/);
+    // outside, of container queries only today's R12 rules (which such a browser never applies, as today)
+    expect(rules.match(/@container[^{]*\{\s*[^{]*\{/g).every((r) => /\.typed-amounts > \[data-typed-row\]/.test(r))).toBe(true);
+    expect(rules).not.toMatch(/container(-type)?:/);
+    // today's utilities (nas 5cb1e4c9) on every element the block gives a class to
+    const TODAY = {
+      'bill-read-row': ['flex flex-col gap-4 sm:flex-row sm:items-start'],
+      'bill-read-barcode': ['w-full shrink-0 sm:w-72'],
+      'bill-read-qr': ['size-40 rounded border border-border bg-white p-2'],
+      'bill-read-qr-caption': ['mt-1 w-40 text-center text-[0.6875rem] leading-tight text-muted-foreground', 'w-40'],
+      'bill-read-fields': ['min-w-0 flex-1'],
+      'bill-fields-stacked': ['min-w-0 flex-1'],
+      'bill-read-list': [
+        'typed-amounts grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm',
+        'grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-1.5 text-sm'
+      ],
+      'bill-read-supply': ['min-w-0 whitespace-nowrap font-mono text-xs tabular-nums'],
+      'bill-read-period': ['min-w-0 whitespace-nowrap tabular-nums'],
+      'bill-amount-group': ['flex w-max shrink-0 items-center gap-1.5', 'flex items-center gap-1.5'],
+      'bill-amount-euro': ['shrink-0 text-muted-foreground', 'text-muted-foreground'],
+      'bill-file-name': ['truncate text-sm font-medium']
+    };
+    const seen = new Set();
+    const check = () => {
+      for (const el of host.querySelectorAll('[class*="bill-"]')) {
+        const own = el.className.split(/\s+/).filter((c) => /^bill-(read|amount|file|fields)/.test(c));
+        if (own.length === 0) continue;
+        expect(own).toHaveLength(1);
+        const rest = el.className.split(/\s+/).filter((c) => c !== own[0]).join(' ');
+        seen.add(own[0]);
+        // the box: the Input's own classes with today's; the others exactly today's
+        if (own[0] === 'bill-amount-box') expect([own[0], rest]).toEqual([own[0], expect.stringMatching(/(^| )h-8 w-28 (shrink-0 )?text-sm tabular-nums$/)]);
+        else expect([own[0], TODAY[own[0]].includes(rest)]).toEqual([own[0], true]);
+      }
+    };
+    const withCode = { irisCodeBase64: 'iVBORw0KGgo=' };
+    for (const results of [
+      [typedResult('deh', { parsed: { provider: 'deh', ...READ, warnings: [], ...withCode, paymentCodeKind: 'qr' } })],
+      [{ ...accepted, parsed: { ...accepted.parsed, ...withCode, paymentCodeKind: 'barcode' } }],
+      [typedResult('eydap')]
+    ]) {
+      await openWindow(results);
+      check();
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+    await bell(bellItem('eydap'));
+    check();
+    expect([...seen].sort()).toEqual(Object.keys(TODAY).filter((k) => k !== 'bill-amount-box').concat('bill-amount-box').sort());
+    // the building's box: today's trigger (no class of its own), and the block's class
+    const dialog = require('fs').readFileSync(require('path').join(__dirname, '../components/buildings/BillImportDialog.js'), 'utf8');
+    expect(dialog.match(/<SelectTrigger className="bill-select-wrap">/g)).toHaveLength(2);
+  });
+  it("R2: the card's file name wraps, shown whole, and never sets the card's width", async () => {
+    const long = 'tb_λογαριασμος_δεη_δεκεμβριος_2026_οδος_αλφα_9_σαρωση_01.pdf';
+    await openWindow([{ ...accepted, filename: long }]);
+    const name = [...host.querySelectorAll('[data-cy="billImportCard"] div')].find(
+      (d) => d.textContent === long && d.children.length === 0
+    );
+    expect(name).toBeDefined();
+    expect(name.getAttribute('title')).toBe(long);
+    // today's utilities and the class of the block's rule that wraps it (R17)
+    expect(name.className).toBe('bill-file-name truncate text-sm font-medium');
+    expect(fileNameRule()).toBe('overflow: visible; text-overflow: clip; white-space: normal; contain: inline-size; overflow-wrap: anywhere;');
+  });
+});
 // R15, R16 (review of AMOUNT-G-2, third look)
 describe('R15: a card to type keeps its boxes whole beside its payment code; R16: any language has a rule', () => {
   const fs = require('fs');
   const path = require('path');
   const css = () => fs.readFileSync(path.join(__dirname, '../styles/globals.css'), 'utf8');
   const withCode = (kind) => ({ irisCodeBase64: 'iVBORw0KGgo=', paymentCodeKind: kind });
-  it('R15: a card to type in the window marks its row by the kind of its code; an accepted card, a red card and the bell do not', async () => {
+  it("CARD-ZOOM: the code above: every window card with a code wraps its row by the fields' own width; the bell is stacked, its list the container of its rule", async () => {
     const rowOf = () => host.querySelector('img[src^="data:image/png"]')?.closest('div').parentElement;
-    await openWindow([typedResult('deh', { parsed: { provider: 'deh', ...READ, warnings: [], ...withCode('barcode') } })]);
-    expect(rowOf().className.split(/\s+/)).toContain('typed-card-barcode');
-    expect(rowOf().querySelector(':scope > [data-typed-code]')).not.toBeNull();
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    await openWindow([typedResult('deh', { parsed: { provider: 'deh', ...READ, warnings: [], ...withCode('qr') } })]);
-    expect(rowOf().className.split(/\s+/)).toContain('typed-card-qr');
-    // an accepted card with its code: the row as it is
-    await act(async () => root.unmount());
-    root = createRoot(host);
+    const fieldsOf = () => host.querySelector('dl.bill-read-list').parentElement;
+    const WRAPS = 'bill-read-row flex flex-col gap-4 sm:flex-row sm:items-start';
+    for (const results of [
+      [typedResult('deh', { parsed: { provider: 'deh', ...READ, warnings: [], ...withCode('barcode') } })],
+      [typedResult('deh', { parsed: { provider: 'deh', ...READ, warnings: [], ...withCode('qr') } })],
+      [{ ...accepted, parsed: { ...accepted.parsed, ...withCode('barcode') } }],
+      [{ ...accepted, parsed: { ...accepted.parsed, ...withCode('qr') } }]
+    ]) {
+      await openWindow(results);
+      expect(rowOf().className).toBe(WRAPS);
+      // the fields' basis is their own width, their widest row in the language shown: they go under
+      // the code exactly when they would not fit beside it (no number); they grow to fill the line
+      expect(fieldsOf().className.split(/\s+/)).toEqual(
+        expect.arrayContaining(['bill-read-fields', 'min-w-0', 'flex-1'])
+      );
+      expect(fieldsOf().className).not.toMatch(/bill-fields-stacked/);
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+    // the barcode: the row's width, at most 18rem (a fixed 18rem held a narrow window wider than the
+    // screen; its picture's own width must not size the window)
     await openWindow([{ ...accepted, parsed: { ...accepted.parsed, ...withCode('barcode') } }]);
-    expect(rowOf().className).toBe('flex flex-col gap-4 sm:flex-row sm:items-start');
-    expect(host.querySelectorAll('[data-typed-code]').length).toBe(0);
-    // the bell (always stacked)
+    expect(host.querySelector('img[src^="data:image/png"]').parentElement.className).toBe(
+      'bill-read-barcode w-full shrink-0 sm:w-72'
+    );
+    // (the block's rules: from 640px the row wraps, the fields' basis their own width, the barcode at most 18rem)
+    expect(supportsBlock().inside).toMatch(
+      /\n {2}@media \(width >= 640px\) \{\n {4}\.bill-read-row \{\n {6}flex-wrap: wrap;\n {4}\}\n {4}\.bill-read-row > \.bill-read-fields \{\n {6}flex-basis: auto;\n {4}\}\n(?: {4}\/\*[^*]*\*\/\n| {5}[^\n]*\*\/\n)*[^]*?\.bill-read-row > \.bill-read-barcode \{\n {6}width: 100%;\n {6}max-width: 18rem;\n {4}\}\n {2}\}/
+    );
+    // the window's rules by threshold (R15) are gone
+    expect(host.innerHTML).not.toMatch(/typed-card-|data-typed-code/);
+    // the bell (always stacked): its list is the container of the rule that puts labels above values
     await act(async () => root.unmount());
     root = createRoot(host);
     await bell(bellItem('deh', withCode('qr')));
-    expect(host.innerHTML).not.toMatch(/typed-card-|data-typed-code/);
+    expect(rowOf().className).toBe('flex flex-col gap-4');
+    expect(fieldsOf().className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['bill-fields-stacked', 'min-w-0', 'flex-1'])
+    );
+    expect(host.innerHTML).not.toMatch(/typed-card-|data-typed-code|bill-read-row|bill-read-fields/);
   });
-  it('R15: the rule reads the window\'s own width, at thresholds that hold the code and a whole box, and at the default size moves nothing', () => {
+  it('CARD-ZOOM: labels above values: per language, in rem, a threshold that holds the widest label, the gap and the period; at the default size nothing moves in Greek or English', () => {
     const text = css();
-    // the window is the container (its width is the drawer's or the dialog's, which no card moves)
-    expect(text).toMatch(/\n\.bill-import-window \{\n {2}container-type: inline-size;\n\}/);
+    // the window is the container of its list's rule (its width is the drawer's or the dialog's,
+    // which no card moves), the bell's list of its own
+    expect(text).toMatch(/\n {2}\.bill-import-window \{\n {4}container: billwindow \/ inline-size;\n {2}\}/);
     expect(
       fs.readFileSync(path.join(__dirname, '../components/buildings/BillImportDialog.js'), 'utf8')
     ).toMatch(/className="bill-import-window sm:max-w-3xl"/);
-    const at = (media, kind) => {
-      const block = text.split(`@media (width ${media} 768px) {`)[1] || '';
-      const m = new RegExp(`@container \\(width < ([\\d.]+)rem\\) \\{\\s*\\.bill-import-window \\.typed-card-${kind} \\{\\s*flex-direction: column;\\s*align-items: stretch;`).exec(block);
-      return m ? Number(m[1]) : NaN;
-    };
-    // measured in Chromium (rem): what the window spends around the card, the code, the gap, a box
-    // with its «€»
-    const around = { '<': 4.17, '>=': 8.25 };
-    const code = { qr: 10, barcode: 18 };
-    for (const media of ['<', '>=']) {
-      for (const kind of ['qr', 'barcode']) {
-        const rem = at(media, kind);
-        expect([media, kind, rem >= around[media] + code[kind] + 1 + 7.94]).toEqual([media, kind, true]);
-        // at the default size the narrowest window that puts the code beside: the drawer at 640 px,
-        // the dialog at 768 px (46rem wide)
-        expect([media, kind, rem * 16 <= (media === '<' ? 640 : 46 * 16)]).toEqual([media, kind, true]);
-      }
+    const rules = cardZoomRules(text);
+    // (R3) a rule for EVERY language the app ships (its locales folder), in both containers, and one
+    // for any other; Greek below and above 435px
+    const shipped = fs
+      .readdirSync(path.join(__dirname, '../../locales'))
+      .filter((d) => fs.statSync(path.join(__dirname, '../../locales', d)).isDirectory())
+      .map((d) => d.split('-')[0]);
+    expect(shipped.length).toBeGreaterThanOrEqual(6);
+    const want = [];
+    for (const c of ['billfields', 'billwindow'])
+      for (const l of [...shipped.flatMap((x) => (x === 'el' ? ['el narrow', 'el wide'] : [x])), 'other'])
+        want.push(`${c} ${l}`);
+    expect(Object.keys(rules).sort()).toEqual(want.sort());
+    for (const [key, r] of Object.entries(rules)) {
+      // in rem: it follows the text size (a threshold in px would not)
+      expect([key, r.at]).toEqual([key, expect.stringMatching(/^\d+(\.\d+)?rem$/)]);
+      expect([key, r.body]).toEqual([key, '--bill-read-row: 1 / -1; --bill-read-gap: 0.375rem; --bill-read-wrap: normal;']);
     }
-    expect(text).toMatch(/\.bill-import-window \.typed-card-barcode > \[data-typed-code\] \{\s*width: 100%;/);
+    const at = (key) => parseFloat(rules[key].at);
+    // the widest label each list can show (below 435px Greek's «Προηγούμενες οφειλές» wraps at 8rem)
+    const widest = (lang, narrow) =>
+      Math.max(...Object.entries(LABEL_WIDTHS[lang]).map(([k, [, w]]) => (narrow && k === 'Previous debts' ? Math.min(w, 8) : w)));
+    for (const c of ['billfields', 'billwindow'])
+      for (const [l, lang, narrow] of [['el narrow', 'el', true], ['el wide', 'el', false], ['de', 'de'], ['en', 'en'], ['es', 'es'], ['fr', 'fr'], ['pt', 'pt']]) {
+        const need = AROUND_LIST[c] + widest(lang, narrow) + LIST_GAP + WIDEST_VALUE - INTO_PADDING;
+        expect([c, l, at(`${c} ${l}`) >= need]).toEqual([c, l, true]);
+      }
+    // a language with no rule of its own: the widest of the six
+    for (const c of ['billfields', 'billwindow'])
+      expect(at(`${c} other`)).toBe(Math.max(...Object.keys(rules).filter((k) => k.startsWith(c)).map(at)));
+    // every language the app ships has its labels measured
+    expect(Object.keys(LABEL_WIDTHS).sort()).toEqual([...shipped].sort());
+    // at the default size (measured, rem): the window's content box on a 390px phone 24.25, on the
+    // 640px drawer 39.875; the bell's list on a 390px phone 21.25, from 640px 24.125
+    expect([at('billwindow el narrow') <= 24.25, at('billfields el narrow') <= 21.25]).toEqual([true, true]);
+    expect([at('billwindow el wide') <= 39.875, at('billfields el wide') <= 24.125]).toEqual([true, true]);
+    expect([at('billwindow en') <= 24.25, at('billfields en') <= 21.25]).toEqual([true, true]);
+    // the rule's effect: a row of each, the gap between the pairs, the period that may wrap
+    expect(text).toMatch(/\.bill-read-list > dt,\n {2}\.bill-read-list > dd:not\(\.col-span-2\) \{\n {4}grid-column: var\(--bill-read-row, auto\);\n {2}\}/);
+    expect(blockRule('.bill-read-list > dt:not(:first-child)')).toBe('margin-top: var(--bill-read-gap, 0);');
+    expect(blockRule('.bill-read-list > .bill-read-period')).toBe('white-space: var(--bill-read-wrap, nowrap);');
+    // R12: never less wrapping than today: the bell's narrow panel lets the period wrap, and no rule
+    // holds the supply number on one line
+    expect(text).toMatch(
+      /\n {2}@media \(width <= 435px\) \{\n {4}\[data-cy='inboxBillCard'\] \.bill-read-list > \.bill-read-period \{\n {6}white-space: normal;\n {4}\}\n {2}\}/
+    );
+    expect(blockRule('.bill-read-list > .bill-read-supply')).toBe('white-space: normal;');
   });
   it('R16: a language with no rule of its own takes the widest threshold of the six', () => {
     const text = css();
