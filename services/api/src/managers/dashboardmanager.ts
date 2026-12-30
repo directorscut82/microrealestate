@@ -10,7 +10,7 @@ import {
 import type { VariableEstimate } from './buildingmanager.js';
 import { orgNow, orgTerm } from '../utils/orgclock.js';
 import { owedByMonth } from './owedbymonth.js';
-import { incomeParts } from './incomeparts.js';
+import { _twinOf, incomeParts } from './incomeparts.js';
 import type { RowIncomeParts } from './incomeparts.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -337,11 +337,15 @@ function _tenantYearIncome(
   endOfTheYear: moment.Moment,
   nowTerm: number
 ): number {
-  const rows = _inMonthOrder(
-    (Array.isArray(rents) ? rents : []).filter(
-      (rent: unknown) => rent && typeof rent === 'object'
+  // a month holding a credit line is read as its twin (incomeparts.ts): the excess a payment of
+  // the first day of its term, which pays the month's lines as any payment does
+  const rows = _twinOf(
+    _inMonthOrder(
+      (Array.isArray(rents) ? rents : []).filter(
+        (rent: unknown) => rent && typeof rent === 'object'
+      )
     )
-  );
+  ).rows as AnyRecord[];
   // What of each payment paid κοινόχρηστα (building charges): they pass through, they are not income.
   const passThrough = incomeParts(rows, nowTerm);
   let sumPayments = 0;
@@ -552,10 +556,13 @@ export function _computeRevenues(
       // what of a month's bill and of its money is κοινόχρηστα (incomeparts.ts): the bars of the
       // year are income; the rest of this answer stays what the tenant is billed and pays
       const passThroughOf = new Map<number, RowIncomeParts>();
-      for (const p of incomeParts(tenant.ledger ?? tenant.rents, nowTerm)) {
+      // a month holding a credit line is read as the main branch reads its twin (incomeparts.ts):
+      // the bars' income figures are the main branch's on the twin's rows, with the twin's parts
+      for (const p of incomeParts(_twinOf(tenant.ledger ?? tenant.rents).rows, nowTerm)) {
         if (p.term !== null && !passThroughOf.has(p.term)) passThroughOf.set(p.term, p);
       }
-      (tenant.rents || []).forEach((rent: AnyRecord) => {
+      const { rows: twins, excess: handedBackOf } = _twinOf(tenant.rents || []);
+      (tenant.rents || []).forEach((rent: AnyRecord, rentIndex: number) => {
         const termMoment = moment.utc(rent.term, 'YYYYMMDDHH');
         if (
           !termMoment.isBetween(beginOfTheYear, endOfTheYear, 'day', '[]')
@@ -608,7 +615,12 @@ export function _computeRevenues(
 
         acc[key].paid += tenantPaid;
         const rowParts = passThroughOf.get(Number(rent.term));
-        const incomePaid = tenantPaid - (rowParts?.cashPassThrough ?? 0);
+        const twin = twins[rentIndex] as AnyRecord;
+        const incomePaid = (twin?.total?.payment || 0) - (rowParts?.cashPassThrough ?? 0);
+        // the excess handed back on this month (incomeparts.ts): a payment on its twin, so the month
+        // is shown as the main branch shows that twin; absent when there is none
+        if (handedBackOf[rentIndex] > 0)
+          acc[key].handedBack = (acc[key].handedBack || 0) + handedBackOf[rentIndex] / 100;
         // Wave-14 F5: notPaid is the unsigned shortfall on THIS MONTH'S bill
         // only — exclude balance carry-forward so summing the column doesn't
         // double-count prior months. The internal cumulative ledger
@@ -630,7 +642,10 @@ export function _computeRevenues(
           tenantPaid < tenantMonthDue ? tenantMonthDue - tenantPaid : 0;
         // the month's bill after the credit carried into it, split by line order: what its
         // building lines still ask is pass-through, the rest of the same figure is rent
-        const incomeMonthDue = tenantMonthDue - (rowParts?.duePassThrough ?? 0);
+        const incomeMonthDue =
+          Math.max(0, twin?.total?.grandTotal || 0) -
+          Math.max(0, twin?.total?.balance || 0) -
+          (rowParts?.duePassThrough ?? 0);
         acc[key].incomePaid += incomePaid;
         acc[key].incomeNotPaid +=
           incomePaid < incomeMonthDue ? incomeMonthDue - incomePaid : 0;
@@ -718,6 +733,7 @@ export function _computeRevenues(
         incomeBilled: _round(v.incomeBilled),
         incomeSettled: _round(v.incomeSettled),
         incomeLeft: _round(v.incomeLeft),
+        ...(v.handedBack ? { handedBack: _round(v.handedBack) } : {}),
         baseRent: _round(v.baseRent),
         charges: _round(v.charges),
         buildingCharges: _round(v.buildingCharges),
@@ -1538,6 +1554,8 @@ export async function overview(req: Req, res: Res) {
   // κοινόχρηστα are not income: what of the money and of the debt below is theirs is taken out of
   // every income figure and shown apart (totals.passThrough)
   const passThroughByTenant = new Map<AnyRecord, ReturnType<typeof _passThroughOfYear>>();
+  // each tenant's twin (incomeparts.ts): the rows every income figure below is read on
+  const twinsByTenant = new Map<AnyRecord, { ledger: AnyRecord[]; rents: AnyRecord[] }>();
   const passThroughTotal = { received: 0, owed: 0, estimate: 0 };
   // What the year's OWN months hold (_passThroughOfYear): the page reads these beside the figures above,
   // which stay what they were. Per building too, and for the tenants who have none.
@@ -1563,27 +1581,36 @@ export async function overview(req: Req, res: Res) {
     // What the tenant owes today, up to the end of the year viewed: what each month that has
     // come still owes once the oldest bills of the whole ledger are settled (owedbymonth.ts),
     // the months of the years before this one included. A month that has not come is not in it.
-    const owedNow = owedByMonth(t.ledger, nowTerm);
+    // a month holding a credit line is read as the main branch reads its twin (incomeparts.ts):
+    // every income figure and what is owed on the twin's rows with the twin's parts; the figures
+    // of the κοινόχρηστα shown apart are the twin's less the excess (`shown`)
+    const { rows: twinLedger, excess } = _twinOf(t.ledger);
+    const twinRents = _twinOf(t.rents).rows as AnyRecord[];
+    twinsByTenant.set(t, { ledger: twinLedger as AnyRecord[], rents: twinRents });
+    const owedNow = owedByMonth(twinLedger, nowTerm);
     owedNowByTenant.set(t, owedNow);
-    const passThrough = _passThroughOfYear(t.ledger, nowTerm, year);
+    const passThrough = _passThroughOfYear(twinLedger, nowTerm, year);
     passThroughByTenant.set(t, passThrough);
-    passThroughTotal.received += passThrough.received;
-    passThroughTotal.owed += passThrough.owed;
-    passThroughTotal.estimate += passThrough.estimate;
+    const shown = excess.some((e) => e > 0)
+      ? _passThroughOfYear(t.ledger, nowTerm, year)
+      : passThrough;
+    passThroughTotal.received += shown.received;
+    passThroughTotal.owed += shown.owed;
+    passThroughTotal.estimate += shown.estimate;
     ofYearTotal.settled = _round(ofYearTotal.settled + passThrough.ofYear.settled);
     ofYearTotal.left = _round(ofYearTotal.left + passThrough.ofYear.left);
     ofYearTotal.passThrough.settled = _round(
-      ofYearTotal.passThrough.settled + passThrough.ofYear.passThrough.settled
+      ofYearTotal.passThrough.settled + shown.ofYear.passThrough.settled
     );
     ofYearTotal.passThrough.left = _round(
-      ofYearTotal.passThrough.left + passThrough.ofYear.passThrough.left
+      ofYearTotal.passThrough.left + shown.ofYear.passThrough.left
     );
     ofYearTotal.earlierYears = _round(
       ofYearTotal.earlierYears + passThrough.ofYear.earlierYears
     );
     for (const [term, left] of owedNow) if (term <= yearEndTerm) owed += left;
     const cashCounted = new Set<number>();
-    for (const rent of t.rents || []) {
+    for (const rent of twinRents || []) {
       if (Math.floor(Number(rent.term || 0) / 1000000) !== year) continue;
       const payment = Number(rent?.total?.payment) || 0;
       collected += payment;
@@ -1901,8 +1928,8 @@ export async function overview(req: Req, res: Res) {
     // The rows of the year (its payments, and what its months still owe) and the rows of the
     // years before it, which only still owe: their payments are not this year's income.
     const rows: AnyRecord[] = [
-      ...(t.rents || []).filter((r: AnyRecord) => _yearOf(r) === year),
-      ...(t.ledger || []).filter((r: AnyRecord) => _yearOf(r) < year)
+      ...(twinsByTenant.get(t)?.rents || []).filter((r: AnyRecord) => _yearOf(r) === year),
+      ...(twinsByTenant.get(t)?.ledger || []).filter((r: AnyRecord) => _yearOf(r) < year)
     ];
     for (const rent of rows) {
       const term = Number(rent.term);

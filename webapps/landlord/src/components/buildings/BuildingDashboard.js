@@ -1063,7 +1063,11 @@ export default function BuildingDashboard({ building }) {
         const pt = ytd.passThrough || { collected: 0, owed: 0 };
         // The card is drawn whenever the year holds money, as it always was: a year whose only
         // money is the building's shared expenses shows a rent bar of zero and the line.
-        const hasRent = rentTotal + pt.collected + pt.owed + earlierYears > 0;
+        // (any of its figures not zero: a credit line handed back makes the line negative, and a
+        // sum would hide a month that one paid)
+        const hasRent = [ytd.collected, ytd.owed, pt.collected, pt.owed, earlierYears].some(
+          (v) => (Number(v) || 0) !== 0
+        );
         // The owner bar is the server's: what was paid on the months of this year that have come and,
         // with `ownerYear.thisYear`, what of those months the owners still owe today; what they owe for
         // earlier years is a line apart, as under the rent bar. An answer without it reads as it did:
@@ -1126,7 +1130,8 @@ export default function BuildingDashboard({ building }) {
                       </>
                     }
                   />
-                  {pt.collected + pt.owed > 0 && (
+                  {/* a credit line handed back can make it negative: shown with its minus */}
+                  {(pt.collected !== 0 || pt.collected + pt.owed !== 0) && (
                     <div className="flex justify-between text-label text-ink-muted mt-1.5">
                       <span>{t("Tenants' common charges")}</span>
                       <span>

@@ -715,7 +715,12 @@ function ProjectionTable({ totals, proj, year, t }) {
   const expTotal = totals.ownerExpenses + expEst;
   const netTotal = netActual + netEst;
   const ptTotal = ptReceived + ptToCome;
-  const hasPassThrough = ptReceived !== 0 || ptToCome !== 0 || ptTotal !== 0;
+  // any of its figures not zero: a credit line handed back can make received − left sum to 0
+  const hasPassThrough =
+    ptReceived !== 0 ||
+    ptToCome !== 0 ||
+    ptTotal !== 0 ||
+    (!!ofYear && (ofYear.passThrough.settled !== 0 || ofYear.passThrough.left !== 0));
   const earlierYears = ofYear ? cents(ofYear.earlierYears) : 0;
 
   const rows = [

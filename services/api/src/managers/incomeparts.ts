@@ -16,6 +16,23 @@
 //     THAT LINE STILL HAS (the payment window's «Πριν / Μετά»);
 //   · money that names no line — no allocation, the part of an allocation that finds no room, a
 //     `previousBalance` entry — settles the OLDEST unpaid bill first, in the same line order.
+// A CREDIT LINE (a negative building line: a building's bill fell after the month it was for had
+// closed; L1B) is read through its TWIN (R18): the same ledger where, on that month, the expense
+// lines hold what is left of them once the month's negative EXPENSE lines (never a repair's, as
+// rentmanager `_negativeExpenseSum`) are taken off them in stored order, as `_computeOwedLines`
+// takes them off (a negative line and a line brought to 0 read 0, in place); and where what they
+// cannot absorb, THE EXCESS, is a payment: the bill and the paid total higher by it, and the month's
+// FIRST payment one of the excess, dated the first day of its term, naming the month's own lines in
+// the order a payment pays them (each up to its amount; what finds none names nothing). Every
+// figure below is the twin's, except that pass-through billed, cash and due are the twin's MINUS
+// the excess (handed back: they may read below 0), the month's `bill` is the twin's minus the
+// excess too (so that bill − billed pass-through, its income, is the twin's), and its `payments`
+// are the twin's without that first one. A ledger without a negative expense line is its own twin,
+// and so is a row the main branch cannot read as the bill of a month: its `total.grandTotal` holds
+// no figure (R20), or its `term` holds no whole YYYYMMDDHH figure naming a real day, hour 00 to 23
+// (R23); such a row
+// is left exactly as stored, its negative lines read as the main branch reads them. The excess's
+// payment is dated the first day of the term as that figure gives it, never from the stored text.
 // From that one pass, per row:
 //   · cashPassThrough: of the money recorded on the row, what paid building-charge lines;
 //   · leftPassThrough: what is left of the row's building-charge lines (`left`: of every kind of
@@ -67,7 +84,8 @@ export type LeftByKind = {
 
 export type RowIncomeParts = {
   term: number | null;
-  // The row's own bill (its total without what it carried in; never negative), in euros.
+  // The row's own bill (its total without what it carried in), in euros: never negative, except on
+  // a row holding a credit line's excess larger than its bill (the twin's bill less the excess).
   bill: number;
   // The money recorded on this row that paid pass-through lines (all payments, euros).
   cashPassThrough: number;
@@ -79,6 +97,10 @@ export type RowIncomeParts = {
   duePassThrough: number;
   // What is left of those lines once every payment of the ledger is attributed.
   leftPassThrough: number;
+  // Only on a row holding a credit line's excess: of cashPassThrough, the excess handed back (minus
+  // the excess, plus what of it paid pass-through lines). cashPassThrough = this + Σ payments when
+  // the row's payments explain its paid total (a paid total with no payments list pays lines too).
+  excessPassThrough?: number;
   // What is left of each kind of line (the rent includes what no line explains).
   left: LeftByKind;
   // The pass-through part of the month's debt (owedByMonth), see above; 0 for a month that has
@@ -390,7 +412,129 @@ function settle(rows: Prepared[]): void {
 const sumRoom = (row: Prepared, matches: (l: Lane) => boolean): number =>
   row.lanes.filter(matches).reduce((s, l) => s + l.room, 0);
 
+// The twin of a ledger (see the header): `rows` aligned with the input, `excess` in cents per row.
+// A row has a twin only if the main branch can read it as the bill of a month (R20, R23): its
+// `total.grandTotal` holds a figure, and its `term` holds one (as `figure` reads it: a finite
+// number, or text holding one) that is a whole YYYYMMDDHH naming a real calendar day, hour 00 to 23.
+// Any other row is left exactly as stored: no netting, no excess. The excess's payment is dated
+// from that figure's digits (DD/MM/YYYY), never from the stored text.
+export function _twinOf(
+  rents: ReadonlyArray<Row | null | undefined> | null | undefined
+): { rows: (Row | null | undefined)[]; excess: number[] } {
+  const list = rents || [];
+  const excess = list.map(() => 0);
+  const rows = list.map((rent, index) => {
+    const lines = Array.isArray(rent?.buildingCharges)
+      ? (rent!.buildingCharges as AnyRecord[])
+      : [];
+    let credit = lines.reduce(
+      (s: number, l: AnyRecord | null) =>
+        l?.type === 'repair' ? s : s + Math.max(0, -cents(l?.amount)),
+      0
+    );
+    // R23: the term as the main branch reads it (`figure`), a whole YYYYMMDDHH naming a real day
+    const t = figure(rent?.term);
+    const digits =
+      t !== null && Number.isInteger(t) && t >= 1e9 && t < 1e10
+        ? String(t)
+        : '';
+    const [y, m, d, h] = [0, 4, 6, 8].map((at) =>
+      Number(digits.slice(at, at === 0 ? 4 : at + 2))
+    );
+    const realDay =
+      digits !== '' &&
+      m >= 1 &&
+      m <= 12 &&
+      d >= 1 &&
+      d <= new Date(Date.UTC(y, m, 0)).getUTCDate() &&
+      h <= 23;
+    // R20, R23: a row the main branch cannot read as the bill of a month is its own twin
+    if (
+      !rent ||
+      credit <= 0 ||
+      figure(rent.total?.grandTotal) === null ||
+      !realDay
+    )
+      return rent;
+    const netted = lines.map((l) => {
+      if (!l || l.type === 'repair') return l;
+      const c = cents(l.amount);
+      if (c <= 0) return { ...l, amount: 0 };
+      const used = Math.min(credit, c);
+      credit -= used;
+      return { ...l, amount: (c - used) / 100 };
+    });
+    excess[index] = credit;
+    const twin: Row = { ...rent, buildingCharges: netted };
+    if (credit <= 0) return twin;
+    // the excess as the month's first payment, naming its own lines in the order a payment pays them
+    const allocation: AnyRecord[] = [];
+    let left = credit;
+    const name = (category: string, lineKey: string, amount: number) => {
+      const take = Math.min(left, amount);
+      if (take <= 0) return;
+      allocation.push({ category, lineKey, amount: take / 100 });
+      left -= take;
+    };
+    for (const { index: i, amount } of positiveLines(rent.preTaxAmounts))
+      name('rent', `preTax:${i}`, amount);
+    for (const { index: i, amount } of positiveLines(rent.charges))
+      name('propertyCharge', `charges:${i}`, amount);
+    for (const { index: i, line, amount } of positiveLines(netted))
+      name(
+        line.type === 'repair' ? 'repair' : 'buildingCharge',
+        lineKeyOf(line, i),
+        amount
+      );
+    name(
+      'vat',
+      'vat',
+      cents(rent.total?.vat) || sumOfAmounts(rent.vats, false)
+    );
+    name('extracharge', 'extracharge', sumOfAmounts(rent.debts, false));
+    // in whole cents, as the excess is
+    twin.total = {
+      ...rent.total,
+      grandTotal: (cents(rent.total?.grandTotal) + credit) / 100,
+      payment: (cents(rent.total?.payment) + credit) / 100
+    };
+    twin.payments = [
+      {
+        amount: credit / 100,
+        // R23: from the figure's digits, never the stored text
+        date: `${digits.slice(6, 8)}/${digits.slice(4, 6)}/${digits.slice(0, 4)}`,
+        allocation
+      },
+      ...(Array.isArray(rent.payments) ? (rent.payments as AnyRecord[]) : [])
+    ];
+    return twin;
+  });
+  return { rows, excess };
+}
+
+// The figures of a ledger, through its twin (see the header).
 export function incomeParts(
+  rents: ReadonlyArray<Row | null | undefined> | null | undefined,
+  nowTerm: number = Number.POSITIVE_INFINITY
+): RowIncomeParts[] {
+  const { rows, excess } = _twinOf(rents);
+  const out = readParts(rows, nowTerm);
+  excess.forEach((e, i) => {
+    if (e <= 0) return;
+    const o = out[i];
+    const less = (x: number) => (Math.round(x * 100) - e) / 100;
+    o.bill = less(o.bill);
+    o.billedPassThrough = less(o.billedPassThrough);
+    o.cashPassThrough = less(o.cashPassThrough);
+    o.duePassThrough = less(o.duePassThrough);
+    o.excessPassThrough = less(o.payments[0]);
+    o.payments = o.payments.slice(1);
+  });
+  return out;
+}
+
+// The main branch's reading of a ledger (its twin's).
+function readParts(
   rents: ReadonlyArray<Row | null | undefined> | null | undefined,
   nowTerm: number = Number.POSITIVE_INFINITY
 ): RowIncomeParts[] {
@@ -463,4 +607,13 @@ export function incomeParts(
     counted = total;
   }
   return out;
+}
+
+// The building lines of one rent as a payment can pay them ([line key, euros]): those of its twin,
+// what rentmanager `_computeOwedLines` lists, unless a bill smaller than its lines cuts the last
+// ones. Exported for the tests.
+export function _buildingLanesOf(rent: Row): [string, number][] {
+  return prepare(_twinOf([rent]).rows[0] as Row, 0, 0)
+    .lanes.filter(isBuilding)
+    .map((l) => [l.key, l.amount / 100]);
 }

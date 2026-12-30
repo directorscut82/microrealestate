@@ -293,7 +293,9 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(cellsOf(rowOf(COLLECTED))).toEqual([COLLECTED, '0,00 €', '', '']);
     expect(cellsOf(rowOf(OWED))).toEqual([OWED, '0,00 €', '', '']);
     expect(
-      clean(container.querySelector('[data-cy="overviewEarlierYears"]').textContent)
+      clean(
+        container.querySelector('[data-cy="overviewEarlierYears"]').textContent
+      )
     ).toBe(`${EARLIER}: 1.930,00 €`);
   });
 
@@ -314,7 +316,10 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(colourOf(collected.children[1])).toEqual([]);
     expect(colourOf(owed.children[1])).toEqual([]);
     // the dot and its label are one flex row: when the label wraps (a phone) the dot stays beside it
-    for (const [tr, label] of [[collected, COLLECTED], [owed, OWED]]) {
+    for (const [tr, label] of [
+      [collected, COLLECTED],
+      [owed, OWED]
+    ]) {
       const dot = tr.children[0].querySelector('[aria-hidden="true"]');
       expect(dot.parentElement.className).toContain('flex');
       expect(dot.nextElementSibling.textContent).toBe(label);
@@ -352,6 +357,21 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(clean(note.textContent)).toBe(NOTE);
   });
 
+  it('hasPassThrough: a refund beside an unpaid repair (−50 received, 50 owed: sum 0) keeps the row and its line (L1B-INCOME)', async () => {
+    await renderOverview({
+      totals: {
+        ...CASE_2026,
+        passThrough: { received: -50, owed: 50, estimate: 0 },
+        ofYear: { ...CASE_2026.ofYear, passThrough: { settled: -50, left: 50 } }
+      }
+    });
+    expect(rowOf(COMMON)).toBeTruthy();
+    const line = projectionTable().nextElementSibling;
+    expect(clean(line.textContent)).toBe(
+      `${COLLECTED} −50,00 € · ${OWED} 50,00 €`
+    );
+  });
+
   it('the earlier-years line is the last one of the card: a dot of the owed colour, the money in the mono face, no card inside the card', async () => {
     await renderOverview({ year: 2027, totals: CASE_2027 });
     const table = projectionTable();
@@ -362,18 +382,22 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
     expect(line.parentElement).toBe(table.parentElement);
     expect(colourOf(line)).toEqual(['bg-oxide']);
     expect(line.className).toContain('flex');
-    expect(line.querySelector('[aria-hidden="true"]').nextElementSibling.textContent).toContain(EARLIER);
+    expect(
+      line.querySelector('[aria-hidden="true"]').nextElementSibling.textContent
+    ).toContain(EARLIER);
     // a status colour only on the dot
     expect(line.className).not.toMatch(/text-(oxide|olive)/);
     expect(line.className).not.toMatch(/border-l|border-r|border-s/);
-    expect(line.querySelector('.font-mono').textContent.replace(/\s/g, ' ')).toContain(
-      '1.930,00'
-    );
+    expect(
+      line.querySelector('.font-mono').textContent.replace(/\s/g, ' ')
+    ).toContain('1.930,00');
   });
 
   it('no earlier debt: the line is not drawn, not even as zero', async () => {
     await renderOverview({ totals: CASE_2026 });
-    expect(container.querySelector('[data-cy="overviewEarlierYears"]')).toBeNull();
+    expect(
+      container.querySelector('[data-cy="overviewEarlierYears"]')
+    ).toBeNull();
     await act(async () => root?.unmount());
     container.remove();
     await renderOverview({
@@ -382,7 +406,9 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
         ofYear: { ...CASE_2026.ofYear, earlierYears: 0.004 }
       }
     });
-    expect(container.querySelector('[data-cy="overviewEarlierYears"]')).toBeNull();
+    expect(
+      container.querySelector('[data-cy="overviewEarlierYears"]')
+    ).toBeNull();
   });
 
   it('no κοινόχρηστα at all: neither the row, nor the grey line, nor the note', async () => {
@@ -397,8 +423,12 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
       }
     });
     expect(rowOf(COMMON)).toBeUndefined();
-    expect(container.querySelector('[data-cy="overviewCommonChargesLine"]')).toBeNull();
-    expect(paragraphs().find((p) => clean(p.textContent) === NOTE)).toBeUndefined();
+    expect(
+      container.querySelector('[data-cy="overviewCommonChargesLine"]')
+    ).toBeNull();
+    expect(
+      paragraphs().find((p) => clean(p.textContent) === NOTE)
+    ).toBeUndefined();
   });
 
   it('only a debt of earlier years: the earlier line is drawn, the rest is zero', async () => {
@@ -416,9 +446,16 @@ describe('«Ετήσια προβολή»: the year holds its own months', () =>
         }
       }
     });
-    expect(cellsOf(rowOf(INCOME))).toEqual([INCOME, '0,00 €', '0,00 €', '0,00 €']);
+    expect(cellsOf(rowOf(INCOME))).toEqual([
+      INCOME,
+      '0,00 €',
+      '0,00 €',
+      '0,00 €'
+    ]);
     expect(
-      clean(container.querySelector('[data-cy="overviewEarlierYears"]').textContent)
+      clean(
+        container.querySelector('[data-cy="overviewEarlierYears"]').textContent
+      )
     ).toBe(`${EARLIER}: 500,00 €`);
   });
 });
@@ -447,8 +484,12 @@ describe('«Ετήσια προβολή»: an answer without `ofYear` renders as
     ]);
     expect(rowOf(COLLECTED)).toBeUndefined();
     expect(rowOf(OWED)).toBeUndefined();
-    expect(container.querySelector('[data-cy="overviewCommonChargesLine"]')).toBeNull();
-    expect(container.querySelector('[data-cy="overviewEarlierYears"]')).toBeNull();
+    expect(
+      container.querySelector('[data-cy="overviewCommonChargesLine"]')
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-cy="overviewEarlierYears"]')
+    ).toBeNull();
     // the note is straight under the table
     expect(clean(projectionTable().nextElementSibling.textContent)).toBe(NOTE);
   });
@@ -457,9 +498,9 @@ describe('«Ετήσια προβολή»: an answer without `ofYear` renders as
 describe('card 2 «Ανάλυση εσόδων & εξόδων»', () => {
   // the second table of the page: «Έσοδα», its two rows and the total
   const incomeRows = () =>
-    [...container.querySelectorAll('table')[1].querySelectorAll('tbody tr')].map(
-      cellsOf
-    );
+    [
+      ...container.querySelectorAll('table')[1].querySelectorAll('tbody tr')
+    ].map(cellsOf);
   const differenceFigure = () => {
     const label = [...container.querySelectorAll('span')].find(
       (s) => clean(s.textContent) === 'Διαφορά'
@@ -590,7 +631,13 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
   it('«Ανά κτίριο»: the income and the net, and each bracket, from `ofYear`; the owner expenses as they were', async () => {
     await renderOverview(answer(true));
     expect(buildingRows()).toEqual([
-      ['ΚΤΙΡΙΟ ΑΛΦΑ', '190,00 € (1.900,00 €)', '50,00 € (610,00 €)', '140,00 € (1.290,00 €)', '›']
+      [
+        'ΚΤΙΡΙΟ ΑΛΦΑ',
+        '190,00 € (1.900,00 €)',
+        '50,00 € (610,00 €)',
+        '140,00 € (1.290,00 €)',
+        '›'
+      ]
     ]);
   });
 
@@ -610,7 +657,13 @@ describe('«Ανά κτίριο» and «Ανά ιδιοκτήτη»', () => {
   it('without `ofYear` both tables read the old fields', async () => {
     await renderOverview(answer(false));
     expect(buildingRows()).toEqual([
-      ['ΚΤΙΡΙΟ ΑΛΦΑ', '0,00 € (2.600,00 €)', '50,00 € (610,00 €)', '−50,00 € (1.990,00 €)', '›']
+      [
+        'ΚΤΙΡΙΟ ΑΛΦΑ',
+        '0,00 € (2.600,00 €)',
+        '50,00 € (610,00 €)',
+        '−50,00 € (1.990,00 €)',
+        '›'
+      ]
     ]);
     expect(ownerRows()[0].slice(1, 2)).toEqual(['0,00 € (4.700,00 €)']);
   });
@@ -629,7 +682,10 @@ const LANGUAGES = ['en', 'el', 'fr-FR', 'de-DE', 'es-CO', 'pt-BR'];
 const KEY = 'Owed from earlier years';
 const AFTER = 'Rent owed to date';
 const rawFile = (l) =>
-  fs.readFileSync(path.join(__dirname, `../../locales/${l}/common.json`), 'utf8');
+  fs.readFileSync(
+    path.join(__dirname, `../../locales/${l}/common.json`),
+    'utf8'
+  );
 const apiFile = (l) =>
   JSON.parse(
     fs.readFileSync(
@@ -652,7 +708,9 @@ describe('the key «Owed from earlier years», in the six language files', () =>
     '%s: on the line immediately after «Rent owed to date»',
     (l) => {
       const lines = rawFile(l).split('\n');
-      const at = lines.findIndex((x) => x.startsWith(`  ${JSON.stringify(AFTER)}:`));
+      const at = lines.findIndex((x) =>
+        x.startsWith(`  ${JSON.stringify(AFTER)}:`)
+      );
       expect(at).toBeGreaterThan(-1);
       expect(lines[at + 1].startsWith(`  ${JSON.stringify(KEY)}:`)).toBe(true);
     }

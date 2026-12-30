@@ -1,0 +1,1224 @@
+{
+ "note": "L1B-INCOME: the step-0 cases as the main branch reads their twins (R18) (rent 300 from 01/10/2026, clock 15/12/2026 unless the case says). ip = incomeParts of the case month; chart = the dashboard bars of that month; overview = «Επισκόπηση» of the month’s year; tile = «Συνολικά έσοδα για το έτος» of the clock’s year; card = the building card «Από 01/01/<έτος>» (tenantRentThisYear). Read by refundInIncomeFigures.test.js (api) and refundInIncomeFigures.test.jsx (landlord, the card’s line).",
+ "cases": [
+  {
+   "name": "A0 −16 beside 20, nothing paid",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 0,
+    "duePassThrough": 4,
+    "leftPassThrough": 4,
+    "owedPassThrough": 4,
+    "leftRent": 300
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 0,
+    "incomeLeft": 300
+   },
+   "overview": {
+    "income": 600,
+    "incomeOwed": 300,
+    "passThroughReceived": 0,
+    "ofYearPassThroughSettled": 0,
+    "ofYearPassThroughLeft": 4,
+    "ownerIncome": 600
+   },
+   "tile": 600,
+   "card": {
+    "settled": 600,
+    "left": 300,
+    "passThrough": {
+     "settled": 0,
+     "left": 4
+    }
+   }
+  },
+  {
+   "name": "A1 −16 beside 20, 304 paid",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "B0 −50 beside 20 + 300, nothing paid",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 270
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 30,
+    "incomeLeft": 270
+   },
+   "overview": {
+    "income": 630,
+    "incomeOwed": 270,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 630
+   },
+   "tile": 630,
+   "card": {
+    "settled": 630,
+    "left": 270,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "B1 −50 beside 20 + 300, 270 paid",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "C1 −40 and no expense line, 260 paid",
+   "ip": {
+    "bill": 260,
+    "billedPassThrough": -40,
+    "cashPassThrough": -40,
+    "duePassThrough": -40,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -40,
+    "ofYearPassThroughSettled": -40,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -40,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "D1 two credits, two expense lines, a repair between, all paid",
+   "ip": {
+    "bill": 325,
+    "billedPassThrough": 25,
+    "cashPassThrough": 25,
+    "duePassThrough": 25,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 25,
+    "ofYearPassThroughSettled": 25,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 25,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "E1 contract VAT 24 %, −16 beside 20, all paid",
+   "ip": {
+    "bill": 376,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 372,
+    "incomeSettled": 372,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 1116,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 1116
+   },
+   "tile": 1044,
+   "card": {
+    "settled": 1116,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "E2 contract VAT 24 %, −50 beside 20, all paid",
+   "ip": {
+    "bill": 342,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 372,
+    "incomeSettled": 372,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 1116,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 1116
+   },
+   "tile": 1074,
+   "card": {
+    "settled": 1116,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "E3 contract VAT, extra charge 10 (+VAT) on the payment, −50 beside 20, all paid",
+   "ip": {
+    "bill": 351.99,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 381.99,
+    "incomeSettled": 381.99,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 1125.99,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 1125.99
+   },
+   "tile": 1074,
+   "card": {
+    "settled": 1125.99,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "F1 discount 20, −16 beside 20, all paid",
+   "ip": {
+    "bill": 284,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 280,
+    "incomeSettled": 280,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 840,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 840
+   },
+   "tile": 840,
+   "card": {
+    "settled": 840,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "F2 discount 20, −50 beside 20, all paid",
+   "ip": {
+    "bill": 250,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 280,
+    "incomeSettled": 280,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 840,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 840
+   },
+   "tile": 840,
+   "card": {
+    "settled": 840,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "G1 settlement discount 10, −50 beside 20, the rest paid",
+   "ip": {
+    "bill": 260,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 290,
+    "incomeSettled": 290,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 890,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 890
+   },
+   "tile": 890,
+   "card": {
+    "settled": 890,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "H1 carried credit 50 (Nov paid 350), −16 beside 20, the rest paid",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "H2 carried credit 50, −50 beside 20, the rest paid",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "I1 carried debt 300 (Nov unpaid), −16 beside 20, nothing paid",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 0,
+    "duePassThrough": 4,
+    "leftPassThrough": 4,
+    "owedPassThrough": 4,
+    "leftRent": 300
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 0,
+    "incomeLeft": 300
+   },
+   "overview": {
+    "income": 300,
+    "incomeOwed": 600,
+    "passThroughReceived": 0,
+    "ofYearPassThroughSettled": 0,
+    "ofYearPassThroughLeft": 4,
+    "ownerIncome": 300
+   },
+   "tile": 300,
+   "card": {
+    "settled": 300,
+    "left": 600,
+    "passThrough": {
+     "settled": 0,
+     "left": 4
+    }
+   }
+  },
+  {
+   "name": "I2 carried debt 300, −50 beside 20, all paid in Dec",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "J1 100 paid, THEN −16 arrives, then the rest",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "J2 312 paid, THEN −16 arrives",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 908,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 908
+   },
+   "tile": 908,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "J3 100 paid, THEN −50 arrives, then the rest",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "J4 312 paid, THEN −50 arrives",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 942,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 942
+   },
+   "tile": 942,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "K1 −16 first, then 100, then the rest",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "K3 −50 first, then 100, then the rest",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "K4 −50 first, then 312 (an overpayment of 42)",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 942,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 942
+   },
+   "tile": 942,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "L1 Dec paid 320 in full BEFORE; −50 lands on Jan (read 15/01/2027)",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 270
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 30,
+    "incomeLeft": 270
+   },
+   "overview": {
+    "income": 30,
+    "incomeOwed": 270,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 30
+   },
+   "tile": 30,
+   "card": {
+    "settled": 30,
+    "left": 270,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "N1 −50 on Dec, paid 270, read after Dec closed (15/01/2027, year 2026)",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": null,
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 0,
+   "card": {
+    "settled": 0,
+    "left": 300,
+    "passThrough": {
+     "settled": 0,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "O1 −50, 270 paid then taken back",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 270
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 30,
+    "incomeLeft": 270
+   },
+   "overview": {
+    "income": 630,
+    "incomeOwed": 270,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 630
+   },
+   "tile": 630,
+   "card": {
+    "settled": 630,
+    "left": 270,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "P1 exact cover: −300 and no expense line, rent 300, nothing paid",
+   "ip": {
+    "bill": 0,
+    "billedPassThrough": -300,
+    "cashPassThrough": -300,
+    "duePassThrough": -300,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": -300,
+    "ofYearPassThroughSettled": -300,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -300,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "P2 beyond the bill: −400 and no expense line, rent 300, nothing paid",
+   "ip": {
+    "bill": -100,
+    "billedPassThrough": -400,
+    "cashPassThrough": -400,
+    "duePassThrough": -400,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 1000,
+    "incomeOwed": 0,
+    "passThroughReceived": -400,
+    "ofYearPassThroughSettled": -400,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 1000
+   },
+   "tile": 1000,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": -400,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "P3 VAT paid by the credit: contract VAT 24 %, −360, nothing paid",
+   "ip": {
+    "bill": 12,
+    "billedPassThrough": -360,
+    "cashPassThrough": -360,
+    "duePassThrough": -360,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 372,
+    "incomeSettled": 360,
+    "incomeLeft": 12
+   },
+   "overview": {
+    "income": 1104,
+    "incomeOwed": 12,
+    "passThroughReceived": -360,
+    "ofYearPassThroughSettled": -360,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 1104
+   },
+   "tile": 1044,
+   "card": {
+    "settled": 1104,
+    "left": 12,
+    "passThrough": {
+     "settled": -360,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "P4 the discount cut beside an absorbed credit: 80 − 20, discount 330, nothing paid",
+   "ip": {
+    "bill": 30,
+    "billedPassThrough": 30,
+    "cashPassThrough": 0,
+    "duePassThrough": 0,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 0,
+    "incomeSettled": 0,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 0,
+    "incomeOwed": 0,
+    "passThroughReceived": 0,
+    "ofYearPassThroughSettled": 30,
+    "ofYearPassThroughLeft": 0
+   },
+   "tile": 0,
+   "card": {
+    "settled": 0,
+    "left": 0,
+    "passThrough": {
+     "settled": 30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "P5 an excess on a month carrying an older debt: Nov unpaid, −50 beside 20, 100 paid",
+   "ip": {
+    "bill": 270,
+    "billedPassThrough": -30,
+    "cashPassThrough": -30,
+    "duePassThrough": -30,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 270
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 30,
+    "incomeLeft": 270
+   },
+   "overview": {
+    "income": 430,
+    "incomeOwed": 470,
+    "passThroughReceived": -30,
+    "ofYearPassThroughSettled": -30,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 430
+   },
+   "tile": 430,
+   "card": {
+    "settled": 430,
+    "left": 470,
+    "passThrough": {
+     "settled": -30,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "Z1 control: no credit, expense 20, 320 paid",
+   "ip": {
+    "bill": 320,
+    "billedPassThrough": 20,
+    "cashPassThrough": 20,
+    "duePassThrough": 20,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 20,
+    "ofYearPassThroughSettled": 20,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 20,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "Z2 control: expense LOWERED 20 → 4 after 100 paid, then the rest",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 900,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 900
+   },
+   "tile": 900,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "Z3 control: expense lowered 20 → 4 after 312 paid",
+   "ip": {
+    "bill": 304,
+    "billedPassThrough": 4,
+    "cashPassThrough": 4,
+    "duePassThrough": 4,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 300,
+    "incomeSettled": 300,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 908,
+    "incomeOwed": 0,
+    "passThroughReceived": 4,
+    "ofYearPassThroughSettled": 4,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 908
+   },
+   "tile": 908,
+   "card": {
+    "settled": 900,
+    "left": 0,
+    "passThrough": {
+     "settled": 4,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "Q1 a damaged ledger: Dec 300 unpaid; Jan carries it, holds −40 and no grandTotal",
+   "ip": {
+    "bill": 0,
+    "billedPassThrough": 0,
+    "cashPassThrough": 0,
+    "duePassThrough": 0,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 0
+   },
+   "chart": {
+    "incomeBilled": 0,
+    "incomeSettled": 0,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 0,
+    "incomeOwed": 300,
+    "passThroughReceived": 0,
+    "ofYearPassThroughSettled": 0,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 0
+   },
+   "tile": 0,
+   "card": {
+    "settled": 0,
+    "left": 0,
+    "passThrough": {
+     "settled": 0,
+     "left": 0
+    }
+   }
+  },
+  {
+   "name": "Q2 a term stored as padded text: Jan, rent 300, −40 and no expense line, nothing paid",
+   "ip": {
+    "bill": 260,
+    "billedPassThrough": -40,
+    "cashPassThrough": -40,
+    "duePassThrough": -40,
+    "leftPassThrough": 0,
+    "owedPassThrough": 0,
+    "leftRent": 260
+   },
+   "chart": {
+    "incomeBilled": 0,
+    "incomeSettled": 0,
+    "incomeLeft": 0
+   },
+   "overview": {
+    "income": 0,
+    "incomeOwed": 260,
+    "passThroughReceived": -40,
+    "ofYearPassThroughSettled": -40,
+    "ofYearPassThroughLeft": 0,
+    "ownerIncome": 0
+   },
+   "tile": 40,
+   "card": {
+    "settled": 40,
+    "left": 260,
+    "passThrough": {
+     "settled": -40,
+     "left": 0
+    }
+   }
+  }
+ ]
+}

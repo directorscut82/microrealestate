@@ -177,6 +177,27 @@ describe('the bars: dark = paid by now, light = left, whenever the money came', 
     ]);
   });
 
+  it('hasMoney: a month a credit line paid in full, nothing recorded on it, keeps its bar (L1B-INCOME)', async () => {
+    // rent 300 − a credit line of 300: no money recorded, nothing left, 300 of its rent paid by the credit
+    const { data } = await renderYear([
+      // the reviewer's case 2: a carried credit paid the rent, the refund the repair: nothing
+      // recorded, no rent received on the month, 300 settled; the server says 300 handed back
+      {
+        ...DEC,
+        paid: 0,
+        notPaid: 0,
+        incomePaid: 0,
+        incomeNotPaid: 0,
+        incomeSettled: 300,
+        incomeLeft: 0,
+        handedBack: 300
+      }
+    ]);
+    expect(data && data.map((d) => [d.month, d.paid, d.notPaid])).toEqual([
+      ['122020', 300, 0]
+    ]);
+  });
+
   it('a figure of zero is a figure: a month with nothing settled reads 0, not the money recorded on it', async () => {
     const { data } = await renderYear([DEC]);
     expect(data[0].paid).toBe(0);

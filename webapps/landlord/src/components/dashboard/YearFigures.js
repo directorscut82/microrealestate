@@ -73,7 +73,12 @@ export default function YearFigures({ className, dashboardData }) {
           name: revenuesMoment.format('MMM'),
           yearMonth: moment(revenues.month, 'MMYYYY').format('YYYY.MM'),
           // the card is drawn whenever the month holds money, whatever part of it is rent
-          hasMoney: revenues.notPaid !== 0 || revenues.paid !== 0,
+          // (or a credit line's excess handed back on it: a payment on the month's twin, which the
+          // main branch shows; the server's `handedBack` is absent when there is none)
+          hasMoney:
+            revenues.notPaid !== 0 ||
+            revenues.paid !== 0 ||
+            (Number(revenues.handedBack) || 0) > 0,
           // a bar says how much of THAT month's own rent is paid by now (dark) and how much is not
           // (light), whenever the money came; an older answer has the money recorded on the month
           paid: revenues.incomeSettled ?? revenues.incomePaid ?? revenues.paid,

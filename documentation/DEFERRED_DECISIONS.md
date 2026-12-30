@@ -381,6 +381,59 @@ already partly paid reads on the dashboard as a figure lowered later does (Ρε�
 the order of events, rent the same); a credit beyond the expense lines leaves the rent
 bucket the same in both orders, as on the main branch (`creditLineOwed.test.js`).
 
+Since L1B-INCOME (30/12/2026, the landlord's decision «the rent income stays whole»; ruling R18)
+the INCOME figures read such a line through its TWIN (`incomeparts.ts _twinOf`): the same ledger
+where the month's expense lines hold their netted amounts in place (as above), its stored bill and
+paid total are higher by the excess, and its first payment is one of the excess, dated the first day
+of its term as the main branch's `figure()` reads the term (DD/MM/YYYY from its digits, never from the
+stored text: a term stored as ' 2027010100 ' dates it 01/01/2027), naming the month's own lines in
+the order a payment pays them. A row has a twin only if the main branch can read it as the bill of a
+month: its `total.grandTotal` holds a figure (R20) and its `term` a whole YYYYMMDDHH figure naming a
+real calendar day, hour 00 to 23 (R23); any other row is its own twin, left exactly as stored. A term
+that `figure()` reads and the readers do not (padded or exponent text): the bars and the term-recorded
+figures of «Επισκόπηση» leave such a row out, because of the database's year filter (`$substrBytes` on
+the stored text) as well as `moment`, on the twin as on the main branch. Every income figure of
+every reader (the bars, the tile «Συνολικά έσοδα για το έτος», «Επισκόπηση», the owners, the buildings,
+the building card) is the main branch's reading of the twin; every pass-through figure is the twin's
+less the excess, so «Κοινόχρηστα ενοικιαστών» may read below 0; what is owed is the twin's (the
+excess is money: it settles the oldest bill first, as any payment does). A credit
+line never changes what a tenant owes in total: at every bound, Σ owedByMonth on the twin equals Σ
+on the stored ledger, and «Επισκόπηση» of the year of today and the building card show the main
+branch's total for the stored ledger (in that sample: 54.894 ledgers, 54.576 damaged, fourteen forms
+of a term among them, 366.594 bounds, 0 differ at whole cents; apart, in sub-cents: 1.596 ledgers up
+to 2 cents and 119 answers of the screens a cent or two off; `refundInIncomeOwed.test.js`). Because
+the excess is money and money settles the oldest bill first, as a payment does, the POOLED debt of
+an earlier year («Επισκόπηση» of that year) can read lower and the credit's year higher by the same
+amount (1.408 whole-cent ledgers in that sample); the «earlier years» line of the building card and
+of the overview's year card is read line by line and does not move with the pooled debt; it can
+move in two cases, both as the main branch reads the twin: by what a credit larger than its own
+month's lines leaves, and when the netting leaves less room on a line that an earlier payment named,
+so that part of that payment settles the oldest bill instead, even with no excess at all (100 → 84). Whatever the main branch
+reads for such a payment is what the change reads: a credit larger than its month's bill reads as a
+payment larger than its month (300 − 400, nothing paid: 300 of the month's rent settled, the 100
+beyond counted as income, as an overpayment is); a credit that reaches VAT pays it and the tile
+leaves that part out, as it does for a payment that names VAT; the order of events moves the figures
+exactly as it moves them on the two twins (on 12.821 pairs of generated ledgers, in that sample: 1.086
+move, 346 by more than the lowered-expense control on the main branch). Measured on generated ledgers
+(in that sample: 11.525 ledgers holding an excess from 4.000 seeds, 2.740 with two rows of one
+term, 634 damaged, 4.898 with a form of a term, against the reviewer's twin
+`fixtures/twinIndependent.js` with the lead's R20 and R23, which `_twinOf` equals field by field on
+whole-cent ledgers; the dates of R23 are tested apart, by literals): every figure of a row that has a
+twin equals the main branch's reading of the twin at
+whole cents (0 of 2.102 stored building lines hold sub-cents), and in that sample on sub-cent ledgers
+too; the one figure read off the stored ledger is the building card's `tenantRentYTD.owed`, which
+only an older client draws (in that sample 478 ledgers off the twin's, by up to 0,02). For two rows of one term the
+main branch's own reading is kept (it reads the parts of the first row for every row of a term).
+WHAT IS SHOWN: the building card and its line «Κοινόχρηστα ενοικιαστών» whenever any of their
+figures is not zero; the overview's row «Κοινόχρηστα ενοικιαστών» whenever any of its figures, or the
+year's settled or left pass-through, is not zero; the dashboard's month when money is recorded on it
+or an excess is handed back on it (`handedBack`, a field of the month the server sets only then: a
+month without a credit line answers byte for byte as before, and a month a carried credit alone
+settled stays hidden, as on the main branch). Without a credit line every one of these answers
+as before: every stored building and month of the sandbox's copy, and the generated ledgers
+(`refundInIncomeFigures.test.js`, `refundInIncomeLedgers.test.js`, `refundInIncomeTwin.test.js`,
+`refundInIncomeOwed.test.js`).
+
 **Not rebuilt.** A ledger whose carried balances were already wrong before this
 shipped is not repaired by itself: it stays as stored until a payment is saved or
 changed on an older month, and is then put right from that month on. The landlord's
