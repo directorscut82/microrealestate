@@ -1,3 +1,6 @@
+import currencyCodes from 'currency-codes';
+import getSymbolFromCurrency from 'currency-symbol-map';
+import i18n from '../../i18n';
 export const formatNumber = (
   locale = 'en',
   currency = 'EUR',
@@ -18,6 +21,54 @@ export const formatDecimal = (locale = 'en', value, fractionDigits = 2) =>
     maximumFractionDigits: fractionDigits
   }).format(value);
 
+// The currency tokens this app prints money with (formatNumber: «€», «$», «US$», «EUR», «F CFA»…),
+// in each of its languages (i18n.js, the languages of the organisation form) and for each
+// currency the organisation form offers (LandlordForm.js: the currency-codes data that has a
+// symbol) or this runtime lists. Built once, on first need. Any other currency is printed by
+// its code: CODE_FIRST / CODE_LAST below.
+let printedTokens = null;
+const currencyTokens = () => {
+  if (!printedTokens) {
+    const codes = new Set([
+      ...currencyCodes.data
+        .filter(({ code }) => getSymbolFromCurrency(code))
+        .map(({ code }) => code),
+      ...(Intl.supportedValuesOf ? Intl.supportedValuesOf('currency') : [])
+    ]);
+    const tokens = new Set();
+    for (const locale of i18n.locales) {
+      for (const currency of codes) {
+        Intl.NumberFormat(locale, { style: 'currency', currency })
+          .formatToParts(1234.56)
+          .forEach(({ type, value }) => type === 'currency' && tokens.add(value));
+      }
+    }
+    printedTokens = [...tokens];
+  }
+  return printedTokens;
+};
+
+const FIGURES = /^[\d.,\s]*$/;
+// A currency printed by its code, a space between it and the figures («1.234,56 XAU», «XCG 1,234.56»).
+const CODE_FIRST = /^[A-Z]{3}(\s[\d.,\s]*)$/;
+const CODE_LAST = /^([\d.,\s]*\s)[A-Z]{3}$/;
+// The figures of a typed amount: the text itself when it holds only digits, dots, commas and
+// spaces; without its currency token when ONE such token, or code, is at its very start or end;
+// else null.
+const figuresOf = (text) => {
+  const body = text.trim();
+  if (FIGURES.test(body)) return body;
+  for (const token of currencyTokens()) {
+    const rest = body.startsWith(token)
+      ? body.slice(token.length)
+      : body.endsWith(token)
+        ? body.slice(0, -token.length)
+        : null;
+    if (rest !== null && FIGURES.test(rest)) return rest;
+  }
+  const code = CODE_FIRST.exec(body) || CODE_LAST.exec(body);
+  return code ? code[1] : null;
+};
 // Parse a human-typed money string into a number, handling BOTH the Greek
 // grouped format ("1.234,56") and the English one ("1,234.56"): whichever
 // separator is rightmost is the decimal separator, the other is a thousands
@@ -34,7 +85,12 @@ export const parseGreekMoney = (raw) => {
   const text = String(raw == null ? '' : raw);
   // A minus or a dash of any kind, or parentheses: a negative amount, never charged as +.
   if (/[-\u2010-\u2014\u2212\uFE63\uFF0D()]/.test(text)) return NaN;
-  let s = text.replace(/[^\d.,]/g, '');
+  // Anything else but digits, dots, commas, spaces and ONE currency token as this app prints
+  // money at the very start or end (a letter, an exponent, «+», a second token): not a number,
+  // never stripped out and read («1o0» was 10, «12abc34» 1234; order MONEY-TEXT).
+  const figures = figuresOf(text);
+  if (figures === null) return NaN;
+  let s = figures.replace(/[^\d.,]/g, '');
   if (!s) return NaN;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');

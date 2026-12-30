@@ -718,3 +718,128 @@ describe('the panel — a refusal appearing keeps the box being typed in', () =>
     expect(panelBox('tenant', W)).toBe(el);
   });
 });
+
+// MONEY-TEXT (order of 30/12/2026): a text with a letter or another sign was read with that
+// character stripped out («1o0» sent 10, «12abc34» 1234). Each box refuses it now as it
+// refuses a typed minus: nothing sent, the box marked, a sentence under it.
+const SLIPS = ['1o0', '12abc34', '1e2', '12,5o', '1ο0', '+50', '50%', '5€0', '€€50'];
+
+describe('MONEY-TEXT — the form: a text with a letter or a sign is refused as «-50» is', () => {
+  const state = async (text, where) => {
+    mockAdd.mockClear();
+    await where(text);
+    await press(EL.Add);
+    const out = {
+      sent: mockAdd.mock.calls.length,
+      marked: dlg().querySelectorAll('[aria-invalid=true]').length,
+      sentences: errors().length
+    };
+    act(() => root.render(null));
+    return out;
+  };
+  const amountWith = (text) => addWith(text);
+  const ownerWith = async (text) => {
+    await addWith('100');
+    await click(box('#trackOwnerExpense'));
+    await type(box('#ownerAmount'), text);
+  };
+  const perFlatWith = async (text) => {
+    await addWith('100', 'fixed');
+    const [a, b] = perFlat();
+    await type(a, '40');
+    await type(b, text);
+  };
+
+  it.each(SLIPS)('«Ποσό» «%s»: nothing sent, «Μη έγκυρη μορφή»', async (text) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(errors()).toEqual([REFUSED.unreadable]);
+    expect(box('#amount').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it.each(SLIPS)('«Ποσό» «%s»: the state of «-50» (nothing sent, one box marked, one sentence)', async (text) => {
+    expect(await state(text, amountWith)).toEqual(await state('-50', amountWith));
+  });
+
+  it.each(SLIPS)('«Μηνιαίο ποσό ιδιοκτήτη» «%s»: nothing sent, the sentence of «-50»', async (text) => {
+    await ownerWith(text);
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(errors()).toEqual([REFUSED.owner]);
+  });
+
+  it.each(['1o0', '12abc34', '1e2'])('«Σταθερό» per-flat «%s»: refused as «-50», that box marked', async (text) => {
+    expect(await state(text, perFlatWith)).toEqual(await state('-50', perFlatWith));
+    await perFlatWith(text);
+    await press(EL.Add);
+    expect(perFlat().map((el) => el.getAttribute('aria-invalid'))).toEqual(['false', 'true', 'false']);
+  });
+
+  it.each([
+    ['12 €', 12],
+    ['€ 12', 12],
+    ['1 234,50', 1234.5],
+    ['1\u00a0234,50', 1234.5]
+  ])('«Ποσό» «%s» is read as before → %p', async (text, n) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(sentAdd().amount).toBe(n);
+  });
+});
+
+describe('MONEY-TEXT — the month box: a text with a letter or a sign is refused as «-50» is', () => {
+  const REFUSAL = EL['Please enter a valid amount for {{name}}'].replace('{{name}}', 'NB-Νερό');
+  it.each(SLIPS)('the tenants’ box «%s»: marked, said why, out of the total, the month NOT saved', async (text) => {
+    await openPanel();
+    await type(panelBox('tenant', W), text);
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('true');
+    expect(refusalOf('tenant', W)).toBe(REFUSAL);
+    expect(headerTotal()).toBe('50.5');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it.each(['1o0', '12abc34'])('the owners’ box «%s»: marked, the month NOT saved, out of the total', async (text) => {
+    await openPanel();
+    await type(panelBox('owner', O), text);
+    expect(panelBox('owner', O).getAttribute('aria-invalid')).toBe('true');
+    expect(headerTotal()).toBe('1234.56');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['12 €', 12],
+    ['€ 12', 12],
+    ['1 234,50', 1234.5]
+  ])('the tenants’ box «%s» is read as before → %p', async (text, n) => {
+    await openPanel();
+    await type(panelBox('tenant', W), text);
+    await saveMonth();
+    expect(amounts(sentMonth()).tenants).toEqual([[W, n]]);
+  });
+});
+
+describe('MONEY-TEXT — a refused text put right is sent as typed', () => {
+  it('«Ποσό» «1o0», pressed, then «100»: 100 sent, once', async () => {
+    await addWith('1o0');
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    await type(box('#amount'), '100');
+    await press(EL.Add);
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+    expect(sentAdd().amount).toBe(100);
+  });
+  it('the month box «12abc34», pressed, then «1.234»: 1234 saved, once', async () => {
+    await openPanel();
+    await type(panelBox('tenant', W), '12abc34');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+    await type(panelBox('tenant', W), '1.234');
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('false');
+    await saveMonth();
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(amounts(sentMonth()).tenants).toEqual([[W, 1234]]);
+  });
+});

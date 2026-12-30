@@ -150,8 +150,9 @@ export function chargeableOf(override, parsed) {
  * an exponent, a sign, two decimal marks, a third decimal, a grouping not by threes): NaN; nothing
  * typed: null. The api reads the text the bell sends by the same rule (services/api
  * billparser/amounttotype.ts `centsOfText`), held to one table of cases with this one. Not the
- * shared readMoneyBox, which strips what is not a digit before it reads (the accepted card's «Ποσό»
- * keeps it).
+ * shared readMoneyBox / parseGreekMoney (the accepted card's «Ποσό»), which reads a dot or a comma
+ * as the decimal mark by its own rules («1,234» is refused there too) and allows one currency token
+ * as the app prints money, or a three-capital code, at either end.
  */
 export function typedAmountText(text) {
   const raw = String(text == null ? '' : text);

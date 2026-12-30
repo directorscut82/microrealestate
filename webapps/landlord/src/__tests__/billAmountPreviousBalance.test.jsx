@@ -530,3 +530,38 @@ describe('R5 — «Δημιουργία νέας δαπάνης» chosen again a
     }
   });
 });
+
+// MONEY-TEXT (order of 30/12/2026): the accepted card's «Ποσό» with a letter or a sign was
+// sent with that character stripped out («12abc34» → a bill of 1.234,00). The confirm refuses
+// it now as it refuses «-50»: nothing sent, the same toast.
+describe('MONEY-TEXT — the window: «Ποσό» with a letter or a sign is refused as «-50» is', () => {
+  const refusedWith = async (typed) => {
+    mockToast.error.mockClear();
+    await openWindow([matched(PLAIN)]);
+    await type(typed);
+    const bill = await confirm();
+    const toasts = mockToast.error.mock.calls.map((c) => c[0]);
+    act(() => root.render(null));
+    mockConfirmBills.mockClear();
+    return { bill, toasts };
+  };
+  it.each(['1o0', '12abc34', '1e2', '12,5o', '1ο0', '+50', '5€0', '€€50'])(
+    '«%s»: nothing sent, «Καταχωρίστε έγκυρο ποσό για …» — as «-50»',
+    async (typed) => {
+      const slip = await refusedWith(typed);
+      expect(slip).toEqual({
+        bill: null,
+        toasts: ['Καταχωρίστε έγκυρο ποσό για tb-bill.pdf']
+      });
+      expect(slip).toEqual(await refusedWith('-50'));
+    }
+  );
+  it.each([
+    ['12 €', 12],
+    ['€ 12', 12],
+    ['1 234,50', 1234.5]
+  ])('«%s» is read as before → %p', async (typed, n) => {
+    const { bill } = await sent(PLAIN, typed);
+    expect(bill).toMatchObject({ totalAmount: n });
+  });
+});

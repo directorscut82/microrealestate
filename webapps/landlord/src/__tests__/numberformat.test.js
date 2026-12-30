@@ -9,12 +9,19 @@
  *      app itself prints one thousand («1.234,00 €»);
  *   R3 no dot, one comma then exactly three digits («1,234») → not a number: Greek 1,234
  *      or English one thousand cannot be told apart, and money has no third decimal;
- *   R4 everything else as before.
+ *   R4 everything else as before;
+ *   R5 (order MONEY-TEXT) apart from spaces of every kind and ONE euro sign at the very start
+ *      or end, nothing but digits, dots and commas: a letter of any alphabet, an exponent,
+ *      «+», «%», «/», an apostrophe, a second euro sign or one in the middle → not a number.
+ *      It used to be stripped out before reading: «1o0» was 10, «12abc34» 1234.
  * Invented amounts only.
  */
-import { amountEdited } from '../utils/billExpensePrefill';
+import { amountEdited, typedAmountText } from '../utils/billExpensePrefill';
+import { formatSeedAmount } from '../components/buildings/BillReadFields';
+import { amountSent, amountShown } from '../utils/receiptWindow';
 import {
   formatMoneyBox,
+  formatNumber,
   parseGreekMoney,
   readMoneyBox
 } from '../utils/numberformat';
@@ -52,8 +59,8 @@ describe('R1 — a sign means «not a number»', () => {
     expect(read(text)).toBe(NAN);
   });
 
-  it('«+50» stays as before: 50 (a plus does not flip a charge)', () => {
-    expect(read('+50')).toBe(50);
+  it('«+50» is not a number either (MONEY-TEXT: a plus is a sign the box does not read)', () => {
+    expect(read('+50')).toBe(NAN);
   });
 });
 
@@ -289,5 +296,464 @@ describe('formatMoneyBox — what a box shows for a stored number', () => {
     expect(formatMoneyBox('el', undefined)).toBe('');
     expect(formatMoneyBox('el', null)).toBe('');
     expect(formatMoneyBox('el', '')).toBe('');
+  });
+});
+
+// ── MONEY-TEXT (order of 30/12/2026) ────────────────────────────────────────────────────
+// Every kind of space JavaScript's \s knows (the white space of Unicode's Zs, the tab and
+// line breaks, the byte-order mark): what «spaces of every kind» means here.
+const SPACES = [
+  '\t', '\n', '\v', '\f', '\r', ' ', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002',
+  '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u2028',
+  '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'
+];
+
+describe('R5 — a text with anything but digits, dots, commas, spaces and one currency token at an end is not a number', () => {
+  it.each([
+    // the order's four slips of the hand
+    '1o0',
+    '12abc34',
+    '1e2',
+    '12,5o',
+    // Latin letters
+    'l00',
+    'O50',
+    '5O',
+    '1E2',
+    '1,2e3',
+    'x50',
+    'Infinity',
+    'NaN',
+    '0x10',
+    // Greek letters (an omicron for a zero, a capital epsilon for an exponent)
+    '1ο0',
+    '12,5ο',
+    'Ο100',
+    '50α',
+    '1Ε2',
+    '50 ευρώ',
+    'ευρώ 50',
+    'Ω',
+    // signs
+    '+50',
+    '50+',
+    '50%',
+    '1/2',
+    "1'234,50",
+    '1’234,50',
+    '50#',
+    '50*',
+    '50_',
+    '50=',
+    // a code glued to the figures, in small letters, of two or four letters; a token twice or
+    // in the middle
+    '12ABC',
+    'ABC12',
+    '1OOO',
+    '12 abc',
+    '12 ABCD',
+    'ABCD 12',
+    'AB 12',
+    '12 AB',
+    'XAU 12 XAU',
+    '12 XAU €',
+    'EUR 12 EUR',
+    '€ 12 $',
+    '12 € 5',
+    '1.234 USD,56',
+    '12 EUR€',
+    '12 eur',
+    // euro signs: a second one, one in the middle
+    '€€50',
+    '50€€',
+    '€50€',
+    '€ 50 €',
+    '5€0',
+    '50 € 0',
+    '1.2€34',
+    // other digits and invisible characters are not ours either
+    '٥٠',
+    '５０',
+    '50\u200b',
+    '\u200b50'
+  ])('«%s» → NaN', (text) => {
+    expect(read(text)).toBe(NAN);
+  });
+
+  it.each([
+    ['12 €', 12],
+    ['€ 12', 12],
+    ['€12', 12],
+    ['12€', 12],
+    ['  12 €  ', 12],
+    [' € 12 ', 12],
+    ['1 234,50', 1234.5],
+    ['1\u00a0234,50', 1234.5],
+    ['1\u2009234,50', 1234.5],
+    ['1\u202f234,50', 1234.5],
+    ['\t50\n', 50],
+    ['€\u00a01.234,56', 1234.56],
+    ['1.234,56\u00a0€', 1234.56],
+    ['1,234.56 €', 1234.56],
+    // the app's own printed money in another currency or language (R1 of the review)
+    ['1.234,56 $', 1234.56],
+    ['EUR 1.234,56', 1234.56],
+    ['50 EUR', 50],
+    ['EUR 50', 50],
+    ['$50', 50],
+    ['£50', 50],
+    ['US$ 12', 12],
+    ['12 $US', 12],
+    ['1.234,56 JP¥', 1234.56],
+    ['1\u202f234,56 F\u202fCFA', 1234.56],
+    ['R$\u00a01.234,56', 1234.56],
+    // a currency the app has no sign for, printed by its code (R4 of the second review)
+    ['1.234,56 XAU', 1234.56],
+    ['XCG 1,234.56', 1234.56],
+    ['12 ABC', 12],
+    ['ABC 12', 12],
+    ['12\u00a0XQZ', 12],
+    ['XQZ\u202f1.234,56', 1234.56]
+  ])('spaces of every kind and one currency token at an end are read as before: «%s» → %s', (text, n) => {
+    expect(read(text)).toBe(n);
+  });
+
+  it.each(SPACES.map((s) => [s.codePointAt(0).toString(16)]))(
+    'a space U+%s between the figures is read as before',
+    (hex) => {
+      const s = String.fromCodePoint(parseInt(hex, 16));
+      expect(read(`1${s}234,50`)).toBe(1234.5);
+      expect(read(`${s}50${s}€${s}`)).toBe(50);
+    }
+  );
+
+  it('the list of spaces is every character \\s matches, no more and no fewer', () => {
+    const matched = [];
+    for (let cp = 0; cp <= 0xffff; cp++) {
+      if (/\s/.test(String.fromCharCode(cp))) matched.push(String.fromCharCode(cp));
+    }
+    expect(matched).toEqual(SPACES);
+  });
+
+  it.each(['1o0', '12abc34', '1e2', '12,5o', '+50', '5€0'])(
+    'readMoneyBox «%s» → not a number (the boxes of the form and the panel)',
+    (text) => {
+      expect(readMoneyBox(text)).toBeNaN();
+    }
+  );
+});
+
+// The function of `nas` (b159c6dd), frozen here: what every text read before this order.
+const nasParseGreekMoney = (raw) => {
+  const text = String(raw == null ? '' : raw);
+  if (/[-\u2010-\u2014\u2212\uFE63\uFF0D()]/.test(text)) return NaN;
+  let s = text.replace(/[^\d.,]/g, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma < 0 && /^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
+    return Number(s.replace(/\./g, ''));
+  }
+  if (lastDot < 0 && /^[1-9]\d{0,2},\d{3}$/.test(s)) return NaN;
+  if (lastComma > lastDot) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (lastDot > lastComma) {
+    s = s.replace(/,/g, '');
+  } else {
+    s = s.replace(',', '.');
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+};
+
+// The app's languages and the currencies an organisation can have, as the organisation form
+// lists them (LandlordForm.js), and the runtime's own currencies.
+const fs = require('fs');
+const path = require('path');
+const cc = require('currency-codes');
+const getSymbolFromCurrency = require('currency-symbol-map');
+const LANDLORD_FORM = fs.readFileSync(
+  path.join(__dirname, '../components/organization/LandlordForm.js'),
+  'utf8'
+);
+const FORM_LANGUAGES = [
+  ...LANDLORD_FORM.slice(
+    LANDLORD_FORM.indexOf('const languages = ['),
+    LANDLORD_FORM.indexOf('];', LANDLORD_FORM.indexOf('const languages = ['))
+  ).matchAll(/value: '([^']+)'/g)
+].map((m) => m[1]);
+const CURRENCIES = [
+  ...new Set([
+    ...cc.data.filter(({ code }) => getSymbolFromCurrency(code)).map(({ code }) => code),
+    ...Intl.supportedValuesOf('currency')
+  ])
+];
+// Every currency token the app prints, found by taking the printed number out of its printed
+// money (not by the function's own way of building them).
+const TOKENS = (() => {
+  const out = new Set();
+  for (const locale of FORM_LANGUAGES) {
+    const figures = new Intl.NumberFormat(locale, { minimumFractionDigits: 2 }).format(1234.56);
+    for (const currency of CURRENCIES) {
+      out.add(formatNumber(locale, currency, 1234.56).replace(figures, '').trim());
+    }
+  }
+  return [...out];
+})();
+
+describe('R5 — the currency tokens come from the app’s own lists', () => {
+  it('the languages of the organisation form are the app’s languages (i18n.js)', () => {
+    expect([...FORM_LANGUAGES].sort()).toEqual([...require('../../i18n').locales].sort());
+  });
+  it('the organisation form still offers the currency-codes data that has a symbol', () => {
+    expect(LANDLORD_FORM).toMatch(
+      /\.\.\.cc\.data\s*\.reduce\(\(acc, \{ code, currency \}\) => \{\s*const symbol = getSymbolFromCurrency\(code\);\s*if \(symbol\) \{/
+    );
+  });
+  it('the table: six languages, every currency, over 200 tokens, none of one Latin letter', () => {
+    expect(FORM_LANGUAGES).toHaveLength(6);
+    expect(CURRENCIES.length).toBeGreaterThan(160);
+    expect(TOKENS.length).toBeGreaterThan(200);
+    expect(TOKENS.filter((t) => /^[A-Za-z]$/.test(t) || t === '')).toEqual([]);
+  });
+});
+
+describe('R5 — a currency the organisation form does not offer is printed by its code and read back', () => {
+  it.each(['XAU', 'XCG', 'XQZ'])('%s, in every language, 0,5 / 12 / 1.234,56 / 1.234.567,89', (currency) => {
+    const wrong = [];
+    for (const locale of FORM_LANGUAGES) {
+      for (const value of [0.5, 12, 1234.56, 1234567.89]) {
+        const text = formatNumber(locale, currency, value);
+        if (parseGreekMoney(text) !== value) wrong.push(`${locale} «${text}»`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('R5 — a sign that holds a dot (French «Cg.») is read as the money printed', () => {
+  it('«1 234,56 Cg.» → 1234.56 (the main branch read 123456 out of it)', () => {
+    const text = '1\u202f234,56\u00a0Cg.';
+    expect(read(text)).toBe(1234.56);
+    expect(nasParseGreekMoney(text)).toBe(123456);
+  });
+});
+
+describe('R5 — the app’s own printed money reads back, every language × every currency', () => {
+  it.each([0.5, 12, 1234.56, 1234567.89])('formatNumber(language, currency, %p) → itself', (value) => {
+    const wrong = [];
+    let read = 0;
+    for (const locale of FORM_LANGUAGES) {
+      for (const currency of CURRENCIES) {
+        const text = formatNumber(locale, currency, value);
+        const { maximumFractionDigits } = new Intl.NumberFormat(locale, {
+          style: 'currency',
+          currency,
+          minimumFractionDigits: 2
+        }).resolvedOptions();
+        const f = 10 ** maximumFractionDigits;
+        if (parseGreekMoney(text) !== Math.round(value * f) / f) wrong.push(`${locale} ${currency} «${text}»`);
+        read++;
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(read).toBe(FORM_LANGUAGES.length * CURRENCIES.length);
+  });
+  it.each([
+    '1o0',
+    '12abc34',
+    '1e2',
+    '12,5o',
+    '12ABC',
+    '1OOO',
+    '12 abc',
+    '12 ABCD',
+    'AB 12',
+    'EUR 12 EUR',
+    '12 € 5'
+  ])(
+    'the slips stay refused: «%s» → NaN',
+    (text) => {
+      expect(read(text)).toBe(NAN);
+    }
+  );
+});
+
+// What may stand around the figures, said character by character: digits, dots, commas and
+// spaces, and ONE token of TOKENS at the very start or the very end. The figures, or null.
+const figuresAllowed = (text) => {
+  const isFigure = (c) => SPACES.includes(c) || '0123456789.,'.includes(c);
+  if ([...text].every(isFigure)) return text;
+  const body = text.trim();
+  for (const t of TOKENS) {
+    if (body.startsWith(t) && [...body.slice(t.length)].every(isFigure)) return body.slice(t.length);
+    if (body.endsWith(t) && [...body.slice(0, body.length - t.length)].every(isFigure))
+      return body.slice(0, body.length - t.length);
+  }
+  // or three capital Latin letters, a space between them and the figures
+  const capital = (c) => c >= 'A' && c <= 'Z';
+  const chars = [...body];
+  if (chars.length > 3 && chars.slice(0, 3).every(capital) && SPACES.includes(chars[3]) && chars.slice(3).every(isFigure))
+    return chars.slice(3).join('');
+  const n = chars.length;
+  if (n > 3 && chars.slice(n - 3).every(capital) && SPACES.includes(chars[n - 4]) && chars.slice(0, n - 3).every(isFigure))
+    return chars.slice(0, n - 3).join('');
+  return null;
+};
+
+describe('R5 — nothing else reads differently: the function of `nas` against this one', () => {
+  let seed = 20261230;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const pick = (list) => list[Math.floor(rnd() * list.length)];
+  const DIGITS = '0123456789'.split('');
+  // what a hand can slip to: Latin and Greek letters, an exponent, signs, other digits, three
+  // capitals that are no currency, a currency token in the middle
+  const OTHER = [
+    ...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
+    ...'αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩάέήίόύώ'.split(''),
+    'e', 'E', 'ο', 'Ο', 'o', 'O', 'l', 'I',
+    '+', '%', '/', "'", '’', '`', '#', '$', '£', '*', '_', '=', ';', ':', '!', '?',
+    '-', '−', '(', ')', '€', '\u200b', '٥', '５', '\u0085',
+    'ABC', 'QQQ', 'EUX', 'eur', 'usd', 'ABCD', 'AB', 'xau'
+  ];
+  // a text of digits, dots, commas and spaces, a currency token at an end (or both) now and then
+  const allowedText = () => {
+    const n = Math.floor(rnd() * 12);
+    let s = '';
+    for (let i = 0; i < n; i++) {
+      const r = rnd();
+      s += r < 0.7 ? pick(DIGITS) : r < 0.8 ? '.' : r < 0.9 ? ',' : pick(SPACES);
+    }
+    const r = rnd();
+    const sp = () => (rnd() < 0.5 ? '' : pick(SPACES));
+    const code = () =>
+      [0, 1, 2].map(() => String.fromCharCode(65 + Math.floor(rnd() * 26))).join('');
+    if (r < 0.15) s = `${pick(TOKENS)}${sp()}${s}`;
+    else if (r < 0.3) s = `${s}${sp()}${pick(TOKENS)}`;
+    else if (r < 0.36) s = `${code()}${pick(SPACES)}${s}`;
+    else if (r < 0.42) s = `${s}${pick(SPACES)}${code()}`;
+    else if (r < 0.45) s = `${pick(TOKENS)}${s}${pick(TOKENS)}`;
+    if (rnd() < 0.2) s = `${sp()}${s}${sp()}`;
+    return s;
+  };
+  // the same with one to three other characters (or a token) slipped in anywhere
+  const slipped = () => {
+    let s = allowedText();
+    const k = 1 + Math.floor(rnd() * 3);
+    for (let i = 0; i < k; i++) {
+      const at = Math.floor(rnd() * (s.length + 1));
+      s = s.slice(0, at) + (rnd() < 0.2 ? pick(TOKENS) : pick(OTHER)) + s.slice(at);
+    }
+    return s;
+  };
+
+  it('20.000 texts: around the figures only one currency token at an end, read as `nas` read the figures; any other text NaN', () => {
+    const wrong = [];
+    let allowed = 0;
+    let withToken = 0;
+    let other = 0;
+    let readBefore = 0;
+    for (let i = 0; i < 20000; i++) {
+      const text = i % 2 ? slipped() : allowedText();
+      const now = parseGreekMoney(text);
+      const figures = figuresAllowed(text);
+      if (figures !== null) {
+        allowed++;
+        if (figures !== text) withToken++;
+        if (!Object.is(now, nasParseGreekMoney(figures))) wrong.push(JSON.stringify(text));
+      } else {
+        other++;
+        if (!Number.isNaN(nasParseGreekMoney(text))) readBefore++;
+        if (!Number.isNaN(now)) wrong.push(JSON.stringify(text));
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+    // the generator really gives every kind, and texts that `nas` read as another amount
+    expect(allowed).toBeGreaterThan(8000);
+    expect(withToken).toBeGreaterThan(3000);
+    expect(other).toBeGreaterThan(8000);
+    expect(readBefore).toBeGreaterThan(3000);
+  });
+});
+
+describe('R5 — every text the app itself puts into these boxes still reads', () => {
+  let seed = 20261231;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  // 0,00 to 10.000.000,00 in cents, every fifth one under 10,00 €
+  const randomCents = () =>
+    rnd() < 0.2
+      ? Math.floor(rnd() * 1000)
+      : Math.floor(rnd() * 1000000001);
+  const amounts = () => {
+    const out = [0, 0.01, 0.5, 1234.56, 10000000];
+    for (let i = 0; i < 3000; i++) out.push(randomCents() / 100);
+    return out;
+  };
+
+  it('a stored number shown by formatMoneyBox (the form «Ποσό», ExpenseFormDialog.js:650/673; the month box, BuildingExpensePanel.js:365)', () => {
+    const wrong = [];
+    for (const n of [...amounts(), 1.234, 1.23456, 50.555]) {
+      for (const locale of ['el', 'en', 'fr-FR']) {
+        const text = formatMoneyBox(locale, n);
+        if (!Object.is(parseGreekMoney(text), nasParseGreekMoney(text))) wrong.push(text);
+        if (Math.round(n * 100) / 100 === n && readMoneyBox(text) !== n) wrong.push(text);
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+  });
+
+  it('the read amount shown on an accepted bill card (formatSeedAmount, BillReadFields.js:66, its «Ποσό» box)', () => {
+    const wrong = [];
+    for (const n of amounts()) {
+      const text = formatSeedAmount(n);
+      if (Math.round(parseGreekMoney(text) * 100) !== Math.round(n * 100)) wrong.push(text);
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+  });
+
+  it('a receipt’s read amount (amountShown, receiptWindow.js:36, PaymentReceiptDialog.js:468) is sent as itself', () => {
+    const wrong = [];
+    for (const n of amounts()) {
+      const text = amountShown(n);
+      if (amountSent(text) !== n) wrong.push(text);
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+  });
+
+  it('a text the card’s own reader takes (typedAmountText, handed on at paymentCodeAmount.js:38) reads the same', () => {
+    const wrong = [];
+    for (const n of amounts()) {
+      const [int, dec] = n.toFixed(2).split('.');
+      const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      for (const text of [`${int},${dec}`, `${grouped},${dec}`, `${int}.${dec}`, ` ${grouped},${dec} €`, `${grouped}`]) {
+        const typed = typedAmountText(text);
+        if (!Number.isFinite(typed)) continue;
+        if (parseGreekMoney(text) !== typed) wrong.push(text);
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+  });
+});
+
+describe('R5 — what is handed to the function that is not a text', () => {
+  it.each([
+    [0, 0],
+    [50.5, 50.5],
+    [1234.56, 1234.56],
+    [null, NAN],
+    [undefined, NAN],
+    ['', NAN],
+    [NaN, NAN],
+    // a number JavaScript writes with an exponent is no amount (it was 121 and 1)
+    [1e21, NAN],
+    [1e-7, NAN]
+  ])('%p → %p', (value, n) => {
+    expect(read(value)).toBe(n);
   });
 });

@@ -130,3 +130,32 @@ describe('the card names a missing date in Greek, not by its code (N3)', () => {
     expect(el[map[code]]).toBe(greek);
   });
 });
+
+// MONEY-TEXT (order of 30/12/2026): the accepted card's «Ποσό» was read with a letter or a
+// sign stripped out («12abc34» sent 1234, «50o» was the amount read). It is a text that is no
+// amount now, as «-50» is: a change, which the confirm refuses.
+describe('MONEY-TEXT — «Ποσό» with a letter or a sign: unreadable, as «-50»', () => {
+  const PRIOR_BILL = { totalAmount: READ, chargeableAmount: 40, priorBalance: 10 };
+  it.each(['1o0', '12abc34', '1e2', '12,5o', '50o', '50,00x', '5Ο', '50ο', '+50', '50%', '5€0', '€€50'])(
+    '«%s»: no amount, a change, nothing apart sent — as «-50»',
+    (typed) => {
+      expect(parseGreekMoney(typed)).toBeNaN();
+      expect(amountEdited(typed, READ)).toBe(true);
+      expect(chargeableOf(typed, PRIOR_BILL)).toEqual(chargeableOf('-50', PRIOR_BILL));
+    }
+  );
+  it.each(['50 €', '€ 50', '€50', ' 50,00\u00a0€ '])(
+    'the read amount typed back as «%s»: not changed, as before',
+    (typed) => {
+      expect(amountEdited(typed, READ)).toBe(false);
+    }
+  );
+  it('the window\u2019s confirm reads the box with parseGreekMoney and refuses what is not a number', () => {
+    const dialog = require('fs').readFileSync(
+      require('path').join(__dirname, '../components/buildings/BillImportDialog.js'),
+      'utf8'
+    );
+    expect(dialog).toMatch(/return parseGreekMoney\(raw\);/);
+    expect(dialog).toMatch(/!Number\.isFinite\(v\) \|\|/);
+  });
+});
