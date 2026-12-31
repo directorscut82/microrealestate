@@ -11,7 +11,7 @@ import {
   paymentCodeOf,
   normalizeBillingId
 } from './billparser/index.js';
-import { heldLinesOf } from '../businesslogic/carriedshares.js';
+import { followedOf } from '../businesslogic/carriedshares.js';
 import * as billStorage from './billstorage.js';
 import {
   billIdentityKey,
@@ -2350,6 +2350,11 @@ export type KeptOnRent = {
   // the rent that holds it
   term: number;
   closed: boolean;
+  // L1B, on the first CLOSED entry of a tenant and unit, only when DIFFERENCE lines followed
+  // the share (its figure changed after its month had closed; carriedshares.ts
+  // isDifferenceLine): each with the rent that holds it, in term order. The KEY's lines
+  // (every change of the figure), not this bill's part: `amount` stays what this bill kept.
+  followed?: { term: number; amount: number }[];
 };
 
 /** What `takeChargeBack` did: what the bill had charged and where the month stands now. */
@@ -2380,29 +2385,64 @@ async function rentLinesHolding(
     { realmId, 'properties.propertyId': { $in: [...units] } },
     { name: 1, rents: 1 }
   ).lean();
-  const found = (tenants || [])
-    .map((tenant) => ({
-      tenant,
-      lines: heldLinesOf(tenant?.rents).filter(
-        (line) =>
-          line.expenseId === expenseId &&
-          line.month === term &&
-          units.has(line.propertyId) &&
-          line.amount > 0
-      )
-    }))
-    .filter(({ lines }) => lines.length > 0);
+  const found = rentLinesOfTheShare(tenants, units, expenseId, term);
   if (!found.length) return [];
   // (not imported at the top: the engine behind it loads the whole shared library, which the
   // suites that stand in for that library do not provide)
   const { isClosedRent } = await import('./contract.js');
   const currentTerm = Number(orgNow().startOf('month').format('YYYYMMDDHH'));
+  return heldEntriesOf(found, (rent) => isClosedRent(rent, currentTerm));
+}
+
+// The same, on the tenants as read (exported for the tests).
+export function rentLinesHeldOf(
+  tenants: any[],
+  units: Set<string>,
+  expenseId: string,
+  term: number,
+  isClosed: (rent: any) => boolean
+): (KeptOnRent & { held: number })[] {
+  return heldEntriesOf(rentLinesOfTheShare(tenants, units, expenseId, term), isClosed);
+}
+
+// Each tenant's lines of the expense and month on the building's units, above 0. A DIFFERENCE
+// line (L1B: carriedshares.ts isDifferenceLine) is no part of what a rent kept: it is named on
+// the first CLOSED entry of its tenant and unit (`followed`). Every other line as it always was.
+function rentLinesOfTheShare(
+  tenants: any[],
+  units: Set<string>,
+  expenseId: string,
+  term: number
+) {
+  const ofTheShare = (line: { expenseId: string; month: number; propertyId: string }) =>
+    line.expenseId === expenseId && line.month === term && units.has(line.propertyId);
+  return (tenants || [])
+    .map((tenant) => {
+      const follow = followedOf(tenant?.rents);
+      return {
+        tenant,
+        lines: follow.held.filter(
+          (line) => ofTheShare(line) && line.amount > 0 && !follow.followed.has(line)
+        ),
+        followed: [...follow.followed]
+          .filter(ofTheShare)
+          .sort((a, b) => a.rentTerm - b.rentTerm)
+      };
+    })
+    .filter(({ lines }) => lines.length > 0);
+}
+
+function heldEntriesOf(
+  found: ReturnType<typeof rentLinesOfTheShare>,
+  isClosed: (rent: any) => boolean
+): (KeptOnRent & { held: number })[] {
   const held: (KeptOnRent & { held: number })[] = [];
-  for (const { tenant, lines } of found) {
+  for (const { tenant, lines, followed: differences } of found) {
+    const named = new Set<string>();
     for (const line of lines) {
       const rent = (tenant.rents as any[]).find((r) => Number(r?.term) === line.rentTerm);
       if (!rent) continue;
-      const closed = isClosedRent(rent, currentTerm);
+      const closed = isClosed(rent);
       const same = held.find(
         (h) =>
           h.tenantId === String(tenant._id) &&
@@ -2413,6 +2453,13 @@ async function rentLinesHolding(
         same.held += line.amount;
         continue;
       }
+      const followed =
+        closed && !named.has(line.propertyId)
+          ? differences
+              .filter((d) => d.propertyId === line.propertyId)
+              .map((d) => ({ term: d.rentTerm, amount: Math.round(d.amount * 100) / 100 }))
+          : [];
+      if (followed.length) named.add(line.propertyId);
       held.push({
         tenantId: String(tenant._id),
         tenantName: String(tenant.name ?? ''),
@@ -2420,7 +2467,8 @@ async function rentLinesHolding(
         term: line.rentTerm,
         amount: 0,
         held: line.amount,
-        closed
+        closed,
+        ...(followed.length ? { followed } : {})
       });
     }
   }

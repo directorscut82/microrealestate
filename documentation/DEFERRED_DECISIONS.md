@@ -434,6 +434,23 @@ as before: every stored building and month of the sandbox's copy, and the genera
 (`refundInIncomeFigures.test.js`, `refundInIncomeLedgers.test.js`, `refundInIncomeTwin.test.js`,
 `refundInIncomeOwed.test.js`).
 
+Since L1B-READERS (31/12/2026, ruling R25) the readers of «where a share went» (the building
+page's «Χρεώσεις», the statement's, the confirm's and the take-back's answers) know a
+DIFFERENCE line, the line the engine writes on a later rent when the figure of a share whose
+month had closed changes, by ONE mark on the line: `followsShare: true`
+(`services/api/src/businesslogic/carriedshares.ts` `isDifferenceLine`). Nothing else tells it
+apart: a line below 0 is also a row typed below 0 through a unit's save, and a later rent's
+line of a key is also a second row of one unit, expense and month carried on. Such a line
+holds no row; the share it follows gains `held` (what its lines priced from a row and its
+difference lines hold) and `followed` (`[{term, amount}]`); the month whose rent holds it
+lists it with its minus; the take-back's closed entry names it (`followed`, the key's lines,
+not the bill's part). A line WITHOUT the mark is read exactly as before, and NO CODE WRITES
+THE MARK before order 6 (`readersNoOp.test.js` greps for it), so nothing changes until then.
+**The engine of order 6 must write `followsShare: true` on every difference line, and on nothing
+else.** In the preparation's prototype engine (`_carriedInto`, behind `L1B_PROTO`) the
+difference line is created in one place, the line of amount `d`, apart from the first charge
+of a carried share: the mark goes there. `coverRows` and `liveShareOutcomes` are unchanged.
+
 **Not rebuilt.** A ledger whose carried balances were already wrong before this
 shipped is not repaired by itself: it stays as stored until a payment is saved or
 changed on an older month, and is then put right from that month on. The landlord's

@@ -310,6 +310,11 @@ export namespace CollectionTypes {
           // a repair, on a fixed expense billed live and on every line stored before
           // the engine wrote it. Nothing reads it yet.
           fromRow?: boolean;
+          // A DIFFERENCE line: what the engine writes on a later rent when the figure of a
+          // share whose month had closed changes (L1B; written only by the engine of order
+          // 6, nowhere today). The readers act on this mark and on nothing else
+          // (services/api/src/businesslogic/carriedshares.ts isDifferenceLine).
+          followsShare?: true;
         }[]
       | [];
     paymentInstructions:

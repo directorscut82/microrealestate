@@ -8,6 +8,10 @@
 // give the same answer, so both ask it here and nowhere else.
 //
 // No database, no clock: plain data in, plain data out.
+//
+// A DIFFERENCE line (L1B, `isDifferenceLine` below) is known by one mark, `followsShare: true`, that
+// only the engine of order 6 writes: on every difference line it writes, and on nothing else.
+// The readers act on that mark alone; `coverRows` (the engine's too) is unchanged by it.
 
 /** A building line of a rent, as far as this question goes. */
 export type HeldLine = {
@@ -92,6 +96,86 @@ export function heldLinesOf(rents: AnyRecord[] | undefined): HeldLine[] {
     }
   }
   return held;
+}
+
+/**
+ * A DIFFERENCE LINE (L1B): what the engine writes on a tenant's open rent when the figure of
+ * a share whose own month had closed changes after that month closed: the difference, above
+ * or below 0 (DEFERRED_DECISIONS D-10; the engine that writes it is order 6). It is known by
+ * ONE mark that only that engine writes: `followsShare: true` (not `follows`: that name is a lease
+ * window's state in the landlord app). Nothing else tells it apart: a line
+ * below 0 is also a row typed below 0, and a later rent's line of a key is also the share of
+ * a second row of one unit, expense and month carried on — both written today for reasons of
+ * their own. So a line WITHOUT the mark is read as it always was, whatever its sign, its ids,
+ * its rent or its order; and no code writes the mark before order 6 (a test greps for it).
+ * The engine must write it on every difference line, and nowhere else.
+ * The line also carries the share's key: its unit, its expense and the month it is for; it is
+ * not a repair's, not 0 in cents, and its amount is a finite figure.
+ */
+export function isDifferenceLine(line: unknown): boolean {
+  if (!line || typeof line !== 'object') return false;
+  const l = line as AnyRecord;
+  if (l.followsShare !== true || l.repairId || l.type === 'repair')
+    return false;
+  if (!l.propertyId || !l.expenseId || !Number.isInteger(l.forTerm))
+    return false;
+  const amount = Number(l.amount);
+  return Number.isFinite(amount) && Math.round(amount * 100) !== 0;
+}
+
+/**
+ * The difference lines of a tenant's rents, and per share key the lines that tell what the
+ * share holds: `followed` (the difference lines, as objects of `held`) and `byKey` (for a
+ * key with a difference line: its difference lines and every line the engine priced from a
+ * row, `fromRow`, in the order of `held`).
+ *
+ * `held` is `heldLinesOf(rents)`, read once: the lines of the answer are its own objects.
+ */
+export function followedOf(rents: AnyRecord[] | undefined): {
+  held: HeldLine[];
+  followed: Set<HeldLine>;
+  byKey: Map<string, HeldLine[]>;
+} {
+  const held = heldLinesOf(rents);
+  // the same walk as heldLinesOf, to know what each of its lines is
+  const kinds: ('difference' | 'priced' | 'other')[] = [];
+  for (const rent of Array.isArray(rents) ? rents : []) {
+    if (_term(rent?.term) === null) continue;
+    const lines: unknown = rent.buildingCharges;
+    for (const line of (Array.isArray(lines) ? lines : []) as AnyRecord[]) {
+      if (!line || typeof line !== 'object') continue;
+      if (line.repairId || line.type === 'repair') continue;
+      kinds.push(
+        isDifferenceLine(line)
+          ? 'difference'
+          : line.fromRow === true && line.propertyId && line.expenseId
+            ? 'priced'
+            : 'other'
+      );
+    }
+  }
+  const followed = new Set<HeldLine>();
+  held.forEach((line, at) => {
+    if (kinds[at] === 'difference') followed.add(line);
+  });
+  const keys = new Set([...followed].map(followKey));
+  const byKey = new Map<string, HeldLine[]>();
+  held.forEach((line, at) => {
+    const key = followKey(line);
+    if (kinds[at] === 'other' || !keys.has(key)) return;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key)!.push(line);
+  });
+  return { held, followed, byKey };
+}
+
+/** A share's key: its unit, its expense and the month it is for (no two keys read alike). */
+export function followKey(line: {
+  propertyId: string;
+  expenseId: string;
+  month: number;
+}): string {
+  return JSON.stringify([line.propertyId, line.expenseId, line.month]);
 }
 
 /**

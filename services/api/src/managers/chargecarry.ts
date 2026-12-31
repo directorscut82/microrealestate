@@ -14,7 +14,12 @@
 //     (businesslogic/carriedshares.ts `coverRows`);
 //   · the key a payment attribution uses for a building line (`buildingLineKey`,
 //     `buildingLineOf`).
-import { coverRows, heldLinesOf } from '../businesslogic/carriedshares.js';
+import {
+  coverRows,
+  followedOf,
+  followKey,
+  isDifferenceLine
+} from '../businesslogic/carriedshares.js';
 import type { HeldLine, ShareRow } from '../businesslogic/carriedshares.js';
 import moment from 'moment';
 import { isClosedRent } from './contract.js';
@@ -358,7 +363,33 @@ export type ShareOutcome = {
     // (`notBilled`: a share of an expense priced live from the building, for a month
     // that was closed before the expense existed: no rent holds it and none will)
     | 'notBilled';
+  // Only when DIFFERENCE lines followed the share (L1B: its figure changed after its month
+  // had closed; carriedshares.ts isDifferenceLine): what the key's lines priced from a row
+  // and its difference lines hold on all the tenant's rents together, and each difference
+  // line with the rent that holds it, in term order
+  held?: number;
+  followed?: { term: number; amount: number }[];
 };
+
+// The share's `held` and `followed` (see ShareOutcome), or nothing without a difference line.
+export function followedFields(
+  follow: { followed: Set<HeldLine>; byKey: Map<string, HeldLine[]> },
+  key: string
+): { held?: number; followed?: { term: number; amount: number }[] } {
+  const lines = follow.byKey.get(key) || [];
+  const later = lines
+    .filter((line) => follow.followed.has(line))
+    .sort((a, b) => a.rentTerm - b.rentTerm);
+  if (!later.length) return {};
+  return {
+    held:
+      lines.reduce((sum, line) => sum + Math.round(line.amount * 100), 0) / 100,
+    followed: later.map((line) => ({
+      term: line.rentTerm,
+      amount: Math.round(line.amount * 100) / 100
+    }))
+  };
+}
 
 type LedgerInput = {
   term: number;
@@ -434,9 +465,14 @@ function readLedgers(input: LedgerInput) {
     }
     // The tenant's lines — without the ones that name a unit of ANOTHER building: seen
     // from here their expense is not among this building's, and they would be taken
-    // for lines of a deleted expense and matched by name.
-    const held = heldLinesOf(rents).filter(
-      (line) => !line.propertyId || ofThisBuilding.has(line.propertyId)
+    // for lines of a deleted expense and matched by name. Without the DIFFERENCE lines
+    // either (L1B, carriedshares.ts isDifferenceLine): they hold no row; what they say is in
+    // `follow`, the share's `held` and `followed`. Every other line as it always was.
+    const follow = followedOf(rents);
+    const held = follow.held.filter(
+      (line) =>
+        (!line.propertyId || ofThisBuilding.has(line.propertyId)) &&
+        !follow.followed.has(line)
     );
     const { covered: at, unsure } = coverRows(shares, held, live, {
       tenantUnits
@@ -479,6 +515,7 @@ function readLedgers(input: LedgerInput) {
       at,
       unsure,
       lines: held,
+      follow,
       monthIsClosed: isClosedRent(itsMonth, currentTerm),
       // the tenant's current month is closed: paid in full (it is not over yet)
       currentIsClosed: rents.some(
@@ -540,7 +577,11 @@ export function shareOutcomes(input: LedgerInput): ShareOutcome[] {
           tenantName: String(read.tenant.name ?? ''),
           expenseId: share.expenseId,
           term,
-          amount: share.amount
+          amount: share.amount,
+          ...followedFields(
+            read.follow,
+            followKey({ propertyId, expenseId: share.expenseId, month: term })
+          )
         };
         const line = read.at.get(share);
         if (line) {
@@ -733,6 +774,14 @@ export function liveShareOutcomes(
   return outcomes;
 }
 
+// L1B R-B: a share moved in is listed when its amount is above 0, as it always was, and a
+// DIFFERENCE line (carriedshares.ts isDifferenceLine) whatever its sign: a refund with its
+// minus, so that the page's rows of the month and `tenantTotal` are what the tenants' rents
+// hold. On its own so that it can be taken back alone (`return amount > 0`).
+export function isListedMovedIn(line: AnyRecord, amount: number): boolean {
+  return amount > 0 || isDifferenceLine(line);
+}
+
 export type MovedInShare = {
   tenantId: string;
   tenantName: string;
@@ -773,7 +822,7 @@ export function sharesMovedInto(input: {
         continue;
       }
       const amount = Math.round((Number(line.amount) || 0) * 100) / 100;
-      if (amount <= 0) continue;
+      if (!isListedMovedIn(line, amount)) continue;
       moved.push({
         tenantId: String(tenant._id),
         tenantName: String(tenant.name ?? ''),
@@ -910,7 +959,8 @@ export function placeTenantShares(input: {
         status: o.status,
         billedTerm: o.billedTerm,
         billedAmount: o.billedAmount,
-        ...(o.reason ? { reason: o.reason } : {})
+        ...(o.reason ? { reason: o.reason } : {}),
+        ...(o.followed ? { held: o.held, followed: o.followed } : {})
       }))
     };
   });
