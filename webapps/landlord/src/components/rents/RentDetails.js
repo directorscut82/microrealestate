@@ -1,6 +1,8 @@
 import {
   buildingLineLabel,
   chargeLineLabel,
+  forMonthSuffix,
+  isCreditLine,
   rentLineLabel
 } from '../../utils/lineLabels';
 import { cn } from '../../utils';
@@ -119,14 +121,28 @@ export default function RentDetails({ rent }) {
           <div className="text-xs font-medium text-muted-foreground uppercase">
             {t('Building charges')}
           </div>
-          {buildingNonRepair.map((charge, i) => (
-            <div key={`bc-${i}`} className="flex justify-between text-sm">
-              <span className="text-muted-foreground">
-                {buildingLineLabel(t, charge, lang)}
-              </span>
-              <NumberFormat value={charge.amount} />
-            </div>
-          ))}
+          {buildingNonRepair.map((charge, i) => {
+            // THE COLOUR of a refund (the landlord, 31/12/2026): olive, as the discount;
+            // a difference line's only (its mark, `followsShare`)
+            const refund =
+              charge.followsShare === true &&
+              Boolean(forMonthSuffix(t, charge, lang)) &&
+              isCreditLine(charge);
+            return (
+              <div
+                key={`bc-${i}`}
+                className={cn(
+                  'flex justify-between text-sm',
+                  refund && 'text-olive'
+                )}
+              >
+                <span className={refund ? undefined : 'text-muted-foreground'}>
+                  {buildingLineLabel(t, charge, lang)}
+                </span>
+                <NumberFormat value={charge.amount} />
+              </div>
+            );
+          })}
         </>
       )}
 

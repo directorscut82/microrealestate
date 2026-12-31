@@ -206,6 +206,7 @@ describe('R-A random ledgers with the mark', () => {
 
   it(`${RANDOM} ledgers: every other field the main branch’s for the ledger without its marked lines`, () => {
     let marked = 0;
+    let kept = 0;
     for (let seed = 1; seed <= RANDOM; seed++) {
       const world = randomWorld(seed, { mark: true });
       const bare = withoutTheMarked(world);
@@ -239,14 +240,39 @@ describe('R-A random ledgers with the mark', () => {
               ...r,
               ...(r.billing ? { billing: withoutNew(r.billing) } : {})
             }));
-        if (
-          JSON.stringify(own(placeTenantShares(args(world)).rows)) !==
-          JSON.stringify(own(MAIN.placeTenantShares(args(bare)).rows))
-        ) {
+        // L1B-WORDS (order 5): billing too when `followed`: a share whose every entry is billed
+        // at its row's figure has no `billing` on the main branch («as shown»); with difference
+        // lines that followed it, it keeps its entries (and says where they went)
+        const rawRows = placeTenantShares(args(world)).rows.filter(
+          (r) => !r.forTerm
+        );
+        const mine = own(rawRows);
+        const theirs = own(MAIN.placeTenantShares(args(bare)).rows);
+        const shown = mine.map((r, i) => {
+          const followedHere =
+            r.billing &&
+            !theirs[i]?.billing &&
+            rawRows[i].billing.some((e) => Array.isArray(e.followed));
+          if (!followedHere) return r;
+          for (const e of r.billing) {
+            if (
+              e.status !== 'billed' ||
+              Math.abs((e.billedAmount ?? 0) - (Number(r.amount) || 0)) >= 0.005
+            ) {
+              throw new Error(`seed ${seed} term ${term}: kept a billing not as shown`);
+            }
+          }
+          kept++;
+          const { billing: _b, ...rest } = r;
+          return rest;
+        });
+        if (JSON.stringify(shown) !== JSON.stringify(theirs)) {
           throw new Error(`seed ${seed} term ${term}: billing differs`);
         }
       }
     }
     expect(marked).toBeGreaterThan(RANDOM);
+    // (the generator does reach shares whose difference lines net to their figure)
+    expect(kept).toBeGreaterThan(0);
   }, 180000);
 });

@@ -6,7 +6,12 @@ import {
 import { buildingLabel } from '../../utils/entityLabels';
 import ChargeOutcomeList from './ChargeOutcomeList';
 import { LuReceipt } from 'react-icons/lu';
-import { amountOf, monthClosedForAll, unitNameOf } from '../../utils/chargeOutcome';
+import {
+  amountOf,
+  followedView,
+  monthClosedForAll,
+  unitNameOf
+} from '../../utils/chargeOutcome';
 import { heldShares, monthTotalOf } from '../../utils/monthBills';
 import NumberFormat from '../NumberFormat';
 import { providerLabel } from '../../utils/billExpensePrefill';
@@ -214,6 +219,28 @@ export function KeptOnRents({ kept }) {
             {before}
             <NumberFormat value={amountOf(k.amount)} showZero />
             {after}
+            {/* where the difference went: the last difference line that followed the
+                share; a refund names no amount (the line is the share's whole
+                difference, not this bill's part) */}
+            {followedView(k.followed)
+              .slice(-1)
+              .map((f) => {
+                const [b2, a2 = ''] = String(
+                  t(
+                    f.refund
+                      ? 'Refunded on the rent of {{month}}.'
+                      : 'The difference {{amount}} is charged on the rent of {{month}}.',
+                    { amount: AT, month: termMonthYearGenitive(f.term, lang) }
+                  )
+                ).split(AT);
+                return (
+                  <span key="f" className="block text-ink-muted" data-cy="keptFollowed">
+                    {b2}
+                    {f.refund ? null : <NumberFormat value={f.amount} showZero />}
+                    {f.refund ? null : a2}
+                  </span>
+                );
+              })}
           </div>
         );
       })}

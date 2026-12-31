@@ -21,6 +21,7 @@ import {
   isDifferenceLine
 } from '../businesslogic/carriedshares.js';
 import type { HeldLine, ShareRow } from '../businesslogic/carriedshares.js';
+import type { CollectionTypes } from '@microrealestate/types';
 import moment from 'moment';
 import { isClosedRent } from './contract.js';
 
@@ -792,7 +793,7 @@ export type MovedInShare = {
   amount: number;
   description: string;
   type: string;
-};
+} & CollectionTypes.DifferenceRow;
 
 /**
  * The shares of EARLIER months that the tenants' ledgers bill on the month `term`, for
@@ -831,7 +832,8 @@ export function sharesMovedInto(input: {
         forTerm: line.forTerm,
         amount,
         description: String(line.description ?? ''),
-        type: String(line.type ?? '')
+        type: String(line.type ?? ''),
+        ...(isDifferenceLine(line) ? { differenceLine: true as const } : {})
       });
     }
   }
@@ -948,6 +950,9 @@ export function placeTenantShares(input: {
     const asShown = its.every(
       (o) =>
         o.status === 'billed' &&
+        // a share that difference lines followed says where they went, even when they net
+        // to its figure
+        !o.followed &&
         Math.abs((o.billedAmount ?? 0) - (Number(row.amount) || 0)) < 0.005
     );
     if (asShown) return row;
@@ -999,7 +1004,8 @@ export function placeTenantShares(input: {
         Math.abs((Number(itsRow.amount) || 0) - share.amount) < 0.005
           ? itsRow.basis
           : { kind: 'none' },
-      forTerm: share.forTerm
+      forTerm: share.forTerm,
+      ...(share.differenceLine ? { differenceLine: true as const } : {})
     };
   });
 

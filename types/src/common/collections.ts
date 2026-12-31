@@ -394,6 +394,11 @@ export namespace CollectionTypes {
     emailStatus?: Record<string, unknown>;
   };
 
+  // A row of the building page («Χρεώσεις», `GET /buildings/:id/expense-breakdown`) that
+  // shows a DIFFERENCE line of a rent (`followsShare` above): the reader's copy of the mark,
+  // under its own name, for the screen (services/api/src/managers/chargecarry.ts).
+  export type DifferenceRow = { differenceLine?: true };
+
   export type Tenant = {
     _id: string;
     realmId: string;

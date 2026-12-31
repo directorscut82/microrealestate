@@ -134,3 +134,20 @@ export function monthClosedForAll(outcomes) {
     list.some(wentOn)
   );
 }
+
+/**
+ * The difference lines that FOLLOWED a share onto later rents (the server's `followed`: what
+ * is written on a later rent when the figure of a month already closed changes), as the
+ * screens say them: the month whose rent holds each, its amount without its sign, and
+ * `refund` when it gives money back. Nothing for anything else.
+ */
+export function followedView(followed) {
+  return (Array.isArray(followed) ? followed : [])
+    .map((f) => ({ term: monthTerm(f?.term), amount: amountOf(f?.amount) }))
+    .filter((f) => f.term !== null && f.amount !== null && f.amount !== 0)
+    .map((f) => ({
+      term: f.term,
+      refund: f.amount < 0,
+      amount: Math.abs(f.amount)
+    }));
+}

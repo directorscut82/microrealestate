@@ -39,6 +39,7 @@ import useTranslation from 'next-translate/useTranslation';
 import moment from 'moment';
 import { forMonthSuffix } from '../../utils/lineLabels';
 import { termMonthYearGenitive } from '../../utils/greekMonths';
+import { followedView } from '../../utils/chargeOutcome';
 import { isVariableExpense } from '../../utils/variableExpense';
 import {
   buildRowsForTerm,
@@ -1343,18 +1344,66 @@ function BillingLines({ billing, amount, t, lang, formatNumber }) {
         ? t('not charged, the lease has ended')
         : t('not charged');
     return (
-      <span
-        key={i}
-        className={cn('block', moved ? 'text-olive' : 'text-oxide')}
-        data-cy="shareBilling"
-      >
-        {moved ? '✓ ' : '⚠ '}
-        {text}
-        {otherAmount ? ` (${formatNumber(Number(b.billedAmount))})` : ''}
-        {billing.length > 1 && b.tenantName ? ` (${b.tenantName})` : ''}
-      </span>
+      <Fragment key={i}>
+        <span
+          className={cn('block', moved ? 'text-olive' : 'text-oxide')}
+          data-cy="shareBilling"
+        >
+          {moved ? '✓ ' : '⚠ '}
+          {text}
+          {otherAmount ? ` (${formatNumber(Number(b.billedAmount))})` : ''}
+          {billing.length > 1 && b.tenantName ? ` (${b.tenantName})` : ''}
+        </span>
+        {/* where difference lines followed the share, only when the server names them */}
+        {followedView(b.followed).map((f, j) => (
+          <span
+            key={`f${j}`}
+            className="block text-olive"
+            data-cy="shareFollowed"
+          >
+            {'✓ '}
+            {t(
+              f.refund
+                ? 'refund of {{amount}} on the rent of {{month}}'
+                : 'the difference {{amount}} on the rent of {{month}}',
+              {
+                amount: formatNumber(f.amount),
+                month: termMonthYearGenitive(f.term, lang)
+              }
+            )}
+          </span>
+        ))}
+      </Fragment>
     );
   });
+}
+
+/**
+ * THE FLAT'S HEADER (the landlord, 31/12/2026): in a flat that holds a difference line — a
+ * row the server marks `differenceLine`, or a share whose `billing` names the difference
+ * lines that `followed` it — what this month's rents hold of its rows (a row with
+ * `billing`: what was billed on this month's rent; any other row: its figure); in every
+ * other flat `rowsSum`, the sum of its rows, as before.
+ */
+export function flatTotal(items, rowsSum) {
+  const marked = items.some(
+    (r) =>
+      r.differenceLine === true ||
+      (Array.isArray(r.billing) &&
+        r.billing.some((b) => Array.isArray(b?.followed) && b.followed.length))
+  );
+  if (!marked) return rowsSum;
+  const holds = items.reduce(
+    (sum, r) =>
+      sum +
+      (Array.isArray(r.billing)
+        ? r.billing
+            .filter((b) => b?.status === 'billed')
+            .reduce((s, b) => s + (Number(b.billedAmount) || 0), 0)
+        : Number(r.amount) || 0),
+    0
+  );
+  return Math.round(holds * 100) / 100;
 }
 
 // Grid 18·4 row emitter: returns the <tr>s for ONE unit — a bold header row plus
@@ -1441,7 +1490,16 @@ function UnitRows({
                   formatNumber={formatNumber}
                 />
               </td>
-              <td className={cn(cell, 'text-right tabular-nums text-ink-soft whitespace-nowrap')}>
+              <td
+                className={cn(
+                  cell,
+                  // THE COLOUR of a refund (the landlord, 31/12/2026): olive, its minus
+                  // kept; a difference line's only (the server's `differenceLine`)
+                  it.differenceLine === true && Number(it.amount) < 0
+                    ? 'text-right tabular-nums text-olive whitespace-nowrap'
+                    : 'text-right tabular-nums text-ink-soft whitespace-nowrap'
+                )}
+              >
                 <NumberFormat value={it.amount} />
               </td>
             </tr>
@@ -1569,6 +1627,7 @@ export function ChargeBreakdown({ breakdown, building, term, t, lang }) {
     g.items.push(r);
     g.total += r.amount;
   }
+  for (const g of byProperty.values()) g.total = flatTotal(g.items, g.total);
 
   // Route each owner LINE (not whole unit) by its own `vacant` flag, then group
   // by propertyId (NOT the non-unique propertyName) so two same-named units

@@ -189,12 +189,15 @@ export function heldShares(outcomes) {
     }
     list.push({ ...o, amount: held });
     const own = amountOf(o.amount);
-    if (own !== null && own - held >= 0.005) {
+    // what difference lines carried onto later rents (`held` counts them, given with
+    // `followed`) is charged there: only what no rent holds is «not charged»
+    const holds = Array.isArray(o.followed) && amountOf(o.held) !== null ? amountOf(o.held) : held;
+    if (own !== null && own - holds >= 0.005) {
       notCharged.push({
         propertyId: o.propertyId,
         tenantId: o.tenantId,
         tenantName: o.tenantName,
-        amount: cents(own - held)
+        amount: cents(own - holds)
       });
     }
   }

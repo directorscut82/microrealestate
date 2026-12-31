@@ -2,6 +2,7 @@ import {
   buildingLineLabel,
   chargeLineLabel,
   forMonthSuffix,
+  isCreditLine,
   rentLineLabel
 } from '../../utils/lineLabels';
 import { getRentAmounts, RentAmount } from './RentDetails';
@@ -143,11 +144,18 @@ export function MonthlyBreakdown({ rentAmounts }) {
         // the name may be cut where room is short; the month a carried share is
         // for («· για Οκτώβριο 2026») never is
         const suffix = forMonthSuffix(t, charge, lang);
+        // THE COLOUR of a refund (the landlord, 31/12/2026): olive, as the discount; a
+        // difference line's only (its mark, `followsShare`)
+        const refund =
+          charge.followsShare === true && Boolean(suffix) && isCreditLine(charge);
         return (
-          <div key={`b-${i}`} className="flex justify-between gap-4">
+          <div
+            key={`b-${i}`}
+            className={cn('flex justify-between gap-4', refund && 'text-olive')}
+          >
             <span
               className={cn(
-                'text-muted-foreground',
+                refund ? '' : 'text-muted-foreground',
                 suffix ? 'min-w-0' : 'truncate'
               )}
             >

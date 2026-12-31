@@ -1,4 +1,9 @@
-import { amountOf, outcomeView, unitNameOf } from '../../utils/chargeOutcome';
+import {
+  amountOf,
+  followedView,
+  outcomeView,
+  unitNameOf
+} from '../../utils/chargeOutcome';
 import {
   termMonthAccusative,
   termMonthYearGenitive,
@@ -23,6 +28,19 @@ import useTranslation from 'next-translate/useTranslation';
  * page. `compact` (the Telegram bell): the month alone and no second line.
  * Status colour is always paired with its glyph and its words (DESIGN.md).
  */
+// the amount inside a sentence, written as every amount of the list is (NumberFormat)
+const AT = '\u0001';
+function withAmount(text, amount) {
+  const [before, after = ''] = String(text).split(AT);
+  return (
+    <>
+      {before}
+      <NumberFormat value={amount} showZero />
+      {after}
+    </>
+  );
+}
+
 export default function ChargeOutcomeList({
   outcomes,
   building,
@@ -52,6 +70,29 @@ export default function ChargeOutcomeList({
           .map((s) => String(s ?? '').trim())
           .filter(Boolean)
           .join(' · ');
+        // where difference lines followed the share, only when the server names them; in the
+        // bell (compact) under the whole row, so that the status column keeps its width
+        const followedLines = followedView(o.followed).map((f, j) => (
+          <span
+            key={`f${j}`}
+            className="block text-olive"
+            data-cy="outcomeFollowed"
+          >
+            {'✓ '}
+            {withAmount(
+              t(
+                f.refund
+                  ? 'refund of {{amount}} on the rent of {{month}}'
+                  : 'the difference {{amount}} on the rent of {{month}}',
+                {
+                  amount: AT,
+                  month: termMonthYearGenitive(f.term, lang)
+                }
+              ),
+              f.amount
+            )}
+          </span>
+        ));
         return (
           // A name is never cut: it wraps.
           <li
@@ -89,6 +130,7 @@ export default function ChargeOutcomeList({
                   </>
                 ) : null}
               </span>
+              {compact ? null : followedLines}
               {!compact && view.why === 'monthPaid' && view.paidTerm ? (
                 <span className="block text-xs text-muted-foreground">
                   {t('has paid {{month}} in full', {
@@ -102,6 +144,9 @@ export default function ChargeOutcomeList({
                 </span>
               ) : null}
             </span>
+            {compact && followedLines.length ? (
+              <span className="col-span-2 sm:col-span-3">{followedLines}</span>
+            ) : null}
           </li>
         );
       })}
