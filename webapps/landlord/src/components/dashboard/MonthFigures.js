@@ -461,7 +461,10 @@ export default function MonthFigures({ className, dashboardData }) {
       (s, v) => s + v,
       0
     );
-  const totalPaid = currentRevenues.paid || 0;
+  // a credit line's excess (`handedBack`, absent without one) is rent received through the credit,
+  // as the slices read it from the month's twin and as the year's bars count it (L1B-CARD)
+  const totalPaid =
+    (currentRevenues.paid || 0) + (Number(currentRevenues.handedBack) || 0);
 
   return (
     <div className={cn('grid grid-cols-1 gap-4', className)}>

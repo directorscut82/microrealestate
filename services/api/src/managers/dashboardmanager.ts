@@ -571,17 +571,22 @@ export function _computeRevenues(
         }
         const key = termMoment.format('MMYYYY');
 
+        // the month card's building lines and buckets are its TWIN's (incomeparts.ts, as the bars
+        // read it, L1B-CARD): the credit taken off the month's expense lines, its excess a payment
+        // naming the month's own lines. A month without a credit line is its own twin. Its money
+        // (`paid`, `due`, `notPaid`) stays the money recorded on the stored row.
+        const src = (twins[rentIndex] as AnyRecord) || rent;
         const tenantBaseRent = rent.total?.preTaxAmount || 0;
         const tenantCharges = (rent.charges || []).reduce(
           (sum: number, c: AnyRecord) => sum + (c.amount || 0),
           0
         );
-        const tenantBuildingCharges = (rent.buildingCharges || []).reduce(
+        const tenantBuildingCharges = (src.buildingCharges || []).reduce(
           (sum: number, c: AnyRecord) => sum + (c.amount || 0),
           0
         );
         const tenantBuildingByType: AnyRecord = {};
-        (rent.buildingCharges || []).forEach((c: AnyRecord) => {
+        (src.buildingCharges || []).forEach((c: AnyRecord) => {
           const t = c.type || 'other';
           tenantBuildingByType[t] =
             (tenantBuildingByType[t] || 0) + (c.amount || 0);
@@ -669,7 +674,7 @@ export function _computeRevenues(
         // Wave-26 round-3i: per-bucket paid amount, accurate down to the
         // wire format so the dashboard tooltip can show real numbers
         // instead of paidRatio estimates.
-        const tenantPaidByBucket = _computePaidByBucket(rent);
+        const tenantPaidByBucket = _computePaidByBucket(src);
         // B1: per-line detail so the pie tooltip can show actual line
         // descriptions (e.g. 'Επι του ενοικίου', 'τεστε') instead of
         // only the aggregated `type` enum label.
@@ -677,7 +682,7 @@ export function _computeRevenues(
           description: String(c?.description || ''),
           amount: Number(c?.amount) || 0
         }));
-        const buildingChargesLines = (rent.buildingCharges || []).map(
+        const buildingChargesLines = (src.buildingCharges || []).map(
           (c: AnyRecord) => ({
             description: String(c?.description || ''),
             type: c?.type ? String(c.type) : 'other',
