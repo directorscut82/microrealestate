@@ -25,7 +25,12 @@ import useTranslation from 'next-translate/useTranslation';
  *
  * When the rent holds another amount than the share (a figure changed after that rent
  * was closed) the amount that was charged follows in brackets, as on the building
- * page. `compact` (the Telegram bell): the month alone and no second line.
+ * page. `compact` (the Telegram bell): the month alone in the status column and no muted
+ * second line; the lines that say where difference lines went («✓ η διαφορά … στο ενοίκιο …»,
+ * «✓ επιστροφή … στο ενοίκιο …») and that a lease has ended («⚠ …, η μίσθωση έχει λήξει») go
+ * under the whole row, so that the status column keeps its width.
+ *   ⚠ δεν επιστράφηκε, η μίσθωση έχει λήξει          (oxide)  the figure fell, no open rent left
+ *   ⚠ η διαφορά δεν χρεώθηκε, η μίσθωση έχει λήξει   (oxide)  the figure rose, no open rent left
  * Status colour is always paired with its glyph and its words (DESIGN.md).
  */
 // the amount inside a sentence, written as every amount of the list is (NumberFormat)
@@ -93,6 +98,16 @@ export default function ChargeOutcomeList({
             )}
           </span>
         ));
+        // L1B-ENDED: the figure changed and no open rent is left to follow it (the server's
+        // `followedNowhere`): below 0 not given back, above 0 not charged
+        const nowhereLine = o.followedNowhere ? (
+          <span className="block text-oxide" data-cy="outcomeNowhere">
+            {'⚠ '}
+            {Number(o.followedNowhere.amount) < 0
+              ? t('not given back, the lease has ended')
+              : t('the difference was not charged, the lease has ended')}
+          </span>
+        ) : null;
         return (
           // A name is never cut: it wraps.
           <li
@@ -131,6 +146,7 @@ export default function ChargeOutcomeList({
                 ) : null}
               </span>
               {compact ? null : followedLines}
+              {compact ? null : nowhereLine}
               {!compact && view.why === 'monthPaid' && view.paidTerm ? (
                 <span className="block text-xs text-muted-foreground">
                   {t('has paid {{month}} in full', {
@@ -144,8 +160,11 @@ export default function ChargeOutcomeList({
                 </span>
               ) : null}
             </span>
-            {compact && followedLines.length ? (
-              <span className="col-span-2 sm:col-span-3">{followedLines}</span>
+            {compact && (followedLines.length || nowhereLine) ? (
+              <span className="col-span-2 sm:col-span-3">
+                {followedLines}
+                {nowhereLine}
+              </span>
             ) : null}
           </li>
         );

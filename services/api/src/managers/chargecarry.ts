@@ -18,7 +18,8 @@ import {
   coverRows,
   followedOf,
   followKey,
-  isDifferenceLine
+  isDifferenceLine,
+  markedLinesOf
 } from '../businesslogic/carriedshares.js';
 import type { HeldLine, ShareRow } from '../businesslogic/carriedshares.js';
 import type { CollectionTypes } from '@microrealestate/types';
@@ -370,7 +371,24 @@ export type ShareOutcome = {
   // line with the rent that holds it, in term order
   held?: number;
   followed?: { term: number; amount: number }[];
+  // L1B-ENDED: the share's figure differs from what the tenant's MARKED lines hold for it on
+  // all his rents, and no open rent is left to take the difference (the lease has ended):
+  // that difference — above 0 not charged, below 0 not given back. Nothing else has it.
+  followedNowhere?: { amount: number };
 };
+
+// Per share key, what the lines that carry a mark (priced from a row, or a difference line:
+// carriedshares.ts markedLinesOf) hold on the given rents, in cents.
+function markedCentsOf(rents: AnyRecord[]): Map<string, number> {
+  const { held, marked } = markedLinesOf(rents);
+  const out = new Map<string, number>();
+  held.forEach((line) => {
+    if (!marked.has(line)) return;
+    const key = followKey(line);
+    out.set(key, (out.get(key) || 0) + Math.round(line.amount * 100));
+  });
+  return out;
+}
 
 // The share's `held` and `followed` (see ShareOutcome), or nothing without a difference line.
 export function followedFields(
@@ -517,6 +535,8 @@ function readLedgers(input: LedgerInput) {
       unsure,
       lines: held,
       follow,
+      // what the MARKED lines of each key hold on all the tenant's rents, in cents (L1B-ENDED)
+      markedCents: markedCentsOf(rents),
       monthIsClosed: isClosedRent(itsMonth, currentTerm),
       // the tenant's current month is closed: paid in full (it is not over yet)
       currentIsClosed: rents.some(
@@ -527,7 +547,10 @@ function readLedgers(input: LedgerInput) {
           Number(r?.term) >= currentTerm &&
           Number(r?.term) > term &&
           !isClosedRent(r, currentTerm)
-      )
+      ),
+      // L1B-ENDED: no rent of the tenant is open, the share's own month included: none is left
+      // that a changed figure could be billed on (the lease has ended)
+      noOpenRent: !rents.some((r) => r && !isClosedRent(r, currentTerm))
     };
   });
 
@@ -585,10 +608,20 @@ export function shareOutcomes(input: LedgerInput): ShareOutcome[] {
           )
         };
         const line = read.at.get(share);
+        // L1B-ENDED: no open rent is left to follow a figure that changed (the lease has ended)
+        const shareKey = followKey({ propertyId, expenseId: share.expenseId, month: term });
+        const nowhereCents =
+          line && read.noOpenRent && read.markedCents.has(shareKey)
+            ? Math.round(share.amount * 100) -
+              (read.markedCents.get(shareKey) as number)
+            : 0;
         if (line) {
           const moved = line.rentTerm !== term;
           outcomes.push({
             ...base,
+            ...(nowhereCents !== 0
+              ? { followedNowhere: { amount: nowhereCents / 100 } }
+              : {}),
             status: moved ? 'moved' : 'billed',
             billedTerm: line.rentTerm,
             billedAmount: Math.round(line.amount * 100) / 100,
@@ -953,6 +986,7 @@ export function placeTenantShares(input: {
         // a share that difference lines followed says where they went, even when they net
         // to its figure
         !o.followed &&
+        !o.followedNowhere &&
         Math.abs((o.billedAmount ?? 0) - (Number(row.amount) || 0)) < 0.005
     );
     if (asShown) return row;
@@ -965,7 +999,8 @@ export function placeTenantShares(input: {
         billedTerm: o.billedTerm,
         billedAmount: o.billedAmount,
         ...(o.reason ? { reason: o.reason } : {}),
-        ...(o.followed ? { held: o.held, followed: o.followed } : {})
+        ...(o.followed ? { held: o.held, followed: o.followed } : {}),
+        ...(o.followedNowhere ? { followedNowhere: o.followedNowhere } : {})
       }))
     };
   });

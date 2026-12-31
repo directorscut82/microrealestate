@@ -28,7 +28,7 @@ import {
   tenantOf
 } from './fixtures/readersLedgers.js';
 import { placeTenantShares, sharesMovedInto } from '../managers/chargecarry.js';
-import { E1 } from './fixtures/readersLedgers.js';
+import { E1, withoutLeaseEnded } from './fixtures/readersLedgers.js';
 
 const LEASE = [['p1', '2026-10-01', '2027-09-30']];
 const world = (rows, rents) => ({
@@ -136,7 +136,9 @@ describe('a ledger holding no line with the mark: byte for byte the main branch 
       for (const term of w.months) {
         const a = args(w, term);
         const units = w.units.map((u) => u.propertyId);
-        const mine = JSON.stringify(placeTenantShares(a));
+        // (L1B-ENDED's `followedNowhere` left out: checked against its own scan in
+        // leaseEndedSaysSo.test.js)
+        const mine = JSON.stringify(withoutLeaseEnded(placeTenantShares(a)));
         if (mine !== JSON.stringify(MAIN.placeTenantShares(a)))
           throw new Error(`seed ${seed} term ${term}: placeTenantShares`);
         if (/"differenceLine"/.test(mine))

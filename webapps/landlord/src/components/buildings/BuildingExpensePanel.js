@@ -1373,6 +1373,16 @@ function BillingLines({ billing, amount, t, lang, formatNumber }) {
             )}
           </span>
         ))}
+        {/* L1B-ENDED: the figure changed and no open rent is left to follow it (the server's
+            `followedNowhere`): below 0 not given back, above 0 not charged */}
+        {b.followedNowhere ? (
+          <span className="block text-oxide" data-cy="shareNowhere">
+            {'⚠ '}
+            {Number(b.followedNowhere.amount) < 0
+              ? t('not given back, the lease has ended')
+              : t('the difference was not charged, the lease has ended')}
+          </span>
+        ) : null}
       </Fragment>
     );
   });

@@ -11,7 +11,7 @@ import {
   paymentCodeOf,
   normalizeBillingId
 } from './billparser/index.js';
-import { followedOf } from '../businesslogic/carriedshares.js';
+import { markedLinesOf } from '../businesslogic/carriedshares.js';
 import * as billStorage from './billstorage.js';
 import {
   billIdentityKey,
@@ -2355,6 +2355,12 @@ export type KeptOnRent = {
   // isDifferenceLine): each with the rent that holds it, in term order. The KEY's lines
   // (every change of the figure), not this bill's part: `amount` stays what this bill kept.
   followed?: { term: number; amount: number }[];
+  // L1B-ENDED, on a CLOSED entry: the key's DIFFERENCE line on the tenant's OPEN rent after this
+  // take-back (where the money this bill kept is given back or charged); absent with none
+  followedTo?: { term: number; amount: number };
+  // L1B-ENDED, on a CLOSED entry of a tenant with no open rent left (the lease has ended): what
+  // this bill kept is followed by no rent
+  followedNowhere?: 'leaseEnded';
 };
 
 /** What `takeChargeBack` did: what the bill had charged and where the month stands now. */
@@ -2373,7 +2379,9 @@ async function rentLinesHolding(
   realmId: string,
   building: any,
   expenseId: string,
-  term: number
+  term: number,
+  // the tenants' rents as they were BEFORE the take-back (L1B-ENDED repair 1)
+  tenantsBefore?: any[]
 ): Promise<(KeptOnRent & { held: number })[]> {
   const units = new Set<string>(
     ((building?.units || []) as any[])
@@ -2385,7 +2393,7 @@ async function rentLinesHolding(
     { realmId, 'properties.propertyId': { $in: [...units] } },
     { name: 1, rents: 1 }
   ).lean();
-  const found = rentLinesOfTheShare(tenants, units, expenseId, term);
+  const found = rentLinesOfTheShare(tenants, units, expenseId, term, tenantsBefore);
   if (!found.length) return [];
   // (not imported at the top: the engine behind it loads the whole shared library, which the
   // suites that stand in for that library do not provide)
@@ -2400,9 +2408,25 @@ export function rentLinesHeldOf(
   units: Set<string>,
   expenseId: string,
   term: number,
-  isClosed: (rent: any) => boolean
+  isClosed: (rent: any) => boolean,
+  tenantsBefore?: any[]
 ): (KeptOnRent & { held: number })[] {
-  return heldEntriesOf(rentLinesOfTheShare(tenants, units, expenseId, term), isClosed);
+  return heldEntriesOf(
+    rentLinesOfTheShare(tenants, units, expenseId, term, tenantsBefore),
+    isClosed
+  );
+}
+
+// The rents of the tenants of the building's units, as stored now (one read)
+async function tenantsOfUnits(realmId: string, building: any): Promise<any[]> {
+  const units = ((building?.units || []) as any[])
+    .filter((u) => u && u.propertyId)
+    .map((u) => String(u.propertyId));
+  if (!units.length) return [];
+  return Collections.Tenant.find(
+    { realmId, 'properties.propertyId': { $in: units } },
+    { name: 1, rents: 1 }
+  ).lean();
 }
 
 // Each tenant's lines of the expense and month on the building's units, above 0. A DIFFERENCE
@@ -2412,21 +2436,39 @@ function rentLinesOfTheShare(
   tenants: any[],
   units: Set<string>,
   expenseId: string,
-  term: number
+  term: number,
+  tenantsBefore?: any[]
 ) {
   const ofTheShare = (line: { expenseId: string; month: number; propertyId: string }) =>
     line.expenseId === expenseId && line.month === term && units.has(line.propertyId);
   return (tenants || [])
     .map((tenant) => {
-      const follow = followedOf(tenant?.rents);
+      const follow = markedLinesOf(tenant?.rents);
+      const was = tenantsBefore
+        ? (tenantsBefore.find((t) => String(t?._id) === String(tenant?._id)) ?? { rents: [] })
+        : null;
+      const followBefore = was ? markedLinesOf(was.rents) : null;
       return {
         tenant,
+        // L1B-ENDED repair 1: the rents as they were BEFORE the take-back, and their
+        // difference lines of the share (null: a reader with one state only)
+        rentsBefore: was ? ((was.rents || []) as any[]) : null,
+        differencesBefore: followBefore
+          ? [...followBefore.followed]
+              .filter(ofTheShare)
+              .sort((a, b) => a.rentTerm - b.rentTerm)
+          : null,
         lines: follow.held.filter(
           (line) => ofTheShare(line) && line.amount > 0 && !follow.followed.has(line)
         ),
         followed: [...follow.followed]
           .filter(ofTheShare)
-          .sort((a, b) => a.rentTerm - b.rentTerm)
+          .sort((a, b) => a.rentTerm - b.rentTerm),
+        // the units whose lines of the share carry a mark (L1B-ENDED: only such a share is
+        // followed, so only of such a share is «followed by no rent» said)
+        markedUnits: new Set(
+          follow.held.filter((line) => ofTheShare(line) && follow.marked.has(line)).map((line) => line.propertyId)
+        )
       };
     })
     .filter(({ lines }) => lines.length > 0);
@@ -2437,8 +2479,23 @@ function heldEntriesOf(
   isClosed: (rent: any) => boolean
 ): (KeptOnRent & { held: number })[] {
   const held: (KeptOnRent & { held: number })[] = [];
-  for (const { tenant, lines, followed: differences } of found) {
+  for (const {
+    tenant,
+    lines,
+    followed: differences,
+    markedUnits,
+    rentsBefore,
+    differencesBefore
+  } of found) {
     const named = new Set<string>();
+    // closed BEFORE the take-back (L1B-ENDED repair 1): a rent its refund closed keeps none of
+    // the share's difference lines (the share's own lines are as the rents hold them now)
+    const closedBefore = (term: number) => {
+      const rent = rentsBefore
+        ? rentsBefore.find((r) => Number(r?.term) === term)
+        : (tenant.rents as any[]).find((r) => Number(r?.term) === term);
+      return !!rent && isClosed(rent);
+    };
     for (const line of lines) {
       const rent = (tenant.rents as any[]).find((r) => Number(r?.term) === line.rentTerm);
       if (!rent) continue;
@@ -2470,6 +2527,53 @@ function heldEntriesOf(
         closed,
         ...(followed.length ? { followed } : {})
       });
+    }
+    // L1B-ENDED: what a CLOSED rent keeps of the share includes its DIFFERENCE lines on rents
+    // that were closed BEFORE this take-back (a change of the figure billed on a rent that has
+    // closed since); the entry then names the last such rent. A rent the take-back itself
+    // closed (its refund settled what was owed on it) keeps nothing of it: its line is where
+    // the take-back went. Where it went (`followedTo`): the rent whose difference line of the
+    // key this take-back wrote or changed, open or closed by it; or no rent at all when none
+    // was open (`followedNowhere`). Without the rents as they were before (a reader with one
+    // state only), the rents closed now and the line on an open rent stand for them.
+    const rentOf = (term: number) =>
+      (tenant.rents as any[]).find((r) => Number(r?.term) === term);
+    const noOpenRent = !((rentsBefore ?? tenant.rents ?? []) as any[]).some(
+      (r) => r && !isClosed(r)
+    );
+    const cents = (n: unknown) => Math.round((Number(n) || 0) * 100);
+    for (const entry of held) {
+      if (entry.tenantId !== String(tenant._id) || !entry.closed) continue;
+      const ofUnit = differences.filter((d) => d.propertyId === entry.propertyId);
+      for (const d of ofUnit.filter((x) => closedBefore(x.rentTerm))) {
+        entry.held = Math.round((entry.held + d.amount) * 100) / 100;
+        if (d.rentTerm > entry.term) entry.term = d.rentTerm;
+      }
+      let to: { term: number; amount: number } | undefined;
+      if (differencesBefore) {
+        const was = differencesBefore.filter((d) => d.propertyId === entry.propertyId);
+        const onRent = (list: typeof ofUnit, t: number) =>
+          list.filter((d) => d.rentTerm === t).reduce((n, d) => n + cents(d.amount), 0);
+        const terms = [...new Set([...ofUnit, ...was].map((d) => d.rentTerm))].sort(
+          (a, b) => a - b
+        );
+        for (const t of terms) {
+          const now = onRent(ofUnit, t);
+          if (now !== 0 && now !== onRent(was, t)) to = { term: t, amount: now / 100 };
+        }
+      } else {
+        const open = ofUnit.filter((d) => {
+          const rent = rentOf(d.rentTerm);
+          return !!rent && !isClosed(rent);
+        });
+        const last = open[open.length - 1];
+        if (last) to = { term: last.rentTerm, amount: Math.round(last.amount * 100) / 100 };
+      }
+      if (to) {
+        entry.followedTo = to;
+      } else if (noOpenRent && markedUnits.has(entry.propertyId)) {
+        entry.followedNowhere = 'leaseEnded';
+      }
     }
   }
   return held;
@@ -2577,6 +2681,8 @@ async function takeChargeBackInTurn(
     (building.expenses || []).find((e: any) => String(e._id) === expenseId)?.name ||
     bill.provider ||
     'Bill';
+  // the rents as they are BEFORE the take-back: where it goes is what it changes (L1B-ENDED)
+  const tenantsBefore = await tenantsOfUnits(realmId, building);
   let bridgeErr: any;
   // (T1c: a hand save of the month panel can race the statement's write: tried again)
   for (let attempt = 1; ; attempt++) {
@@ -2618,7 +2724,7 @@ async function takeChargeBackInTurn(
   // as it was: tried again, the take-back completes): what each still holds of THIS bill —
   // beyond the share its unit holds now, and no more than this take-back lowered that share
   // by (what a rent kept of a bill taken back before is that bill's, said then).
-  const held = await rentLinesHolding(realmId, after, expenseId, term);
+  const held = await rentLinesHolding(realmId, after, expenseId, term, tenantsBefore);
   const shareOf = (b: any, propertyId: string) =>
     ((b?.units || []) as any[])
       .filter((u) => String(u.propertyId) === propertyId)

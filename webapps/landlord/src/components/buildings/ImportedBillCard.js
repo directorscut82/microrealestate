@@ -219,11 +219,30 @@ export function KeptOnRents({ kept }) {
             {before}
             <NumberFormat value={amountOf(k.amount)} showZero />
             {after}
-            {/* where the difference went: the last difference line that followed the
-                share; a refund names no amount (the line is the share's whole
-                difference, not this bill's part) */}
-            {followedView(k.followed)
-              .slice(-1)
+            {/* L1B-ENDED: the lease has ended, no open rent is left: what this bill kept is
+                given back on no rent (the server's `followedNowhere`) */}
+            {k.followedNowhere === 'leaseEnded'
+              ? (() => {
+                  const [b3, a3 = ''] = String(
+                    t(
+                      'The lease of {{name}} has ended: {{amount}} is given back on no rent.',
+                      { amount: AT, name: String(k.tenantName ?? '').trim() }
+                    )
+                  ).split(AT);
+                  return (
+                    <span data-cy="keptNowhere">
+                      {' '}
+                      {b3}
+                      <NumberFormat value={amountOf(k.amount)} showZero />
+                      {a3}
+                    </span>
+                  );
+                })()
+              : null}
+            {/* where THIS take-back went: the key's difference line on the open rent after it
+                (the server's `followedTo`); none open, no rent named. A refund names no
+                amount (the line is the share's whole difference, not this bill's part) */}
+            {followedView(k.followedTo ? [k.followedTo] : [])
               .map((f) => {
                 const [b2, a2 = ''] = String(
                   t(

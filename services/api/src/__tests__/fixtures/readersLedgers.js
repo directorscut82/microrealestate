@@ -539,3 +539,33 @@ export const closedBefore = (current) => (r) =>
     (r?.total?.grandTotal || 0) > 0 &&
     (r?.payments || []).reduce((s, p) => s + (Number(p?.amount) || 0), 0) >=
       (r?.total?.grandTotal || 0) - 0.01);
+
+// L1B-ENDED (order 6c): a page's answer (placeTenantShares) without what that order adds. A share
+// whose figure changed with no open rent left carries `followedNowhere`, and its row lists its
+// billing to say so, where the row needed no word before. Taken out: the field, and then the
+// billing of a row whose every entry reads as the main branch's «as shown» (billed on its month
+// at the row's amount, no difference line). Everything else is left as it is.
+export function withoutLeaseEnded(placed) {
+  const rows = (placed?.rows || []).map((row) => {
+    if (!Array.isArray(row.billing)) return row;
+    if (!row.billing.some((b) => b && b.followedNowhere)) return row;
+    const billing = row.billing.map(({ followedNowhere: _n, ...b }) => b);
+    const asShown = billing.every(
+      (b) =>
+        b.status === 'billed' &&
+        !b.followed &&
+        Math.abs((b.billedAmount ?? 0) - (Number(row.amount) || 0)) < 0.005
+    );
+    if (!asShown) return { ...row, billing };
+    const { billing: _b, ...bare } = row;
+    return bare;
+  });
+  return { ...placed, rows };
+}
+// …and whether it carried one
+export const saysLeaseEnded = (placed) =>
+  (placed?.rows || []).some(
+    (row) =>
+      Array.isArray(row.billing) &&
+      row.billing.some((b) => b && b.followedNowhere)
+  );

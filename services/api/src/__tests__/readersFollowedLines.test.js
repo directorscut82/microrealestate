@@ -44,8 +44,10 @@ const brief = (o) => [
   o.held ?? null,
   o.followed ?? null
 ];
+// (`followedNowhere`, L1B-ENDED: the lease has ended and no open rent follows a changed figure;
+// checked against its own scan in leaseEndedSaysSo.test.js)
 const withoutNew = (list) =>
-  list.map(({ held: _h, followed: _f, ...rest }) => rest);
+  list.map(({ held: _h, followed: _f, followedNowhere: _n, ...rest }) => rest);
 
 // the building page of a month, as the manager builds it (the engine's own breakdown)
 function page(world, term) {
@@ -259,7 +261,9 @@ describe('R-A random ledgers with the mark', () => {
               e.status !== 'billed' ||
               Math.abs((e.billedAmount ?? 0) - (Number(r.amount) || 0)) >= 0.005
             ) {
-              throw new Error(`seed ${seed} term ${term}: kept a billing not as shown`);
+              throw new Error(
+                `seed ${seed} term ${term}: kept a billing not as shown`
+              );
             }
           }
           kept++;

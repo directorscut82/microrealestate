@@ -595,27 +595,49 @@ describe('EACH SENTENCE if and only if its field: the take-back', () => {
     textOf(renderToStaticMarkup(<KeptOnRents kept={kept} />));
   const CLOSED =
     '⚠ Η χρέωση 20,00 € του/της ΔΟΚΙΜΗ ΑΛΦΑ έμεινε στο ενοίκιο Νοεμβρίου 2026: ο μήνας έχει κλείσει.';
+  // L1B-ENDED (order 6c): the sentence reads `followedTo` (the key's difference line on the OPEN
+  // rent after THIS take-back), no longer the last of `followed`
   it('H: a refund on December: «Επιστρέφεται στο ενοίκιο Δεκεμβρίου 2026.», no amount', () => {
-    expect(said([entry({ followed: [{ term: DEC, amount: -20 }] })])).toBe(
-      `${CLOSED} Επιστρέφεται στο ενοίκιο Δεκεμβρίου 2026.`
-    );
+    expect(
+      said([
+        entry({
+          followed: [{ term: DEC, amount: -20 }],
+          followedTo: { term: DEC, amount: -20 }
+        })
+      ])
+    ).toBe(`${CLOSED} Επιστρέφεται στο ενοίκιο Δεκεμβρίου 2026.`);
   });
   it('a difference charged: «Η διαφορά 10,00 € χρεώνεται στο ενοίκιο Δεκεμβρίου 2026.»', () => {
-    expect(said([entry({ followed: [{ term: DEC, amount: 10 }] })])).toBe(
+    expect(
+      said([
+        entry({
+          followed: [{ term: DEC, amount: 10 }],
+          followedTo: { term: DEC, amount: 10 }
+        })
+      ])
+    ).toBe(
       `${CLOSED} Η διαφορά 10,00 € χρεώνεται στο ενοίκιο Δεκεμβρίου 2026.`
     );
   });
-  it('two lines followed: the last one’s month', () => {
+  it('two lines followed: the month of `followedTo`, not the last one of `followed`', () => {
     expect(
       said([
         entry({
           followed: [
             { term: DEC, amount: 10 },
             { term: JAN, amount: -30 }
-          ]
+          ],
+          followedTo: { term: DEC, amount: 10 }
         })
       ])
-    ).toBe(`${CLOSED} Επιστρέφεται στο ενοίκιο Ιανουαρίου 2027.`);
+    ).toBe(
+      `${CLOSED} Η διαφορά 10,00 € χρεώνεται στο ενοίκιο Δεκεμβρίου 2026.`
+    );
+  });
+  it('`followed` without `followedTo` (no open line): no rent is named', () => {
+    expect(said([entry({ followed: [{ term: DEC, amount: -20 }] })])).toBe(
+      CLOSED
+    );
   });
   it('without `followed`: the sentence alone, as before', () => {
     expect(said([entry()])).toBe(CLOSED);

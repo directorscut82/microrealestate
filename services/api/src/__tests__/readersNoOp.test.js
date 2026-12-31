@@ -38,7 +38,8 @@ import {
   ledgerInput,
   mainHeld,
   pageRows,
-  randomWorld
+  randomWorld,
+  withoutLeaseEnded
 } from './fixtures/readersLedgers.js';
 import { followedOf } from '../businesslogic/carriedshares.js';
 
@@ -81,7 +82,9 @@ describe('the mark: only the engine writes it', () => {
       }
     };
     roots.forEach(walk);
-    expect(writers).toEqual(['services/api/src/businesslogic/tasks/1_base.ts ×1']);
+    expect(writers).toEqual([
+      'services/api/src/businesslogic/tasks/1_base.ts ×1'
+    ]);
   });
 });
 
@@ -127,7 +130,13 @@ describe('a ledger holding everything but the mark: byte for byte the main branc
       const world = randomWorld(seed);
       expect(isUnmarked(world)).toBe(true);
       const same = (a, b, what, term) => {
-        const x = JSON.stringify(a);
+        // L1B-ENDED (order 6c) answers one more thing on a line priced from a row (`fromRow`),
+        // not a difference line: the lease has ended and no open rent follows a changed figure
+        // (`followedNowhere`). Left out here, checked against its own scan in
+        // leaseEndedSaysSo.test.js; every other byte stays the main branch's.
+        const x = JSON.stringify(a, (k, v) =>
+          k === 'followedNowhere' ? undefined : v
+        );
         if (x !== JSON.stringify(b))
           throw new Error(`seed ${seed} term ${term}: ${what}`);
         // the take-back's entries have always had `held`: only `followed` is new there
@@ -184,7 +193,7 @@ describe('a ledger holding everything but the mark: byte for byte the main branc
           rowOfItsMonth: () => undefined
         };
         same(
-          placeTenantShares(args),
+          withoutLeaseEnded(placeTenantShares(args)),
           MAIN.placeTenantShares(args),
           'placeTenantShares',
           term
