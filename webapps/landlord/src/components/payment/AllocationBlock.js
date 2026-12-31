@@ -24,6 +24,16 @@ import useFormatNumber from '../../hooks/useFormatNumber';
 // "Payment of …" keys so the dropdown option, the custom-split row, the
 // preview Πριν/Μετά table, and the saved-tile bullet all render the same
 // localized phrase (e.g. 'Πληρωμή προηγούμενου υπολοίπου').
+// THE NAME WHOLE in «Προσαρμοσμένη κατανομή» (PHONE-ALLOC): the name's box — and inside it what
+// `LineName` would cut to keep a carried line's month — wraps instead of being cut: two shared
+// charges of one month read «Κοινόχρηστο…» twice when cut. The month stays in one piece unless it
+// alone is wider than the box (large text on a narrow screen). Below 640 px on its own row; from
+// 640 px up inside its column (leave WHOLE_NAME_ON_A_DESKTOP out and the desktop cuts as before).
+const WHOLE_NAME_ON_A_PHONE =
+  'max-sm:col-span-2 max-sm:whitespace-normal max-sm:overflow-visible max-sm:break-words max-sm:[&_.truncate]:whitespace-normal max-sm:[&_.truncate]:overflow-visible max-sm:[&_.flex]:flex-wrap max-sm:[&_.shrink-0]:shrink max-sm:[&_.whitespace-nowrap]:whitespace-normal max-sm:[&_.whitespace-nowrap]:[overflow-wrap:anywhere]';
+const WHOLE_NAME_ON_A_DESKTOP =
+  'sm:whitespace-normal sm:overflow-visible sm:break-words sm:[&_.truncate]:whitespace-normal sm:[&_.truncate]:overflow-visible sm:[&_.flex]:flex-wrap sm:[&_.shrink-0]:shrink sm:[&_.whitespace-nowrap]:whitespace-normal sm:[&_.whitespace-nowrap]:[overflow-wrap:anywhere]';
+
 const SCALAR_CATEGORY_LABEL_KEY = {
   vat: 'Payment of VAT',
   previousBalance: 'Payment of previous balance',
@@ -280,10 +290,15 @@ export default function AllocationBlock({
                 {visibleLines.map((l) => (
                   <div
                     key={l.lineKey}
-                    className="grid grid-cols-3 items-center gap-2 text-sm"
+                    // below 640 px the name has a row of its own, above «οφειλόμενα» and the field
+                    className="grid grid-cols-2 sm:grid-cols-3 items-center gap-2 text-sm"
                   >
                     <div
-                      className={lineSuffix(l) ? 'min-w-0' : 'truncate'}
+                      className={[
+                        lineSuffix(l) ? 'min-w-0' : 'truncate',
+                        WHOLE_NAME_ON_A_PHONE,
+                        WHOLE_NAME_ON_A_DESKTOP
+                      ].join(' ')}
                       title={lineLabel(l)}
                     >
                       <LineName label={lineLabel(l)} suffix={lineSuffix(l)} />
