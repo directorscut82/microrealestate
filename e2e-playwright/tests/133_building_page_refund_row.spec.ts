@@ -340,7 +340,7 @@ for (const [width, height] of [
   }
 }
 
-test('133.3 — without the mark nothing changes: a row typed at −16 €, the month paid, the row removed, then 4 € saved: «−16 billed», and next month is the rent alone', async () => {
+test('133.3 — a row typed at −16 €, the month paid, the row removed, then 4 € saved: «−16 billed» on the paid month, and next month bills the difference, 300 + 20 € (the engine, L1B order 6)', async () => {
   const api = await request.newContext();
   const headers = { ...auth(seed), 'Content-Type': 'application/json' };
   const tenant = await createLedgerTenant(api, seed, {
@@ -435,9 +435,13 @@ test('133.3 — without the mark nothing changes: a row typed at −16 €, the 
   const next = (await ledgerOf(api, seed, tenant.tenantId)).months.find(
     (m) => m.term === NEXT_MONTH.term
   );
+  // The paid month holds −16 in a line priced from its row (marked); the row today is 4:
+  // next month bills the difference, +20 — what the rents hold for the month is then 4
+  // (−16 + 20), the row (the money invariant of order 6). A row below 0 is a hand-made
+  // request (no screen sends one): «logged».
   expect(
     next?.totalToPay,
-    'next month: the rent alone, 300 € (the main branch’s answer)'
-  ).toBe(300);
+    'next month: the rent and the difference, 300 + 20 €'
+  ).toBe(320);
   await api.dispose();
 });

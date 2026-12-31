@@ -1,6 +1,6 @@
 import * as BL from '../businesslogic/index.js';
 import type { Contract, Rent, Settlements } from '../businesslogic/index.js';
-import { heldLinesOf } from '../businesslogic/carriedshares.js';
+import { markedLinesOf } from '../businesslogic/carriedshares.js';
 import type { LedgerFacts } from '../businesslogic/tasks/1_base.js';
 import _ from 'lodash';
 import moment from 'moment';
@@ -512,11 +512,16 @@ function _ledgerFacts(
       !!rent && typeof rent.term === 'number' && _isFrozen(rent, currentTerm)
   );
   const closedTerms = new Set(closed.map((rent) => rent.term));
+  // L1B order 6: which of those lines carry a mark (`fromRow`, `followsShare`): those are
+  // followed by key, never matched (carriedshares.ts markedLinesOf)
+  const { held, marked, typeOf } = markedLinesOf(closed);
   return {
     currentTerm,
     currentIsClosed: closedTerms.has(currentTerm),
     closedTerms,
-    held: heldLinesOf(closed)
+    held,
+    marked,
+    typeOf
   };
 }
 

@@ -177,6 +177,22 @@ const whereBilled = (contract, expenseId, month) =>
       .map(() => r.term)
   );
 
+// THE MONEY (L1B, order 6): what all the tenant's rents hold for expenses and a month, of the
+// units given (all when not given) — to be compared with the rows of the building today.
+const heldFor = (contract, expenseIds, month, units) =>
+  Math.round(
+    contract.rents
+      .flatMap((r) =>
+        (r.buildingCharges || []).filter(
+          (l) =>
+            [].concat(expenseIds).includes(l.expenseId) &&
+            (l.forTerm ?? r.term) === month &&
+            (!units || units.includes(l.propertyId))
+        )
+      )
+      .reduce((n, l) => n + l.amount, 0) * 100
+  ) / 100;
+
 describe('a share whose month is closed for the tenant', () => {
   it('goes on the current month when the tenant has not paid it, and says which month it is for', () => {
     const c = lease();
@@ -486,17 +502,20 @@ describe('a share is never billed twice', () => {
     expect(whereBilled(now, 'water', NOV)).toEqual([NOV]);
   });
 
-  it('carried to a month that was then paid: the figure saved as 0 and typed again bills nothing more', () => {
+  it('carried to a month that was then paid: the figure saved as 0 and typed again 90 bills the difference, +60, on December (L1B)', () => {
     const c = lease();
     let now = recompute(c, { A: [share(OCT, 30)] });
     payInFull(now, NOV);
     const novemberPaid = JSON.stringify(rentOf(now, NOV));
 
-    // 0: the row is gone. Typed again: a new row, marked again.
+    // 0: the row is gone (−30 waits on December). Typed again: a new row of 90.
     now = recompute(now, { A: [] });
+    expect(lines(now, DEC)).toEqual([['Common power', -30, OCT]]);
     now = recompute(now, { A: [share(OCT, 90)] });
     expect(JSON.stringify(rentOf(now, NOV))).toBe(novemberPaid);
-    expect(whereBilled(now, 'power', OCT)).toEqual([NOV]);
+    expect(lines(now, DEC)).toEqual([['Common power', 60, OCT]]);
+    // the money: what the rents hold for October is the row today
+    expect(heldFor(now, 'power', OCT)).toBe(90);
   });
 
   it('nor when the expense or the building has been renamed since', () => {
@@ -660,10 +679,18 @@ describe('one line of a closed rent stands for one share, its own', () => {
       A: [share(OCT, 30, POWER_AGAIN)],
       expenses: [POWER_AGAIN, WATER]
     });
+    // L1B: A's October line was priced from its row (marked) and its expense was deleted
+    // since: −30 for the old expense, +30 for the new one (net 0 — not folded by D3, which
+    // takes the month-for and type together with B's new 20), and B's new share
     expect(billedFor(now, 'Common power', OCT)).toEqual([
       [OCT, 'A', 30],
-      [NOV, 'B', 20]
+      [NOV, 'B', 20],
+      [NOV, 'A', 30],
+      [NOV, 'A', -30]
     ]);
+    // the money, unit by unit: what the rents hold is the rows today
+    expect(heldFor(now, ['power', 'power2'], OCT, ['A'])).toBe(30);
+    expect(heldFor(now, ['power', 'power2'], OCT, ['B'])).toBe(20);
   });
 
   it('an expense that still exists is never recognised by its name', () => {
@@ -690,10 +717,15 @@ describe('one line of a closed rent stands for one share, its own', () => {
       A: [share(OCT, 12, namesake)],
       expenses: [POWER, WATER, namesake]
     });
+    // L1B: the October line was priced from its row (marked) and its row is gone: −30 for
+    // it on November, and the namesake's 12, never taken for it
     expect(billedFor(now, 'Common power', OCT)).toEqual([
       [OCT, 'A', 30],
-      [NOV, 'A', 12]
+      [NOV, 'A', 12],
+      [NOV, 'A', -30]
     ]);
+    expect(heldFor(now, 'power', OCT)).toBe(0);
+    expect(heldFor(now, 'power-of-the-yard', OCT)).toBe(12);
   });
 
   it('a second unit gets its new share although the first unit’s old one was billed', () => {
@@ -993,7 +1025,7 @@ describe('one line of a closed rent stands for one share, its own', () => {
       ]);
     });
 
-    it('…nor when A’s other expense of that name gets its share only afterwards: the old line could be either’s, and neither is billed', () => {
+    it('…and when A’s other expense of that name gets its share only afterwards: each key is followed by its own lines, never by the name (L1B)', () => {
       // October billed the yard's 12 for A. The yard's expense is deleted and created
       // again, its share is on B now — and A's power share (30) arrives after that.
       // The yard's old line names A, where the only row that reads like it is the
@@ -1012,10 +1044,20 @@ describe('one line of a closed rent stands for one share, its own', () => {
         B: [share(OCT, 12, YARD_AGAIN)],
         expenses: [POWER, WATER, YARD_AGAIN]
       });
-      expect(billedFor(now, 'Common power', OCT)).toEqual([[OCT, 'A', 12]]);
+      // L1B: the yard's October line names its unit and expense (it is marked): −12 for it,
+      // B's new 12 and A's power 30, each billed once
+      expect(billedFor(now, 'Common power', OCT)).toEqual([
+        [OCT, 'A', 12],
+        [NOV, 'A', 30],
+        [NOV, 'B', 12],
+        [NOV, 'A', -12]
+      ]);
+      expect(heldFor(now, 'power', OCT, ['A'])).toBe(30);
+      expect(heldFor(now, ['yard', 'yard-again'], OCT, ['A'])).toBe(0);
+      expect(heldFor(now, ['yard', 'yard-again'], OCT, ['B'])).toBe(12);
     });
 
-    it('a share that moved to the other unit, its figure corrected, the expense created again: not billed again', () => {
+    it('a share that moved to the other unit, its figure corrected, the expense created again: what the rents hold is the corrected figure, 31 (L1B)', () => {
       // A's October 30 is billed. Then A has no October row and B has one of 31 (a
       // split per tenant moved the share; the figure was corrected by 1). With the
       // expense alive, A's line stands in for it. With the expense deleted and created
@@ -1025,13 +1067,25 @@ describe('one line of a closed rent stands for one share, its own', () => {
         units: [unitOf('A'), unitOf('B')],
         rows: { A: [oldShare(OCT, 30)] }
       });
+      // L1B: A's October line is marked: −30 for A (its row is gone), +31 for B — net +1, the
+      // correction
       let now = recompute(c, { B: [share(OCT, 31)] });
-      expect(billedFor(now, 'Common power', OCT)).toEqual([[OCT, 'A', 30]]);
+      expect(billedFor(now, 'Common power', OCT)).toEqual([
+        [OCT, 'A', 30],
+        [NOV, 'B', 31],
+        [NOV, 'A', -30]
+      ]);
+      expect(heldFor(now, 'power', OCT)).toBe(31);
       now = recompute(c, {
         B: [share(OCT, 31, POWER_AGAIN)],
         expenses: [POWER_AGAIN, WATER]
       });
-      expect(billedFor(now, 'Common power', OCT)).toEqual([[OCT, 'A', 30]]);
+      expect(billedFor(now, 'Common power', OCT)).toEqual([
+        [OCT, 'A', 30],
+        [NOV, 'B', 31],
+        [NOV, 'A', -30]
+      ]);
+      expect(heldFor(now, ['power', 'power2'], OCT)).toBe(31);
     });
   });
 
@@ -1100,14 +1154,21 @@ describe('one line of a closed rent stands for one share, its own', () => {
     });
   });
 
-  it('a line whose unit lost its row stands in for one other row, not for two', () => {
+  it('a line whose unit lost its row: its key gets back what it held, and B’s two rows are billed (L1B)', () => {
     // A was billed (30) and paid; A's row is gone and B AND a third row of the same
-    // expense appear. One line, one share: the other is billed.
+    // expense appear. A's line is marked: it stands for A's key only (no stand-in): −30
+    // for A, B's 30 and 7 — net +7, as before, in three lines.
     const c = lease({ units: [unitOf('A'), unitOf('B')] });
     let now = recompute(c, { A: [share(OCT, 30)] });
     payInFull(now, NOV);
     now = recompute(now, { B: [share(OCT, 30), share(OCT, 7)] });
-    expect(lines(now, DEC)).toEqual([['Common power', 7, OCT]]);
+    expect(lines(now, DEC)).toEqual([
+      ['Common power', 30, OCT],
+      ['Common power', 7, OCT],
+      ['Common power', -30, OCT]
+    ]);
+    expect(heldFor(now, 'power', OCT, ['A'])).toBe(0);
+    expect(heldFor(now, 'power', OCT, ['B'])).toBe(37);
   });
 });
 
@@ -1198,28 +1259,43 @@ describe('nothing is remembered, so nothing goes stale', () => {
     expect(ownBill(now, NOV)).toBe(400);
   });
 
-  it('a month that re-opens with no carried share anywhere is left exactly as it always was', () => {
-    // No share is carried: the second pricing must not run. (It would price November
-    // again from the building as it is NOW — here a new figure — which a payment on
-    // its own has never done.)
+  // L1B: November's line was priced from its row, so it is MARKED: when its figure changes
+  // while November is paid, the difference waits on December (a difference line). A payment
+  // removed then re-opens November with carrying in play: the months are priced once more,
+  // and November says at once what the next recompute makes it say — 55, the difference gone.
+  it('a month that re-opens after its marked line’s figure changed is priced again at once: November 55, as the next recompute makes it (L1B)', () => {
     const c = lease({ rows: { A: [oldShare(NOV, 20, WATER)] } });
     payInFull(c, NOV);
-    const billed = JSON.stringify(rentOf(c, NOV).buildingCharges);
     c.buildings = [building({ A: [oldShare(NOV, 55, WATER)] })];
     Contract.payTerm(c, String(NOV), { payments: [] });
-    expect(JSON.stringify(rentOf(c, NOV).buildingCharges)).toBe(billed);
-    expect(ownBill(c, NOV)).toBe(420);
+    expect(lines(c, NOV)).toEqual([['Water', 55]]);
+    expect(ownBill(c, NOV)).toBe(455);
+    expect(lines(c, DEC)).toEqual([]);
+    const next = recompute(c, { A: [oldShare(NOV, 55, WATER)] });
+    expect(JSON.stringify(next.rents)).toBe(JSON.stringify(c.rents));
+    expect(heldFor(c, 'water', NOV)).toBe(55);
   });
 
-  it('…also when a unit of the building that is NOT the tenant’s holds a marked row', () => {
+  it('…also when a unit of the building that is NOT the tenant’s holds a marked row (L1B)', () => {
     const c = lease({
       rows: { A: [oldShare(NOV, 20, WATER)], B: [share(OCT, 30)] }
     });
     payInFull(c, NOV);
-    const billed = JSON.stringify(rentOf(c, NOV).buildingCharges);
     c.buildings = [
       building({ A: [oldShare(NOV, 55, WATER)], B: [share(OCT, 30)] })
     ];
+    Contract.payTerm(c, String(NOV), { payments: [] });
+    expect(lines(c, NOV)).toEqual([['Water', 55]]);
+    expect(ownBill(c, NOV)).toBe(455);
+    expect(heldFor(c, 'water', NOV)).toBe(55);
+  });
+
+  it('a month that re-opens with no carried share and no figure changed is left exactly as it always was', () => {
+    // No share is carried and nothing changed: the second pricing must not run (a payment
+    // on its own has never priced a month again).
+    const c = lease({ rows: { A: [oldShare(NOV, 20, WATER)] } });
+    payInFull(c, NOV);
+    const billed = JSON.stringify(rentOf(c, NOV).buildingCharges);
     Contract.payTerm(c, String(NOV), { payments: [] });
     expect(JSON.stringify(rentOf(c, NOV).buildingCharges)).toBe(billed);
     expect(ownBill(c, NOV)).toBe(420);
@@ -1475,7 +1551,7 @@ describe('when the dates of the lease move', () => {
     expect(whereBilled(now, 'water', AUG)).toEqual([AUG]);
   });
 
-  it('…nor a row that the later rent’s line MAY be for: its expense was deleted since, and two rows read like it', () => {
+  it('…nor a row that the later rent’s line MAY be for — while that line is MARKED it is followed by its key, never by the name (L1B)', () => {
     // August's share (30) went on November, which is paid. The expense is then
     // deleted and created again and August typed again; a second expense has the
     // same name, and an August row of its own. November's line could be for either:
@@ -1505,7 +1581,9 @@ describe('when the dates of the lease move', () => {
       properties: [unitOf('A')]
     });
     expect(lines(now, AUG)).toEqual([]);
-    // …and at the next recompute neither is carried
+    // …and at the next recompute: November's line is MARKED (the engine priced it from
+    // August's row), so it stands for its own key only. Its expense is gone: −30 for it on
+    // December; the new expense's 30 and the yard's 12 are billed there too, once each.
     now = recompute(now, rows());
     expect(
       now.rents.flatMap((r) =>
@@ -1513,7 +1591,14 @@ describe('when the dates of the lease move', () => {
           .filter((l) => (l.forTerm ?? r.term) === AUG)
           .map((l) => [r.term, l.amount])
       )
-    ).toEqual([[NOV, 30]]);
+    ).toEqual([
+      [NOV, 30],
+      [DEC, 30],
+      [DEC, 12],
+      [DEC, -30]
+    ]);
+    expect(heldFor(now, ['power', 'power-again'], AUG)).toBe(30);
+    expect(heldFor(now, 'yard', AUG)).toBe(12);
   });
 
   // Only a MARKED row can be what a carried line was billed for. A row that is not
@@ -1806,7 +1891,8 @@ describe('whatever happens in whatever order (250 histories)', () => {
       leftInDoubt: 0,
       stoodIn: 0,
       wholeLedger: 0,
-      asItAlwaysWas: 0
+      asItAlwaysWas: 0,
+      followed: 0
     };
 
     for (let n = 0; n < 250; n++) {
@@ -2071,9 +2157,92 @@ describe('whatever happens in whatever order (250 histories)', () => {
                 namesakesReadLike(l) ||
                 oldLinesNaming(l.unit, l) > freeRowsOf(l.unit, l))
           );
+        // L1B (order 6): what closed rents hold in MARKED lines (priced from a row since
+        // 26/12/2026, or a difference line) is followed by key — the difference of a changed
+        // figure is billed on the first open month. There the counts below are not the
+        // rule: the MONEY is. For an expense TYPE (D3 folds lines by month-for and type) and a
+        // month, over the units whose window holds that month: what every rent holds = the
+        // rows today — whenever an open month is left, and unless an UNMARKED line of a
+        // closed rent of that month reads like one of them (that one keeps the old rule,
+        // counted below).
+        const typeOfLineage = (l) => base[l].type;
+        const unmarkedClosed = (month, description) =>
+          contract.rents.filter(isClosed).some((r) =>
+            (r.buildingCharges || []).some(
+              (l) =>
+                (l.forTerm ?? r.term) === month &&
+                l.description === description &&
+                l.fromRow !== true
+            )
+          );
+        const markedClosed = (lineage, month) =>
+          contract.rents.filter(isClosed).some((r) =>
+            (r.buildingCharges || []).some(
+              (l) =>
+                (l.forTerm ?? r.term) === month &&
+                l.fromRow === true &&
+                l.expenseId &&
+                lineageOf(l.expenseId) === lineage
+            )
+          );
+        const followedHere = new Set();
+        const beginsAt = Number(`${st.begin.slice(0, 7).replace('-', '')}0100`);
+        [...new Set(lineages.map(typeOfLineage))].forEach((type) => {
+          const ofType = lineages.filter((l) => typeOfLineage(l) === type);
+          months.forEach((month) => {
+            if (!ofType.some((l) => markedClosed(l, month))) return;
+            if (ofType.some((l) => unmarkedClosed(month, nameOf[l]))) return;
+            ofType.forEach((l) => followedHere.add(`${l}|${month}`));
+            if (!firstOpen || !inLedger.has(month) || month < beginsAt) return;
+            const units = unitIds.filter((u) => inWindow(u, month));
+            // the rows owed: a marked one, an unmarked one that arrived while its month was
+            // open (billed there), and any row of a key a closed rent holds in a marked line
+            // (followed); an unmarked row that arrived after its month closed is billed by
+            // nothing, as it always was
+            const followedKey = (u, lineage) =>
+              contract.rents.filter(isClosed).some((r) =>
+                (r.buildingCharges || []).some(
+                  (l) =>
+                    l.propertyId === u &&
+                    (l.forTerm ?? r.term) === month &&
+                    l.fromRow === true &&
+                    l.expenseId &&
+                    String(l.expenseId) === liveId[lineage]
+                )
+              );
+            const rowsToday = units
+              .flatMap((u) =>
+                rows[u].filter(
+                  (r) =>
+                    ofType.includes(r.lineage) &&
+                    r.term === month &&
+                    (r.carry === true || r.billedAtFirst || followedKey(u, r.lineage))
+                )
+              )
+              .reduce((n, r) => n + Math.round(r.amount * 100), 0);
+            const held = contract.rents
+              .flatMap((r) =>
+                (r.buildingCharges || []).filter(
+                  (l) =>
+                    units.includes(l.propertyId) &&
+                    l.expenseId &&
+                    ofType.includes(lineageOf(l.expenseId)) &&
+                    (l.forTerm ?? r.term) === month
+                )
+              )
+              .reduce((n, l) => n + Math.round(l.amount * 100), 0);
+            expect([where, `money ${type}|${month}`, held]).toEqual([
+              where,
+              `money ${type}|${month}`,
+              rowsToday
+            ]);
+            reached.followed += 1;
+          });
+        });
         lineages.forEach((lineage) =>
           months.forEach((month) => {
             const key = `${lineage}|${month}`;
+            if (followedHere.has(key)) return;
             const lines = inAll[key] || 0;
             // never twice: all the units together have no more lines than they ever
             // had rows at once — a share that is billed, whose row then goes while a
@@ -2163,7 +2332,7 @@ describe('whatever happens in whatever order (250 histories)', () => {
           .filter((r) => !isClosed(r))
           .forEach((r) =>
             (r.buildingCharges || [])
-              .filter((l) => l.forTerm !== undefined)
+              .filter((l) => l.forTerm !== undefined && l.followsShare !== true)
               .forEach((l) => {
                 const marked = rows[l.propertyId].some(
                   (row) =>

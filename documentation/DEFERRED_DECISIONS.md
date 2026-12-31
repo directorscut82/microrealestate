@@ -1066,7 +1066,7 @@ passes through the years 0002, 0020 and 0202; those are not read as lease dates 
 1900–2999 are). An expense added in the form has no state and does not follow the lease's dates.
 
 
-## D-14 — A second bill of a month is not billed to a tenant whose month was already closed — OPEN (2026-12-23)
+## D-14 — A second bill of a month is not billed to a tenant whose month was already closed — RESOLVED by the engine of L1B (order 6, 31/12/2026)
 
 **What was decided (TWOBILLS, owner decision 23/12/2026).** A month of an expense may hold
 several bills of one supply (two periods billed in one month): both are kept and both are
@@ -1089,10 +1089,30 @@ each tenant what his rent HOLDS (48,00), and under the list «<flat · tenant> �
 χρεώθηκαν 24,00 €: ο μήνας είχε ήδη κλείσει για τον ενοικιαστή.» (`utils/monthBills.js`
 `heldShares`). No card prints a share as charged that no rent holds.
 
-**What stays open.** Carrying such a difference to the tenant's next open month (as D-10
-does for a share of a month that was closed before its row existed) is another order: it
-needs a second line per (unit, expense, month), which the payment keys
-(`chargecarry.ts` `buildingLineKey`) and `saveMonthlyStatement` do not allow today.
+**What was open, and is built (L1B, order 6).** The difference now goes to the tenant's next
+open month: for each unit, expense and month that his CLOSED rents hold in MARKED lines
+(`fromRow`, or a difference line), the first open rent bills ONE line of «the rows today − what
+those lines hold», above or below 0, with `fromRow: true` and `followsShare: true` and the month
+in `forTerm` (`businesslogic/tasks/1_base.ts` `_carriedInto`, the mark's only writer). Lines
+stored without a mark keep the rule above. Not followed, no line either way: a unit off the
+lease, a building not loaded, a month the tenant's window for the unit does not hold (a
+correction of dates moves no money by itself), a key that an unmarked line covers or may be
+for. A PAID MONTH KEEPS WHAT IT WAS BILLED FROM (the lead, 31/12/2026, repairs 1 and 2): the
+statement's save removes or rebuilds the rows of an expense and month that a closed rent holds in
+a marked line ONLY when it posts a different figure for that expense (0 included), as a bill's
+save or take-back does (`buildingmanager.ts` `_rowsKeptAsStored`). A change of thousandths, of
+the method, of another flat's vacancy, of the tenant's or the expense's dates, of variable to
+fixed, or a save that does not post the expense, moves no money; a different figure is re-split
+on the present weights and followed (pinned by `__tests__/paidMonthKeepsItsSplit.test.js`).
+Logged, not built: a real change of a paid month's bill after its thousandths were edited is
+split on the present thousandths; the unit's own routes (`/units/:unitId/charges`, a unit's
+rows sent with `PATCH /units/:unitId`), which no screen calls, are not gated. D3: the lines
+of one month-for and one expense type of a pricing that sum to 0 are not billed. D1: a whole expense that a closed rent holds in a marked line is no longer deleted
+(«Τερματισμός», or its bills one by one). Pinned by
+`businesslogic/__tests__/closed-month-follows-a-changed-bill.test.js` (400 random histories:
+the money after every step) and `__tests__/expenseDeleteHeldByClosedRents.test.js`. The
+screens' sentences about where the difference went are order 5; a lease that has ended
+(nothing billed) is order 6c.
 
 **The index.** A database copy made before this change brings the old unique index back;
 the first second bill of a month repairs it (`confirmBills`: one `syncIndexes`, one retry),

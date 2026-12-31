@@ -56,6 +56,7 @@ import PaymentReceiptDialog from './PaymentReceiptDialog';
 import ResponsiveDialog from '../ResponsiveDialog';
 import { Switch } from '../ui/switch';
 import { Textarea } from '../ui/textarea';
+import { greekReasonOf } from '../../utils/serverReason';
 import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
 import useTranslation from 'next-translate/useTranslation';
@@ -190,8 +191,9 @@ export default function ExpenseList({ building, onAddRepair }) {
       // Surface the server's specific message when it has one — e.g. the
       // hard-delete guard 422 "linked bill(s) have recorded payments; use soft
       // delete" — a generic toast would hide the actionable guidance.
-      const serverMessage =
-        error?.response?.data?.error || error?.response?.data?.message;
+      // …and only a refusal the server wrote in Greek (`el: true`): any other text is not
+      // printed on a Greek screen (utils/serverReason.js)
+      const serverMessage = greekReasonOf(error);
       toast.error(
         error?.response?.status === 404 && expenseToDelete?._id
           ? t('The expense «{{name}}» no longer exists. Reload the page.', {

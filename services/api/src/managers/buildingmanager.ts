@@ -20,6 +20,7 @@ import {
   unitRowsProblem
 } from './chargecarry.js';
 import type { ShareOutcome } from './chargecarry.js';
+import { markedLinesOf } from '../businesslogic/carriedshares.js';
 // Deep path: the barrel of common is replaced wholesale by `unstable_mockModule` in dozens of
 // suites that load this file, and a new export there would break every one (as orgclock does).
 import { computeBuildingProjection } from '@microrealestate/common/dist/utils/buildingprojection.js';
@@ -3808,6 +3809,19 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
     }
   }
 
+  // A PAID MONTH KEEPS WHAT IT WAS BILLED FROM (L1B-ENGINE, repairs 1 and 2). The engine
+  // (1_base.ts `_carriedInto`) bills on the next open rents whatever a closed month's rows change
+  // by, so a row of (unit, expense, month) that a CLOSED rent holds in a MARKED line is removed or
+  // rebuilt by this save ONLY when it posts a DIFFERENT figure for that expense (0 included), as a
+  // bill's save or take-back does. It stays AS STORED (amount, `inputAmount`, `_id`, marks) when
+  // its expense is not posted — not in force this month any more, ended, made fixed, or simply
+  // left out — and when it is posted with the figure it was built from; then every row of that
+  // expense and month stays, so that the month's shares still add up to its bill. A different
+  // figure is re-split on the present weights, as always, and followed.
+  const paidMonth = expensesProvided
+    ? await _rowsKeptAsStored(realm!._id as string, building, expenseEntries, termNumber)
+    : { keptExpenses: new Set<string>(), heldExpenses: new Set<string>() };
+
   // The expenses not in force this month whose rows a recorded bill stands for (OUTOFRANGE-A,
   // `_expensesHeldByBills`): read once, at the first row of such an expense the save meets.
   let heldByBills: Set<string> | null = null;
@@ -3909,7 +3923,16 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
           )
         );
       }
+      // THE GATE (see `paidMonth` above): a row a closed rent holds is replaced only by a
+      // different figure posted for its expense
+      const keptForThePaidMonth = (c: any) => {
+        const expense = (building as any).expenses.id(c.expenseId);
+        const exact = String(expense?._id ?? c.expenseId);
+        if (paidMonth.keptExpenses.has(exact)) return true;
+        return paidMonth.heldExpenses.has(exact) && !(expense && listed.has(exact));
+      };
       const isReplacedByStatement = (c: any) => {
+        if (keptForThePaidMonth(c)) return false;
         const expense = (building as any).expenses.id(c.expenseId);
         if (!expense) return true;
         if (listed.has(String(expense._id))) return true;
@@ -3950,6 +3973,7 @@ export async function saveMonthlyStatement(req: Req, res: Res) {
       // Compute and add new charges for each expense
       for (const entry of expenseEntries) {
         if (!entry.amount || entry.amount <= 0) continue;
+        if (paidMonth.keptExpenses.has(String(entry.expenseId))) continue;
 
         // Find the building expense to get its allocation method
         const buildingExpense = (building as any).expenses.id(entry.expenseId);
@@ -5888,6 +5912,107 @@ export async function expenseEnding(req: Req, res: Res) {
   );
 }
 
+// D1: does a CLOSED rent of a tenant of the building hold a marked line of the expense?
+// The take-back's own read of the rents (billmanager.ts rentLinesHolding).
+async function _closedRentsHoldExpense(
+  realmId: string,
+  building: any,
+  expenseId: string
+): Promise<boolean> {
+  const units = ((building?.units || []) as any[])
+    .filter((u) => u && u.propertyId)
+    .map((u) => String(u.propertyId));
+  if (!units.length) return false;
+  const tenants: any[] = await Collections.Tenant.find(
+    { realmId, 'properties.propertyId': { $in: units } },
+    { rents: 1 }
+  ).lean();
+  const current = orgTerm();
+  return (tenants || []).some((tenant) => {
+    const closed = ((tenant?.rents || []) as any[]).filter((r) =>
+      Contract.isClosedRent(r, current)
+    );
+    const { marked } = markedLinesOf(closed);
+    return [...marked].some(
+      (l) => l.expenseId === expenseId && units.includes(l.propertyId)
+    );
+  });
+}
+
+// A PAID MONTH KEEPS WHAT IT WAS BILLED FROM (L1B-ENGINE, repairs 1 and 2; the lead, 31/12/2026):
+// what the statement save of `term` must leave AS STORED. `heldExpenses`: the expenses of which a
+// CLOSED rent of a tenant of the building holds a MARKED line for the month (priced from its row,
+// or a difference: carriedshares.ts markedLinesOf) — one read of the building's tenants, as
+// `_closedRentsHoldExpense`. Every row of such an expense and month stays — the other flats'
+// and an empty flat's too, so that the month's shares still add up to its bill — unless the save
+// posts the expense. `keptExpenses`: of those, the ones posted with the figure their stored rows
+// were built from (every row's `inputAmount`, within half a cent): their rows stay too, and are
+// not rebuilt.
+async function _rowsKeptAsStored(
+  realmId: string,
+  building: any,
+  entries: any[],
+  term: number
+): Promise<{ keptExpenses: Set<string>; heldExpenses: Set<string> }> {
+  const keptExpenses = new Set<string>();
+  const heldExpenses = new Set<string>();
+  const units = ((building?.units || []) as any[])
+    .filter((u) => u && u.propertyId)
+    .map((u) => String(u.propertyId));
+  const rowsOfTerm = ((building?.units || []) as any[]).some((u) =>
+    ((u?.monthlyCharges || []) as any[]).some(
+      (c) => c && c.term === term && !c.repairId && c.expenseId
+    )
+  );
+  if (!units.length || !rowsOfTerm) return { keptExpenses, heldExpenses };
+  const tenants: any[] = await Collections.Tenant.find(
+    { realmId, 'properties.propertyId': { $in: units } },
+    { rents: 1 }
+  ).lean();
+  const current = orgTerm();
+  for (const tenant of tenants || []) {
+    const closed = ((tenant?.rents || []) as any[]).filter((r) =>
+      Contract.isClosedRent(r, current)
+    );
+    for (const line of markedLinesOf(closed).marked) {
+      if (line.month === term && units.includes(line.propertyId)) {
+        heldExpenses.add(line.expenseId);
+      }
+    }
+  }
+  if (!heldExpenses.size) return { keptExpenses, heldExpenses };
+  const exactId = (id: unknown) =>
+    String((building as any).expenses.id(id)?._id ?? '');
+  for (const entry of entries || []) {
+    if (!entry?.expenseId || !heldExpenses.has(String(entry.expenseId))) continue;
+    const posted = Number(entry.amount);
+    if (!entry.amount || !Number.isFinite(posted) || posted <= 0) continue;
+    const rows = ((building?.units || []) as any[]).flatMap((u) =>
+      ((u?.monthlyCharges || []) as any[]).filter(
+        (c) =>
+          c &&
+          c.term === term &&
+          !c.repairId &&
+          c.expenseId &&
+          exactId(c.expenseId) === String(entry.expenseId)
+      )
+    );
+    if (
+      rows.length > 0 &&
+      rows.every(
+        (c) =>
+          c.inputAmount !== null &&
+          c.inputAmount !== undefined &&
+          Number.isFinite(Number(c.inputAmount)) &&
+          Math.abs(Number(c.inputAmount) - posted) < 0.005
+      )
+    ) {
+      keptExpenses.add(String(entry.expenseId));
+    }
+  }
+  return { keptExpenses, heldExpenses };
+}
+
 export async function removeExpense(req: Req, res: Res) {
   const realm = req.realm;
   const { id, expenseId } = req.params;
@@ -5943,6 +6068,17 @@ export async function removeExpense(req: Req, res: Res) {
         paidLinkedBills === 1
           ? 'Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: 1 συνδεδεμένος λογαριασμός έχει καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.'
           : `Η δαπάνη δεν μπορεί να διαγραφεί οριστικά: ${paidLinkedBills} συνδεδεμένοι λογαριασμοί έχουν καταχωρημένες πληρωμές. Επιλέξτε «Τερματισμός από τον τρέχοντα μήνα» για να διατηρηθεί το ιστορικό πληρωμών.`,
+        422
+      );
+    }
+
+    // D1 (L1B, owner 30/12/2026): a closed rent that holds a MARKED line of this expense
+    // (priced from its row, or a difference: carriedshares.ts markedLinesOf) would have its
+    // whole history refunded on the next open rent by the pulled rows. Refused; the landlord
+    // ends the expense («Τερματισμός») or deletes its bills one by one.
+    if (await _closedRentsHoldExpense(realm!._id as string, building, expId)) {
+      throw refusal(
+        'Η δαπάνη έχει χρεωθεί σε ενοίκια που έχουν κλείσει και δεν διαγράφεται. Τερματίστε την, ή διαγράψτε τους λογαριασμούς της έναν έναν.',
         422
       );
     }

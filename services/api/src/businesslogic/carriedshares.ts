@@ -136,9 +136,35 @@ export function followedOf(rents: AnyRecord[] | undefined): {
   followed: Set<HeldLine>;
   byKey: Map<string, HeldLine[]>;
 } {
+  const { held, followed, marked } = markedLinesOf(rents);
+  const keys = new Set([...followed].map(followKey));
+  const byKey = new Map<string, HeldLine[]>();
+  held.forEach((line) => {
+    const key = followKey(line);
+    if (!marked.has(line) || !keys.has(key)) return;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key)!.push(line);
+  });
+  return { held, followed, byKey };
+}
+
+/**
+ * `heldLinesOf(rents)` and which of its lines carry a mark (L1B order 6): `followed`, the
+ * DIFFERENCE lines (`isDifferenceLine`), and `marked`, those AND every line the engine priced
+ * from a row (`fromRow`, with its unit and expense). A marked line stands for its key and is
+ * never matched by name or amount; every other line is what `coverRows` reads, as always.
+ */
+export function markedLinesOf(rents: AnyRecord[] | undefined): {
+  held: HeldLine[];
+  followed: Set<HeldLine>;
+  marked: Set<HeldLine>;
+  // the stored `type` of each marked line (an expense deleted since is known by it)
+  typeOf: Map<HeldLine, string>;
+} {
   const held = heldLinesOf(rents);
   // the same walk as heldLinesOf, to know what each of its lines is
   const kinds: ('difference' | 'priced' | 'other')[] = [];
+  const types: string[] = [];
   for (const rent of Array.isArray(rents) ? rents : []) {
     if (_term(rent?.term) === null) continue;
     const lines: unknown = rent.buildingCharges;
@@ -152,21 +178,39 @@ export function followedOf(rents: AnyRecord[] | undefined): {
             ? 'priced'
             : 'other'
       );
+      types.push(String(line.type ?? ''));
     }
   }
   const followed = new Set<HeldLine>();
+  const marked = new Set<HeldLine>();
+  const typeOf = new Map<HeldLine, string>();
   held.forEach((line, at) => {
     if (kinds[at] === 'difference') followed.add(line);
+    if (kinds[at] !== 'other') {
+      marked.add(line);
+      typeOf.set(line, types[at]);
+    }
   });
-  const keys = new Set([...followed].map(followKey));
-  const byKey = new Map<string, HeldLine[]>();
-  held.forEach((line, at) => {
+  return { held, followed, marked, typeOf };
+}
+
+/**
+ * What marked lines hold per share key (L1B order 6): the sum in cents, as a figure, and
+ * the lines in the order of `lines`. The engine asks it of the CLOSED rents' marked lines.
+ */
+export function heldByKey(
+  lines: HeldLine[]
+): Map<string, { amount: number; lines: HeldLine[] }> {
+  const out = new Map<string, { amount: number; lines: HeldLine[] }>();
+  for (const line of lines) {
     const key = followKey(line);
-    if (kinds[at] === 'other' || !keys.has(key)) return;
-    if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key)!.push(line);
-  });
-  return { held, followed, byKey };
+    const entry = out.get(key) || { amount: 0, lines: [] };
+    entry.amount =
+      Math.round(entry.amount * 100 + Math.round(line.amount * 100)) / 100;
+    entry.lines.push(line);
+    out.set(key, entry);
+  }
+  return out;
 }
 
 /** A share's key: its unit, its expense and the month it is for (no two keys read alike). */

@@ -14,15 +14,16 @@
  *         10 € is on this month's rent as a difference line — «✓ η διαφορά 10,00 € στο ενοίκιο
  *         <this month>», and NOT the red «Δεν χρεώθηκαν 10,00 €: ο μήνας είχε ήδη κλείσει»;
  *   135.4 the take-back of a bill whose share stayed on a closed rent, a refund followed it:
- *         under the ⚠ sentence, «Επιστρέφεται στο ενοίκιο <this month>.» (no amount).
+ *         under the ⚠ sentence, «Επιστρέφεται στο ενοίκιο <next month>.» (no amount).
  *
  * On the main branch before this order every one of them is red: no such line, the header as the
  * sum of the rows, the red sentence, no second sentence.
  *
- * HOW THE DIFFERENCE LINES ARE PLANTED: as spec 133 plants them, through the database, in the
- * engine's shape with THE MARK of a difference line (`followsShare: true`), on a rent that no
- * later save prices again (the next month's rent after the tenant's last save, or a month paid
- * in full first, as it will hold the line). Self-cleaning, by exact name. Synthetic data only.
+ * NOTHING IS PLANTED (L1B-ENGINE, repair 3): the engine of order 6 writes the difference lines
+ * itself, so each state is reached through the ordinary handlers — a figure typed or a bill
+ * saved, the month paid, then the figure changed — and the engine bills the difference on the
+ * tenant's first open rent (as spec 137 does). A line planted beside it was billed twice.
+ * Self-cleaning, by exact name. Synthetic data only.
  */
 import {
   APIRequestContext,
@@ -34,7 +35,7 @@ import {
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { ensureSeedLease, LeaseSeed } from './lib/api';
+import { ensureSeedLease, LeaseSeed, makeValidGreekAFM } from './lib/api';
 import {
   BillBuilding,
   createBillBuilding,
@@ -52,6 +53,7 @@ import {
   serverAndBrowserAgreeOnTheMonth,
   signIn
 } from './lib/ledger';
+
 import { mongoExec } from './lib/mongoExec';
 
 const GATEWAY = process.env.NAS_GATEWAY_URL as string;
@@ -113,30 +115,74 @@ const tenant = {} as Record<Key, LedgerTenant>;
 const building = {} as Record<Key, BillBuilding>;
 let billB = '';
 
-// a difference line for `forTerm` on `onTerm`'s rent, through the database: the engine's shape
-// with the mark (`followsShare: true`) that only the engine of a later order will write
-function plantDifference(
+// a flat, as the properties page adds one
+async function propertyOf(api: APIRequestContext, key: Key) {
+  const r = await api.post(`${GATEWAY}/api/v2/properties`, {
+    headers: auth(seed),
+    data: {
+      name: F[key].property,
+      type: 'apartment',
+      price: 300,
+      surface: 50,
+      address: { street1: 'ΟΔΟΣ ΑΛΦΑ 1', city: 'ΔΟΚΙΜΑΙ', zipCode: '00000' }
+    }
+  });
+  expect([200, 201], `the flat of ${key}`).toContain(r.status());
+  return String((await r.json())._id);
+}
+// a tenant on that flat from last month, for a year, as the tenant form adds one
+async function tenantOn(
+  api: APIRequestContext,
   key: Key,
-  onTerm: number,
-  forTerm: number,
-  amount: number
-) {
+  propertyId: string
+): Promise<LedgerTenant> {
+  const r = await api.post(`${GATEWAY}/api/v2/tenants`, {
+    headers: auth(seed),
+    data: {
+      name: F[key].tenant,
+      firstName: 'E2E',
+      lastName: F[key].tenant,
+      taxId: makeValidGreekAFM(F[key].afm),
+      isCompany: false,
+      manager: F[key].tenant,
+      contacts: [
+        {
+          contact: F[key].tenant,
+          email: '',
+          phone1: '6900000000',
+          phone: '',
+          phone2: ''
+        }
+      ],
+      leaseId: seed.leaseId,
+      beginDate: LAST.day(1),
+      endDate: monthRef(10).lastDay,
+      properties: [{ propertyId, rent: 300, expenses: [] }]
+    }
+  });
+  expect([200, 201], `the tenant of ${key}`).toContain(r.status());
+  return {
+    tenantId: String((await r.json())._id),
+    tenantName: F[key].tenant,
+    propertyId,
+    propertyName: F[key].property
+  };
+}
+// the amounts a tenant's rent of a month holds for its building's expense (read only)
+function linesOf(key: Key, month: MonthRef): number[] {
   const out = mongoExec(`
-    var r = db.occupants.updateOne(
-      { _id: ObjectId('${tenant[key].tenantId}') },
-      { $push: { 'rents.$[r].buildingCharges': {
-          description: '${EXPENSE}', amount: ${amount}, buildingName: '${F[key].building}',
-          type: 'electricity_common', propertyId: '${tenant[key].propertyId}',
-          expenseId: '${building[key].expenseId}', forTerm: ${forTerm}, fromRow: true, followsShare: true } },
-        $inc: { 'rents.$[r].total.grandTotal': ${amount} } },
-      { arrayFilters: [{ 'r.term': ${onTerm} }] }
-    );
-    print(r.modifiedCount);
+    var t = db.occupants.findOne({_id: ObjectId('${tenant[key].tenantId}')});
+    var r = (t.rents || []).filter(function (r) { return Number(r.term) === ${month.term}; })[0];
+    print(JSON.stringify(((r && r.buildingCharges) || []).filter(function (c) {
+      return String(c.expenseId) === '${building[key].expenseId}';
+    }).map(function (c) { return c.amount; })));
   `);
-  expect(
-    String(out).trim().split(/\s+/).pop(),
-    `one rent holds the difference line of ${key}`
-  ).toBe('1');
+  return JSON.parse(
+    String(out ?? '')
+      .trim()
+      .split('\n')
+      .pop() || '[]'
+  );
 }
 async function due(api: APIRequestContext, key: Key, month: MonthRef) {
   const m = (await ledgerOf(api, seed, tenant[key].tenantId)).months.find(
@@ -191,7 +237,7 @@ test.beforeAll(async () => {
   const api = await request.newContext();
   seed = await ensureSeedLease(api);
   await removeLedgerFixtures(api, seed, FIXTURES);
-  for (const key of Object.keys(F) as Key[]) {
+  for (const key of ['R', 'H'] as Key[]) {
     tenant[key] = await createLedgerTenant(api, seed, {
       tenantName: F[key].tenant,
       propertyName: F[key].property,
@@ -207,16 +253,31 @@ test.beforeAll(async () => {
       billingId: supplyBody(F[key].supply),
       startTerm: key === 'R' ? CURRENT.term : LAST.term
     });
-    if (key !== 'R')
-      await payByApi(
-        api,
-        seed,
-        tenant[key].tenantId,
-        LAST,
-        await due(api, key, LAST)
-      );
   }
-  // R: this month 20, paid; its row then lowered to 4 (the closed rent keeps 20): −16 on next month
+  // R2 and X: last month's figure is recorded BEFORE the tenant is added, so that last month's
+  // own rent is priced from its row and holds it (a month that is over when its row first
+  // appears is carried, whole, onto the first open month instead)
+  for (const key of ['R2', 'X'] as Key[]) {
+    const propertyId = await propertyOf(api, key);
+    building[key] = await createBillBuilding(api, seed, {
+      name: F[key].building,
+      atakPrefix: F[key].atak,
+      propertyIds: [propertyId],
+      expenseName: EXPENSE,
+      billingId: supplyBody(F[key].supply),
+      startTerm: LAST.term
+    });
+    if (key === 'R2')
+      await saveStatement(api, seed, building.R2, LAST.term, 20);
+    else await confirmLastMonthBill(api, 'X', 20, 1);
+    tenant[key] = await tenantOn(api, key, propertyId);
+    expect(
+      linesOf(key, LAST),
+      `${key}: last month's own rent holds its share`
+    ).toEqual([20]);
+  }
+  // R: this month 20, paid; its row then lowered to 4 (the closed rent keeps 20): the engine
+  // bills −16 on next month
   await saveStatement(api, seed, building.R, CURRENT.term, 20);
   await payByApi(
     api,
@@ -226,34 +287,40 @@ test.beforeAll(async () => {
     await due(api, 'R', CURRENT)
   );
   await saveStatement(api, seed, building.R, CURRENT.term, 4);
-  plantDifference('R', NEXT.term, CURRENT.term, -16);
-  // R2: this month 20, paid as it holds with the refund of −16 for last month; the row then 10
+  // R2: last month 20 (paid), lowered to 4: the engine bills −16 on this month; this month 20,
+  // paid as it holds with that refund (4 €); the row then 10 (the −10 goes on next month)
+  await payByApi(
+    api,
+    seed,
+    tenant.R2.tenantId,
+    LAST,
+    await due(api, 'R2', LAST)
+  );
+  await saveStatement(api, seed, building.R2, LAST.term, 4);
   await saveStatement(api, seed, building.R2, CURRENT.term, 20);
   await payByApi(
     api,
     seed,
     tenant.R2.tenantId,
     CURRENT,
-    (await due(api, 'R2', CURRENT)) - 16
+    await due(api, 'R2', CURRENT)
   );
-  plantDifference('R2', CURRENT.term, LAST.term, -16);
   await saveStatement(api, seed, building.R2, CURRENT.term, 10);
-  // X and H: last month's bill of 20 € (its month closed: on this month's rent); this month
-  // paid as it holds with the difference line for last month, +10 (X) or −20 (H)
-  for (const [key, d] of [
-    ['X', 10],
-    ['H', -20]
-  ] as Array<[Key, number]>) {
-    await confirmLastMonthBill(api, key, 20, 1);
-    await payByApi(
-      api,
-      seed,
-      tenant[key].tenantId,
-      CURRENT,
-      (await due(api, key, CURRENT)) + d
-    );
-    plantDifference(key, CURRENT.term, LAST.term, d);
-  }
+  // X: last month's bill of 20 € on last month's rent, paid (last month closed); this month
+  // open, where the engine will bill a second bill's difference
+  await payByApi(api, seed, tenant.X.tenantId, LAST, await due(api, 'X', LAST));
+  // H: last month paid first, then its bill of 20 € (carried onto this month's rent); this
+  // month paid as it holds: the take-back's 20 € stays there, and the engine gives it back on
+  // next month
+  await payByApi(api, seed, tenant.H.tenantId, LAST, await due(api, 'H', LAST));
+  await confirmLastMonthBill(api, 'H', 20, 1);
+  await payByApi(
+    api,
+    seed,
+    tenant.H.tenantId,
+    CURRENT,
+    await due(api, 'H', CURRENT)
+  );
   fs.mkdirSync(WORK, { recursive: true });
   billB = renderDehBill(WORK, 'tb135-x-second', {
     supply: F.X.supply,
@@ -365,7 +432,7 @@ test('135.3 — the upload window: a second bill of 10 € for last month says �
   ).toEqual([`✓ η διαφορά 10,00 € στο ενοίκιο ${genitive(CURRENT)}`]);
 });
 
-test('135.4 — the take-back: under the ⚠ sentence, «Επιστρέφεται στο ενοίκιο <this month>.», no amount (before: the ⚠ sentence alone)', async ({
+test('135.4 — the take-back: under the ⚠ sentence, «Επιστρέφεται στο ενοίκιο <next month>.», no amount (before: the ⚠ sentence alone)', async ({
   page
 }) => {
   await signIn(page);
@@ -381,6 +448,6 @@ test('135.4 — the take-back: under the ⚠ sentence, «Επιστρέφετα�
   const kept = page.locator('[data-cy=keptOnRents]').first();
   await expect(kept).toBeVisible({ timeout: 30_000 });
   expect(said(await kept.innerText())).toBe(
-    `⚠ Η χρέωση 20,00 € του/της ${F.H.tenant} έμεινε στο ενοίκιο ${genitive(CURRENT)}: ο μήνας έχει κλείσει. Επιστρέφεται στο ενοίκιο ${genitive(CURRENT)}.`
+    `⚠ Η χρέωση 20,00 € του/της ${F.H.tenant} έμεινε στο ενοίκιο ${genitive(CURRENT)}: ο μήνας έχει κλείσει. Επιστρέφεται στο ενοίκιο ${genitive(NEXT)}.`
   );
 });

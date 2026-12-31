@@ -1,6 +1,6 @@
 import type { CollectionTypes } from '@microrealestate/types';
 import { logger, OwnerStatement, ShareBasis as ShareBasisUtil } from '@microrealestate/common';
-import { coverRows } from '../carriedshares.js';
+import { coverRows, followKey, heldByKey } from '../carriedshares.js';
 import type { HeldLine, ShareRow } from '../carriedshares.js';
 import moment from 'moment';
 
@@ -51,6 +51,11 @@ export interface LedgerFacts {
   // `heldLinesOf`): what the tenant has already been billed, and will never be billed
   // again.
   held: HeldLine[];
+  // The lines of `held` that carry a mark (`fromRow`, `followsShare`; carriedshares.ts
+  // markedLinesOf): they are counted by key and never matched (L1B, `_carriedInto`).
+  marked?: Set<HeldLine>;
+  // …and the stored `type` of each of them
+  typeOf?: Map<HeldLine, string>;
 }
 
 export interface Rent {
@@ -1184,28 +1189,57 @@ function _tenantShares(
   return { shares, liveExpenseIds, tenantUnits };
 }
 
-// The lines for the shares carried into `rent` (DEFERRED_DECISIONS D-10).
+// The lines for the shares carried into `rent` (DEFERRED_DECISIONS D-10), and the
+// DIFFERENCE lines of the shares a closed rent already holds (L1B).
 //
-// A share is carried when ALL of this holds:
-//   · the lease is monthly and there is a stored ledger to read (`contract.ledgerFacts`);
-//   · `rent` is the tenant's first open month;
+// Nothing is billed here unless the lease is monthly, there is a stored ledger to read
+// (`contract.ledgerFacts`) and `rent` is the tenant's first open month. Then, for the rows
+// of EARLIER months of the tenant's units:
+//
+// THE LINES OF A CLOSED RENT THAT CARRY A MARK (`fromRow`: priced from a unit's row by the
+// engine since 26/12/2026; `followsShare`: a difference line, below) stand for their key —
+// unit, expense, month they are for — and are never matched by name or amount. For every
+// key the closed rents hold in such lines, ONE line of «Σ the key's rows today − Σ those
+// lines» is billed when it is at least half a cent away from 0, above or below 0: the
+// DIFFERENCE line, `fromRow: true` and `followsShare: true` (carriedshares.ts
+// isDifferenceLine). This function is the only writer of that mark. When that month closes,
+// its line counts among the key's lines: the next change bills only the new difference.
+// A key is NOT followed — no line, in either direction; the closed rent keeps what it
+// billed — when its unit is off the lease or its building is not loaded, when the
+// tenant's window for the unit does not hold the month (a correction of dates moves no
+// money by itself), or when an unmarked line covers or may be for one of its rows (never
+// twice).
+// This function follows the ROWS: it cannot tell a changed bill from rows split again or
+// cleared. A PAID MONTH KEEPS WHAT IT WAS BILLED FROM because the statement's save removes or
+// rebuilds the rows of an expense and month that a closed rent holds in a marked line ONLY when
+// it posts a different figure for that expense (0 included), as a bill's save or take-back does
+// (buildingmanager.ts `_rowsKeptAsStored`); a different figure is re-split on the present
+// weights and followed.
+//
+// EVERY OTHER LINE keeps the rule it always had: a share is carried in full when ALL of
+// this holds:
 //   · the row is marked `carry` (only the statement save marks rows, and only shares
 //     that did not exist before — so no row from before the mark existed is ever billed
 //     retroactively), comes from an expense, and has an amount;
 //   · its month is EARLIER, inside the lease, and closed for the tenant;
 //   · the tenant's own window for that unit contains that month — the tenant who was
 //     there pays, whether or not they still hold the unit; one who moved in later never;
-//   · no closed rent already holds it: on its own month, or on a later one as a carried
-//     line. Which line of a closed rent stands for which row is decided in ONE place,
-//     for the engine and for the screens alike: carriedshares.ts `coverRows`. EVERY
-//     earlier row of the tenant's units goes into that question — not marked, or
-//     outside the tenant's window (a unit's exit date recorded after its month was
-//     billed): such a row is never carried, but it is what a line of its closed month
-//     was billed for, and left out that line would be taken for another row's;
+//   · its key is not held in marked lines (that key is billed by its difference only);
+//   · no closed rent already holds it in an UNMARKED line: on its own month, or on a later
+//     one. Which unmarked line stands for which row is decided in ONE place, for the
+//     engine and for the screens alike: carriedshares.ts `coverRows`. EVERY earlier row of
+//     the tenant's units goes into that question — not marked, or outside the tenant's
+//     window (a unit's exit date recorded after its month was billed): such a row is never
+//     carried, but it is what a line of its closed month was billed for, and left out that
+//     line would be taken for another row's;
 //   · no OLD line of a closed rent (one without ids, or of a deleted expense) may be
 //     for it: when such a line reads like several rows, none of them is billed again.
+// D3 (owner, 30/12/2026): the lines of ONE month-for and ONE expense type that this pricing
+// would bill and that sum to less than half a cent are not billed (a share that only moved
+// between two flats of the tenant; an expense deleted and created again with the same
+// figure). Nothing of it is stored: it is decided again at every pricing.
 // Lines come in the order their rows were created, so a share that arrives later goes
-// after the ones already there.
+// after the ones already there; a key with no row left goes last.
 function _carriedInto(
   contract: Contract,
   rent: Rent,
@@ -1232,28 +1266,111 @@ function _carriedInto(
     s.held &&
     s.month >= leaseBegins &&
     facts.closedTerms.has(s.month);
-  if (!shares.some(mayBeCarried)) return [];
+  // the closed rents' lines that carry a mark, by key; the others go to `coverRows`
+  const marked = facts.marked || new Set<HeldLine>();
+  const legacyHeld = facts.held.filter((l) => !marked.has(l));
+  const followed = heldByKey(facts.held.filter((l) => marked.has(l)));
+  if (!followed.size && !shares.some(mayBeCarried)) return [];
 
-  // not one a closed rent holds — and not one an old line of a closed rent MAY be
-  // for: where the ledger cannot tell, nothing is billed again
-  const { covered, unsure } = coverRows(shares, facts.held, liveExpenseIds, {
+  // not one an unmarked line of a closed rent holds — and not one an old line of a closed
+  // rent MAY be for: where the ledger cannot tell, nothing is billed again
+  const { covered, unsure } = coverRows(shares, legacyHeld, liveExpenseIds, {
     tenantUnits
   });
-  return shares
-    .filter((s) => mayBeCarried(s) && !covered.has(s) && !unsure.has(s))
-    .sort((a, b) =>
-      a.created < b.created ? -1 : a.created > b.created ? 1 : a.index - b.index
+  const keyOf = (s: TenantShare) =>
+    followKey({ propertyId: s.propertyId, expenseId: s.expenseId, month: s.month });
+  type Out = Record<string, any> & {
+    description: string;
+    amount: number;
+    type: string;
+    forTerm: number;
+    _order: string;
+    _index: number;
+  };
+  const out: Out[] = [];
+  shares
+    .filter(
+      (s) =>
+        mayBeCarried(s) &&
+        !covered.has(s) &&
+        !unsure.has(s) &&
+        !followed.has(keyOf(s))
     )
-    .map((s) => ({
-      description: s.description,
-      amount: s.amount,
-      buildingName: s.buildingName,
-      type: s.type,
-      propertyId: s.propertyId,
-      expenseId: s.expenseId,
-      forTerm: s.month,
-      fromRow: true
-    }));
+    .forEach((s) =>
+      out.push({
+        description: s.description,
+        amount: s.amount,
+        buildingName: s.buildingName,
+        type: s.type,
+        propertyId: s.propertyId,
+        expenseId: s.expenseId,
+        forTerm: s.month,
+        fromRow: true,
+        _order: s.created,
+        _index: s.index
+      })
+    );
+  // the unit is the tenant's and in a building of the contract
+  const seenUnit = (propertyId: string) =>
+    tenantUnits.has(propertyId) &&
+    (contract.buildings || []).some((b) =>
+      b.units.some((u) => String(u.propertyId) === propertyId)
+    );
+  // the tenant's window for the unit holds the month (as `_tenantShares` reads it)
+  const windowHolds = (propertyId: string, month: number) => {
+    const property = (contract.properties || []).find(
+      (p) => String(p.propertyId) === propertyId
+    );
+    const itsMonth = moment.utc(String(month), 'YYYYMMDDHH', true);
+    return (
+      !!property &&
+      itsMonth.isValid() &&
+      itsMonth.isBetween(
+        moment.utc(property.entryDate).startOf('day'),
+        moment.utc(property.exitDate).endOf('day'),
+        'months',
+        '[]'
+      )
+    );
+  };
+  followed.forEach((held, key) => {
+    const first = held.lines[0];
+    if (first.month >= rent.term) return;
+    if (!seenUnit(first.propertyId)) return;
+    if (!windowHolds(first.propertyId, first.month)) return;
+    const rows = shares.filter((s) => keyOf(s) === key);
+    if (rows.some((s) => covered.has(s) || unsure.has(s))) return;
+    const today = rows.reduce((n, s) => n + Math.round(s.amount * 100), 0);
+    const d = (today - Math.round(held.amount * 100)) / 100;
+    if (Math.abs(d) < 0.005) return;
+    const like = rows[0] || null;
+    out.push({
+      description: like ? like.description : first.description,
+      amount: d,
+      buildingName: like ? like.buildingName : first.buildingName,
+      // a key with no row left (a deleted expense among them) keeps the type its line had
+      type: like ? like.type : facts.typeOf?.get(first) || 'monthly_charge',
+      propertyId: first.propertyId,
+      expenseId: first.expenseId,
+      forTerm: first.month,
+      fromRow: true,
+      followsShare: true,
+      _order: like ? like.created : `\uffff${key}`,
+      _index: like ? like.index : Number.MAX_SAFE_INTEGER
+    });
+  });
+  // D3: by month-for and expense type, in cents
+  const groupOf = (l: Out) => `${l.forTerm}|${l.type}`;
+  const sumOf = new Map<string, number>();
+  out.forEach((l) =>
+    sumOf.set(groupOf(l), (sumOf.get(groupOf(l)) || 0) + Math.round(l.amount * 100))
+  );
+  return out
+    .filter((l) => Math.abs(sumOf.get(groupOf(l)) as number) >= 0.5)
+    .sort((a, b) =>
+      a._order < b._order ? -1 : a._order > b._order ? 1 : a._index - b._index
+    )
+    .map(({ _order, _index, ...line }) => line) as NonNullable<Rent['buildingCharges']>;
 }
 
 // The rows of THIS month that a closed rent of a LATER month already bills, as a line

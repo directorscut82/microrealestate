@@ -1,11 +1,12 @@
 /* eslint-env node, jest */
 /**
  * L1B-READERS (order 4a) — NOTHING CHANGES FOR A LEDGER WITHOUT A LINE CARRYING THE MARK, which
- * no code writes before the engine of order 6.
+ * only the engine (order 6, 1_base.ts `_carriedInto`) writes.
  *
  * The readers act on one mark, `followsShare: true` on a building line of a rent (carriedshares.ts
  * isDifferenceLine), and on nothing else. So:
- *   1. no source of the app writes the mark (a line of code that sets `followsShare`);
+ *   1. one source of the app writes the mark, once: the engine (a line of code that sets
+ *      `followsShare`);
  *   2. the engine's functions are untouched: `coverRows` and `liveShareOutcomes` are, word for
  *      word, the main branch's (the frozen 22bbba21 copies in fixtures/: its logic under a
  *      provenance header, import paths adjusted);
@@ -45,8 +46,8 @@ const RANDOM = 20000;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../../..');
 
-describe('the mark: no code writes it', () => {
-  it('no source of the app sets `followsShare` (comments aside)', () => {
+describe('the mark: only the engine writes it', () => {
+  it('one source of the app sets `followsShare`, once: the engine (1_base.ts `_carriedInto`, L1B order 6), comments aside', () => {
     const roots = ['services', 'webapps', 'types/src'].map((r) =>
       path.join(REPO, r)
     );
@@ -72,18 +73,15 @@ describe('the mark: no code writes it', () => {
             .replace(/\/\*[\s\S]*?\*\//g, '')
             .replace(/(^|[^:'"])\/\/.*$/gm, '$1');
           // an object key `followsShare:` (not the type's `followsShare?:`), an assignment, a $set path
-          if (
-            /\bfollowsShare\s*:|\.followsShare\s*=[^=]|['"`][\w.$[\]]*\.?followsShare['"`]\s*:/m.test(
-              code
-            )
-          ) {
-            writers.push(path.relative(REPO, p));
-          }
+          const found = code.match(
+            /\bfollowsShare\s*:|\.followsShare\s*=[^=]|['"`][\w.$[\]]*\.?followsShare['"`]\s*:/gm
+          );
+          if (found) writers.push(`${path.relative(REPO, p)} ×${found.length}`);
         }
       }
     };
     roots.forEach(walk);
-    expect(writers).toEqual([]);
+    expect(writers).toEqual(['services/api/src/businesslogic/tasks/1_base.ts ×1']);
   });
 });
 
