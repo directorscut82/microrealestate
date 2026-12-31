@@ -19,8 +19,9 @@
 // A CREDIT LINE (a negative building line: a building's bill fell after the month it was for had
 // closed; L1B) is read through its TWIN (R18): the same ledger where, on that month, the expense
 // lines hold what is left of them once the month's negative EXPENSE lines (never a repair's, as
-// rentmanager `_negativeExpenseSum`) are taken off them in stored order, as `_computeOwedLines`
-// takes them off (a negative line and a line brought to 0 read 0, in place); and where what they
+// rentmanager `_negativeExpenseSum`) are taken off them, each first off the lines of its own unit
+// and expense, what is left of them in stored order, as `_computeOwedLines` takes them off
+// (L1B-OWNEXP; a negative line and a line brought to 0 read 0, in place); and where what they
 // cannot absorb, THE EXCESS, is a payment: the bill and the paid total higher by it, and the month's
 // FIRST payment one of the excess, dated the first day of its term, naming the month's own lines in
 // the order a payment pays them (each up to its amount; what finds none names nothing). Every
@@ -456,13 +457,35 @@ export function _twinOf(
       !realDay
     )
       return rent;
-    const netted = lines.map((l) => {
+    // L1B-OWNEXP: each negative expense line first off the month's expense lines of its OWN unit
+    // and expense (`propertyId` and `expenseId`; a line without them matches none), in stored
+    // order among them; what is left of them, off the expense lines in stored order, as
+    // rentmanager `_ownExpenseFirst` and `_computeOwedLines` take them off
+    const room = lines.map((l) =>
+      !l || l.type === 'repair' ? 0 : Math.max(0, cents(l.amount))
+    );
+    const keyOf = (l: AnyRecord | null) =>
+      l?.propertyId && l?.expenseId
+        ? JSON.stringify([String(l.propertyId), String(l.expenseId)])
+        : null;
+    lines.forEach((l) => {
+      if (!l || l.type === 'repair' || cents(l.amount) >= 0) return;
+      const key = keyOf(l);
+      if (key === null) return;
+      let need = -cents(l.amount);
+      lines.forEach((m, j) => {
+        if (need <= 0 || !m || m.type === 'repair' || keyOf(m) !== key) return;
+        const used = Math.min(need, room[j]);
+        room[j] -= used;
+        need -= used;
+        credit -= used;
+      });
+    });
+    const netted = lines.map((l, j) => {
       if (!l || l.type === 'repair') return l;
-      const c = cents(l.amount);
-      if (c <= 0) return { ...l, amount: 0 };
-      const used = Math.min(credit, c);
+      const used = Math.min(credit, room[j]);
       credit -= used;
-      return { ...l, amount: (c - used) / 100 };
+      return { ...l, amount: (room[j] - used) / 100 };
     });
     excess[index] = credit;
     const twin: Row = { ...rent, buildingCharges: netted };

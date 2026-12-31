@@ -150,11 +150,12 @@ export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
   const buildingCharges = Array.isArray(rent?.buildingCharges)
     ? rent.buildingCharges
     : [];
+  const expenseLines: { line: OwedLine; source: AnyRecord }[] = [];
   buildingCharges.forEach((c: AnyRecord, i: number) => {
     const amount = _round(Number(c?.amount) || 0);
     if (amount <= 0.005) return;
     const isRepair = c?.type === 'repair';
-    lines.push({
+    const line: OwedLine = {
       category: isRepair ? 'repair' : 'buildingCharge',
       // `building:<i>` for a line of the month itself, as always; a share carried in
       // from an earlier month is named by what it is (see `buildingLineKey`).
@@ -163,7 +164,9 @@ export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
       amount,
       type: c?.type ? String(c.type) : undefined,
       buildingName: c?.buildingName ? String(c.buildingName) : undefined
-    });
+    };
+    lines.push(line);
+    if (!isRepair) expenseLines.push({ line, source: c });
   });
   // VAT — aggregated scalar (sum of vats[] entries or rent.total.vat).
   const sumAmounts = (arr: any) =>
@@ -193,9 +196,11 @@ export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
     });
   }
   // A NEGATIVE building line (a credit: a building's bill fell after the month it
-  // is for had closed) is no line to pay. Their sum comes off the month's positive
-  // expense lines in stored order; a line brought to 0 is not listed. A repair line
-  // is never a credit. What the expense lines cannot absorb is a credit like one
+  // is for had closed) is no line to pay. Each credit line comes FIRST off the month's
+  // positive expense lines of its own unit and expense (L1B-OWNEXP: `_ownExpenseFirst`);
+  // what is left of the credits, off the month's positive expense lines in stored order.
+  // A line brought to 0 is not listed. A repair line is never a credit. What the
+  // expense lines cannot absorb is a credit like one
   // carried in, and the server takes that off no line (D-8: a payment is attributed
   // to the month's lines, credit or no credit; the dashboard reads those). The payment
   // window does the same with the expense lines and then reads the rest as it reads a
@@ -203,7 +208,9 @@ export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
   // (creditLine.cases.json).
   const lineCredit = _negativeExpenseSum(buildingCharges);
   if (lineCredit <= 0.005) return lines;
-  let credit = lineCredit;
+  let credit = _round(
+    lineCredit - _ownExpenseFirst(expenseLines, buildingCharges)
+  );
   for (const line of lines.filter((l) => l.category === 'buildingCharge')) {
     if (credit <= 0.005) break;
     const used = _round(Math.min(credit, line.amount));
@@ -211,6 +218,38 @@ export function _computeOwedLines(rent: AnyRecord): OwedLine[] {
     credit = _round(credit - used);
   }
   return lines.filter((l) => l.amount > 0.005);
+}
+
+// L1B-OWNEXP: each negative expense line (in stored order) taken off the month's positive expense
+// lines of the SAME unit and the SAME expense (`propertyId` and `expenseId`; a line without them
+// matches none), in stored order among them, as far as they go. Returns what was taken in all;
+// the rest of the credit is taken as before. A pair with the window (paymentAllocation.js
+// `_ownExpenseFirst`) and the twin (incomeparts.ts `_twinOf`).
+function _ownExpenseFirst(
+  expenseLines: { line: OwedLine; source: AnyRecord }[],
+  buildingCharges: AnyRecord[]
+): number {
+  const keyOf = (c: AnyRecord) =>
+    c?.propertyId && c?.expenseId
+      ? JSON.stringify([String(c.propertyId), String(c.expenseId)])
+      : null;
+  let used = 0;
+  for (const c of buildingCharges) {
+    if (c?.type === 'repair') continue;
+    const amount = _round(Number(c?.amount) || 0);
+    const key = keyOf(c);
+    if (amount >= -0.005 || key === null) continue;
+    let left = _round(-amount);
+    for (const { line, source } of expenseLines) {
+      if (left <= 0.005) break;
+      if (keyOf(source) !== key) continue;
+      const take = _round(Math.min(left, line.amount));
+      line.amount = _round(line.amount - take);
+      left = _round(left - take);
+      used = _round(used + take);
+    }
+  }
+  return used;
 }
 
 // The credit a month's negative expense lines hold (a positive figure; repairs never).

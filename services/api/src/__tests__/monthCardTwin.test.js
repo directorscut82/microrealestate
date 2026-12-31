@@ -196,24 +196,25 @@ describe('the named cases: December as the month card reads it (literals)', () =
         }
       }
     ],
-    // the credits (16 + 10) come off the expense lines in stored order, as the twin takes them
-    // (order 1's netting): Ρεύμα 20 → 0, Νερό 25 → 19; the repair is never netted
+    // each credit comes off its own expense's line first, as the twin takes them (L1B-OWNEXP;
+    // in stored order before it: Ρεύμα 0, Νερό 19): Ρεύμα 20 → 4, Νερό 25 → 15; the repair is
+    // never netted
     [
       'D (two credits, a repair between)',
       'D',
       {
         paid: 0,
         handedBack: null,
-        byType: { electricity_common: 0, repair: 30, water_common: 19 },
+        byType: { electricity_common: 4, repair: 30, water_common: 15 },
         tenant: {
           paid: 0,
           due: 349,
           buildingCharges: 49,
           paidByBucket: {},
           lines: lines(
-            ['electricity_common', 0],
+            ['electricity_common', 4],
             ['repair', 30],
-            ['water_common', 19],
+            ['water_common', 15],
             ['electricity_common', 0],
             ['water_common', 0]
           )

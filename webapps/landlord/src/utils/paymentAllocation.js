@@ -160,11 +160,12 @@ function _ownLines(rent) {
   const buildingCharges = Array.isArray(rent.buildingCharges)
     ? rent.buildingCharges
     : [];
+  const expenseLines = [];
   buildingCharges.forEach((c, i) => {
     const amount = _round(Number(c?.amount) || 0);
     if (amount <= 0.005) return;
     const isRepair = c?.type === 'repair';
-    lines.push({
+    const line = {
       category: isRepair ? 'repair' : 'buildingCharge',
       lineKey: buildingLineKey(c, i),
       description: String(c?.description || 'Building charge'),
@@ -173,7 +174,9 @@ function _ownLines(rent) {
       buildingName: c?.buildingName ? String(c.buildingName) : undefined,
       // the month a carried share is for, so its label can say so
       ...(Number.isInteger(c?.forTerm) ? { forTerm: c.forTerm } : {})
-    });
+    };
+    lines.push(line);
+    if (!isRepair) expenseLines.push({ line, source: c });
   });
 
   // VAT — aggregated scalar. No per-line description; renderer derives
@@ -206,10 +209,12 @@ function _ownLines(rent) {
   }
 
   // A NEGATIVE building line (a credit: a building's bill fell after the month it
-  // is for had closed) is no line to pay. Their sum comes off the month's positive
-  // expense lines in stored order, as on the server (rentmanager.ts
-  // `_computeOwedLines`: keep the two in step, creditLine.cases.json). A repair line
-  // is never a credit. What the expense lines cannot absorb (the excess) is read as
+  // is for had closed) is no line to pay. Each credit line comes FIRST off the month's
+  // positive expense lines of its own unit and expense (L1B-OWNEXP: `_ownExpenseFirst`);
+  // what is left of the credits, off the month's positive expense lines in stored order,
+  // as on the server (rentmanager.ts `_computeOwedLines`: keep the two in step,
+  // creditLine.cases.json). A repair line is never a credit. What the expense lines
+  // cannot absorb (the excess) is read as
   // a credit carried in is read here: off the other own lines in the order a payment
   // fills them, then (computeOwedLines) off what the month carries in — but only when
   // the month's lines hold its whole bill, the condition under which a carried credit
@@ -220,7 +225,7 @@ function _ownLines(rent) {
   if (lineCredit <= 0.005) return { lines, excess: 0 };
   let excess = _takeOff(
     lines.filter((l) => l.category === 'buildingCharge'),
-    lineCredit
+    _round(lineCredit - _ownExpenseFirst(expenseLines, buildingCharges))
   );
   if (!_holdsWholeBill(rent, lines, excess)) excess = 0;
   excess = _takeOff(
@@ -240,6 +245,35 @@ function _takeOff(lines, credit) {
     left = _round(left - used);
   }
   return left;
+}
+
+// L1B-OWNEXP: each negative expense line (in stored order) taken off the month's positive expense
+// lines of the SAME unit and the SAME expense (`propertyId` and `expenseId`; a line without them
+// matches none), in stored order among them, as far as they go. Returns what was taken in all;
+// the rest of the credit is taken as before. A pair with the server (rentmanager.ts
+// `_ownExpenseFirst`): change one, change the other.
+function _ownExpenseFirst(expenseLines, buildingCharges) {
+  const keyOf = (c) =>
+    c?.propertyId && c?.expenseId
+      ? JSON.stringify([String(c.propertyId), String(c.expenseId)])
+      : null;
+  let used = 0;
+  for (const c of buildingCharges) {
+    if (c?.type === 'repair') continue;
+    const amount = _round(Number(c?.amount) || 0);
+    const key = keyOf(c);
+    if (amount >= -0.005 || key === null) continue;
+    let left = _round(-amount);
+    for (const { line, source } of expenseLines) {
+      if (left <= 0.005) break;
+      if (keyOf(source) !== key) continue;
+      const take = _round(Math.min(left, line.amount));
+      line.amount = _round(line.amount - take);
+      left = _round(left - take);
+      used = _round(used + take);
+    }
+  }
+  return used;
 }
 
 // The credit a month's negative expense lines hold (a positive figure; repairs never).
