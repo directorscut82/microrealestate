@@ -31,7 +31,9 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { mongoExec } from './lib/mongoExec';
 
-const BASE = 'http://192.168.0.96:1350/landlord/el';
+// The pages relative to the run's own base URL (FIRSTDAY): it was the landlord's server's address
+// written out, so a run on a sandbox reached the server.
+const BASE = 'el';
 const ACCT_FILE = path.resolve(__dirname, '../../.secrets/landlord-account');
 const acct = fs.existsSync(ACCT_FILE)
   ? dotenv.parse(fs.readFileSync(ACCT_FILE))

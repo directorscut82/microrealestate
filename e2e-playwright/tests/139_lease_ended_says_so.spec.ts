@@ -82,8 +82,12 @@ const auth = () => ({
   'Content-Type': 'application/json',
   organizationid: seed.realmId
 });
+// the whole page, not the viewport: the «L» picture was cut above the sentence the test asserts
 const picture = (page: import('@playwright/test').Page, name: string) =>
-  page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+  page.screenshot({
+    path: test.info().outputPath(`${name}.png`),
+    fullPage: true
+  });
 const textOf = async (loc: import('@playwright/test').Locator) =>
   ((await loc.textContent()) || '').replace(/[\s\u00a0]+/g, ' ').trim();
 

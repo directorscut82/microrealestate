@@ -16,7 +16,7 @@
 //
 // `type: module` package → use jest.unstable_mockModule + dynamic import.
 import { jest } from '@jest/globals';
-import moment from 'moment';
+import { orgMonthStart } from './fixtures/orgMonth.js';
 
 let redistributeRepairsForProperties;
 let occupied; // mutable Set of occupied propertyIds the occupancy mock reads
@@ -29,9 +29,9 @@ const REPAIR_ID = 'rep_lift';
 // frozen and bails before writing charges — so a literal past term (e.g.
 // 2026060100) makes these "active repair distributes onto rent" tests rot into
 // failures the moment wall-clock advances past that month. The sibling
-// frozen-guard tests use `moment.utc().startOf('month')` for the current term;
+// frozen-guard tests use `orgMonthStart()` for the current term;
 // mirror that here so the base fixture is always an unfrozen, active month.
-const TERM = Number(moment.utc().startOf('month').format('YYYYMMDDHH'));
+const TERM = Number(orgMonthStart().format('YYYYMMDDHH'));
 
 beforeAll(async () => {
   // Mirror the REAL ServiceError shape: the HTTP code lives in `.statusCode`
@@ -52,6 +52,8 @@ beforeAll(async () => {
   // (e.g. _isRepairTermFrozenForBuilding querying only the AFFECTED units) does
   // NOT see an unrelated paid sibling. Without this the mock returned ALL
   // occupied tenants and a paid sibling wrongly froze a scoped check.
+  // an occupied unit's tenant stays (it ended on 31/12/2027: every test read the unit vacant
+  // from 2028 on, FIRSTDAY)
   const tenantsForOccupied = (query) => {
     const want = query?.['properties.propertyId']?.$in
       ? new Set(query['properties.propertyId'].$in.map(String))
@@ -60,7 +62,7 @@ beforeAll(async () => {
       .filter((pid) => !want || want.has(String(pid)))
       .map((pid) => ({
         beginDate: new Date('2025-01-01'),
-        endDate: new Date('2027-12-31'),
+        endDate: new Date('2099-12-31'),
         terminationDate: null,
         // `tenantRents` (mutable, keyed by propertyId) lets a test give a tenant
         // a fully-paid rent for a term so _isRepairTermFrozenForBuilding sees it
@@ -70,7 +72,7 @@ beforeAll(async () => {
           {
             propertyId: pid,
             entryDate: new Date('2025-01-01'),
-            exitDate: new Date('2027-12-31')
+            exitDate: new Date('2099-12-31')
           }
         ]
       }));
@@ -125,12 +127,12 @@ beforeAll(async () => {
       buildings.forEach((b) => {
         b._tenantGroups = Array.from(occupied).map((pid) => ({
           beginDate: new Date('2025-01-01'),
-          endDate: new Date('2027-12-31'),
+          endDate: new Date('2099-12-31'),
           properties: [
             {
               propertyId: pid,
               entryDate: new Date('2025-01-01'),
-              exitDate: new Date('2027-12-31')
+              exitDate: new Date('2099-12-31')
             }
           ]
         }));
@@ -317,7 +319,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // share would strand the euro / drop the owner payment. Here the AFFECTED
     // unit p2 itself is fully paid → must be skipped.
     const CURRENT = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().format('YYYYMMDDHH')
     );
     buildingStore = mkBuilding();
     buildingStore.repairs[0].chargeTerm = CURRENT;
@@ -365,7 +367,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // (For EQUAL allocation a frozen sibling DOES block — see the divisor test —
     // because equal couples all units; thousandths shares are independent.)
     const CURRENT = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().format('YYYYMMDDHH')
     );
     buildingStore = mkBuilding();
     buildingStore.repairs[0].chargeTerm = CURRENT;
@@ -418,7 +420,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // the occupancy reader treats an occupied unit as occupied. (A far-future
     // 2099 term would fall outside the lease → unit reads vacant → no charge.)
     const FUTURE = Number(
-      moment.utc().add(2, 'months').startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().add(2, 'months').format('YYYYMMDDHH')
     );
     buildingStore.repairs[0].chargeTerm = FUTURE;
     occupied = new Set(['p1']); // p2 vacant initially
@@ -488,7 +490,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // stay at its pinned value (what the frozen rent was billed), not be
     // overwritten to the new divisor’s value.
     const CURRENT = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().format('YYYYMMDDHH')
     );
     const mkUnit = (pid) => ({
       _id: `u_${pid}`,
@@ -578,7 +580,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // BEFORE stripping owner rows — else the captured payment pool is discarded
     // and the owner's recorded καταβολή is destroyed.
     const CURRENT = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().format('YYYYMMDDHH')
     );
     const mkUnit = (pid) => ({
       _id: `u_${pid}`,
@@ -651,7 +653,7 @@ describe('redistributeRepairsForProperties — occupancy staleness', () => {
     // Editing the repair cost to 0 must NOT pull p1’s pinned monthlyCharge (the
     // frozen rent still bills it), else the panel desyncs from the rent.
     const CURRENT = Number(
-      moment.utc().startOf('month').format('YYYYMMDDHH')
+      orgMonthStart().format('YYYYMMDDHH')
     );
     buildingStore = mkBuilding();
     buildingStore.repairs[0].allocationMethod = 'general_thousandths';

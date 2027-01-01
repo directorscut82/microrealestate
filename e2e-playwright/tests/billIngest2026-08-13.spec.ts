@@ -16,8 +16,9 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { makeBillFixtures } from './lib/billFixtures';
 
-const GATEWAY = 'http://192.168.0.96:1350';
-const BASE = `${GATEWAY}/landlord/el`;
+// The pages relative to the run's own base URL (FIRSTDAY): it was the landlord's server's address
+// written out, so a run on a sandbox reached the server.
+const BASE = 'el';
 const OUT = path.resolve(__dirname, '../_greek');
 
 // The landlord account, whose realm holds the real data.

@@ -1,6 +1,6 @@
 /* eslint-env node, mocha */
 import * as Contract from '../../managers/contract.js';
-import moment from 'moment';
+import { orgMonthStart } from '../fixtures/orgMonth.js';
 
 // Cascade tests (pay a sequence of terms, assert a later term's balance
 // zeroes out) must run in the NON-FROZEN window. Past terms are ALWAYS
@@ -10,7 +10,7 @@ import moment from 'moment';
 // fires. These helpers anchor a 12-month contract at the START of the
 // current year-month window's first month going forward, so the paid
 // terms are current/future. Deterministic and a true test of the cascade.
-const _ankBegin = moment.utc().startOf('month');
+const _ankBegin = orgMonthStart();
 const ankBeginMs = _ankBegin.clone().toDate().getTime();
 const ankMonth = (i) => _ankBegin.clone().add(i, 'months');
 const ankEndMs = (i) => ankMonth(i).clone().endOf('month').toDate().getTime();

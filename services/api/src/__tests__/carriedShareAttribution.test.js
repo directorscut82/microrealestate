@@ -16,7 +16,7 @@
  * paymentPathsWithCarriedCredit.test.js).
  */
 import { jest } from '@jest/globals';
-import moment from 'moment';
+import { orgMonthStart } from './fixtures/orgMonth.js';
 
 let rentManager;
 let dashboardManager;
@@ -79,7 +79,7 @@ const copy = (value) =>
           )
         : value;
 
-const m0 = moment.utc().startOf('month');
+const m0 = orgMonthStart();
 const termOf = (mo) => Number(`${mo.format('YYYYMM')}0100`);
 const CURRENT = termOf(m0);
 const LAST = termOf(m0.clone().subtract(1, 'months'));

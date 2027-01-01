@@ -21,7 +21,7 @@
  * `_aggregateOwners`. Synthetic data only (ΑΦΜ 9990000xx).
  */
 import { jest } from '@jest/globals';
-import moment from 'moment';
+import { orgMonthStart, orgNowUtc } from './fixtures/orgMonth.js';
 
 const state = { building: null, buildings: [] };
 let TENANTS = [];
@@ -106,11 +106,11 @@ beforeEach(() => {
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 // the current month: a past month is frozen and is not re-divided at all
-const TERM = Number(moment.utc().startOf('month').format('YYYYMMDDHH'));
-const NEXT_TERM = Number(moment.utc().startOf('month').add(1, 'month').format('YYYYMMDDHH'));
+const TERM = Number(orgMonthStart().format('YYYYMMDDHH'));
+const NEXT_TERM = Number(orgMonthStart().add(1, 'month').format('YYYYMMDDHH'));
 // two days a payment can carry, neither in the future
-const DAY1 = moment.utc().startOf('month').subtract(3, 'day').format('YYYY-MM-DD');
-const DAY2 = moment.utc().startOf('month').format('YYYY-MM-DD');
+const DAY1 = orgMonthStart().subtract(3, 'day').format('YYYY-MM-DD');
+const DAY2 = orgMonthStart().format('YYYY-MM-DD');
 
 // ── the standard fixture: Μ1 owned A 50 % / B 50 %, Μ2 owned C; a repair of 200 ──────────────────────
 const BID = 'aaaaaaaaaaaaaaaaaaab3a01';
@@ -415,7 +415,7 @@ describe('must-hold 4 — A\'s row disappears through a tenancy door or the vaca
     flag: async () => expect(await editRepair(state.building, { chargeOwnerWhenVacant: false })).toBe(200),
     lease: async () => {
       // the lease began next year; its beginning moved to this month: Μ1 is now rented
-      TENANTS = [{ ...tenantOn(M1), beginDate: new Date(`${moment.utc().year() + 1}-01-01T00:00:00Z`), properties: [{ ...tenantOn(M1).properties[0], entryDate: new Date(`${moment.utc().year() + 1}-01-01T00:00:00Z`) }] }];
+      TENANTS = [{ ...tenantOn(M1), beginDate: new Date(`${orgNowUtc().year() + 1}-01-01T00:00:00Z`), properties: [{ ...tenantOn(M1).properties[0], entryDate: new Date(`${orgNowUtc().year() + 1}-01-01T00:00:00Z`) }] }];
       await tenancy([tenantOn(M1)], [M1]);
     }
   };
@@ -557,7 +557,7 @@ describe('must-hold 8 — the rows and amounts as live, each payment with its id
     await world({ chargeableTo: 'tenants', chargeOwnerWhenVacant: true, rentedM1: true });
     const pc = typed(C, 40, DAY1, 'OV3A-ΑΝΑΦ-C');
     expect((await pay(C, pc)).code).toBe(200);
-    const lastMonthEnd = new Date(moment.utc().startOf('month').subtract(1, 'day').toISOString());
+    const lastMonthEnd = new Date(orgMonthStart().subtract(1, 'day').toISOString());
     await tenancy([{ ...tenantOn(M1), terminationDate: lastMonthEnd }], [M1]);
     const rows = rowsOfRepair();
     expect(rows.map((r) => [r.source, r.apt, r.amount])).toEqual([

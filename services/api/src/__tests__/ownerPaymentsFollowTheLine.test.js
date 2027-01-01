@@ -22,7 +22,7 @@
  * Synthetic data only (ΑΦΜ 9990000xx), invented round amounts.
  */
 import { jest } from '@jest/globals';
-import moment from 'moment';
+import { orgMonthStart } from './fixtures/orgMonth.js';
 
 const state = { buildings: [] };
 let TENANTS = [];
@@ -132,13 +132,9 @@ beforeEach(() => {
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 // the current month: a past month is frozen and is not re-divided at all
-const TERM = Number(moment.utc().startOf('month').format('YYYYMMDDHH'));
-const DAY1 = moment
-  .utc()
-  .startOf('month')
-  .subtract(3, 'day')
-  .format('YYYY-MM-DD');
-const DAY2 = moment.utc().startOf('month').format('YYYY-MM-DD');
+const TERM = Number(orgMonthStart().format('YYYYMMDDHH'));
+const DAY1 = orgMonthStart().subtract(3, 'day').format('YYYY-MM-DD');
+const DAY2 = orgMonthStart().format('YYYY-MM-DD');
 // ownerKeyOf's rule, usable while the tables are built (before the managers are loaded)
 const keyOf = (o) =>
   o.memberId

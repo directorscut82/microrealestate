@@ -20,7 +20,7 @@
  */
 import { jest } from '@jest/globals';
 import fs from 'fs';
-import moment from 'moment';
+import { orgMonthStart } from './fixtures/orgMonth.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -652,7 +652,7 @@ describe('the express payment: the server records what the drawer offers', () =>
 });
 
 // ── the real save path: the engine, `updateByTerm`, the dashboard ────────────────────────
-const m0 = moment.utc().startOf('month');
+const m0 = orgMonthStart();
 const termOf = (mo) => Number(`${mo.format('YYYYMM')}0100`);
 const CURRENT = termOf(m0);
 const TODAY = m0.format('DD/MM/YYYY');

@@ -16,6 +16,7 @@
  * type: module → jest.unstable_mockModule + dynamic import (see realmmanager).
  */
 import { jest } from '@jest/globals';
+import { orgMonthStart } from './fixtures/orgMonth.js';
 
 let TENANTS = [];
 let computeOwnerEksodaByMonth;
@@ -109,29 +110,10 @@ const term = (mm, year) => Number(`${year}${String(mm).padStart(2, '0')}0100`);
 // rots into a failure the moment wall-clock passes that month. Compute the
 // CURRENT month (and the NEXT, for the chargeTerm-move test) at run time, in
 // the ORGANISATION's month, as the code reads it (orgclock.ts `orgNow()`, zone
-// ORG_TIMEZONE, default Europe/Athens). It was UTC: for the first two or three
-// hours of every month the two disagreed (NEWYEAR, 01/01/2027 00:30 Athens).
-const _orgYearMonth = () => {
-  const [y, m] = new Intl.DateTimeFormat('en-CA', {
-    timeZone: process.env.ORG_TIMEZONE || 'Europe/Athens',
-    year: 'numeric',
-    month: '2-digit'
-  })
-    .format(new Date())
-    .split('-')
-    .map(Number);
-  return { y, m };
-};
-const _curr = (() => {
-  const { y, m } = _orgYearMonth();
-  return Number(`${y}${String(m).padStart(2, '0')}0100`);
-})();
-const _next = (() => {
-  const { y, m } = _orgYearMonth(); // m: 1..12
-  const ny = m === 12 ? y + 1 : y;
-  const nm = m === 12 ? 1 : m + 1;
-  return Number(`${ny}${String(nm).padStart(2, '0')}0100`);
-})();
+// ORG_TIMEZONE, default Europe/Athens: fixtures/orgMonth.js). It was UTC: for the first two
+// or three hours of every month the two disagreed (NEWYEAR, 01/01/2027 00:30 Athens).
+const _curr = Number(orgMonthStart().format('YYYYMMDDHH'));
+const _next = Number(orgMonthStart().add(1, 'month').format('YYYYMMDDHH'));
 const CURRENT_TERM = _curr;
 const NEXT_TERM = _next;
 const mkUnit = (propertyId, extra = {}) => ({

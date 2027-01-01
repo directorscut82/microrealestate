@@ -20,7 +20,11 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { mongoExec } from './lib/mongoExec';
 
-const BASE = 'http://192.168.0.96:1350/landlord/el';
+// The run's own addresses (FIRSTDAY): the pages relative to the run's base URL, the api at
+// the gateway the configuration names (playwright.config.ts NAS_GATEWAY_URL). It was the landlord's
+// server's address written out, so a run on a sandbox reached the server.
+const GATEWAY = process.env.NAS_GATEWAY_URL as string;
+const BASE = 'el';
 const ACCT_FILE = path.resolve(__dirname, '../../.secrets/landlord-account');
 const acct = fs.existsSync(ACCT_FILE)
   ? dotenv.parse(fs.readFileSync(ACCT_FILE))
@@ -145,35 +149,34 @@ test('the card renders the seeded samples with amounts, months and outcome pills
   const total = Number(/Δείγματα: (\d+)/.exec(statsText)?.[1] ?? '0');
   const validated = Number(/Επικυρωμένα: (\d+)/.exec(statsText)?.[1] ?? '0');
   expect(total, `stats total in «${statsText}»`).toBeGreaterThanOrEqual(2);
-  expect(validated, `stats validated in «${statsText}»`).toBeGreaterThanOrEqual(2);
+  expect(validated, `stats validated in «${statsText}»`).toBeGreaterThanOrEqual(
+    2
+  );
 });
 
 test('the API payload carries slots but NEVER transcripts or decode scores', async ({
   request
 }) => {
   const signin = await request.post(
-    'http://192.168.0.96:1350/api/v2/authenticator/landlord/signin',
+    `${GATEWAY}/api/v2/authenticator/landlord/signin`,
     { data: { email: EMAIL, password: PASSWORD } }
   );
   expect(signin.status(), 'signin').toBe(200);
   const token = (await signin.json()).accessToken as string;
 
-  const realms = await request.get('http://192.168.0.96:1350/api/v2/realms', {
+  const realms = await request.get(`${GATEWAY}/api/v2/realms`, {
     headers: { Authorization: `Bearer ${token}` }
   });
   expect(realms.status(), 'realms').toBe(200);
   const realm = ((await realms.json()) as any[]).find((r) => r.name === ORG);
   expect(realm, `realm ${ORG}`).toBeTruthy();
 
-  const res = await request.get(
-    'http://192.168.0.96:1350/api/v2/inbox/voicesamples',
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        organizationid: String(realm._id)
-      }
+  const res = await request.get(`${GATEWAY}/api/v2/inbox/voicesamples`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      organizationid: String(realm._id)
     }
-  );
+  });
   expect(res.status(), 'voicesamples').toBe(200);
   const body = await res.json();
   expect(Array.isArray(body.items), 'items array').toBe(true);
