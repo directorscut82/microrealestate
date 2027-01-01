@@ -1122,6 +1122,12 @@ export namespace CollectionTypes {
     ackChatId?: string;
     telegramMessageId?: number;
     telegramFileId?: string;
+    /** ALBUM: the album's id, its pages (the first included) and when its reading began. */
+    mediaGroupId?: string;
+    albumPages?: { messageId: number; fileId: string }[];
+    readStartedAt?: Date;
+    /** ALBUM: photos with nothing of a bill kept as this bill's pages (said by the chat and the card); absent: none. */
+    photosWithoutBillDetails?: number;
     /** REREAD: times the start-up sweep began reading this bill again after a restart (once). */
     readAttempts?: number;
     irisCodeBase64?: string;

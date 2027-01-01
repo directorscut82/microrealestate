@@ -226,4 +226,19 @@ describe('list — the bell payload', () => {
     expect(lease.importDoc.summary.title).toBe('ΜΙΣΘΩΤΗΣ ΑΛΦΑ');
     expect(lease.importDoc.parsed).toBeUndefined();
   });
+
+  it('(ALBUM-1) a bill\u2019s count of the album\u2019s photos with no bill details reaches the bell as stored', async () => {
+    state.items.cccccccccccccccccccccccc = {
+      _id: 'cccccccccccccccccccccccc',
+      realmId: 'r1',
+      kind: 'bill',
+      status: 'pending',
+      parsed: { provider: 'deh', totalAmount: 100 },
+      photosWithoutBillDetails: 2
+    };
+    const res = makeRes();
+    await inboxManager.list({ realm: { _id: 'r1' } }, res);
+    expect(res.body.find((i) => i._id === 'cccccccccccccccccccccccc').photosWithoutBillDetails).toBe(2);
+    expect(res.body.find((i) => i.kind === 'leaseImport')).not.toHaveProperty('photosWithoutBillDetails');
+  });
 });

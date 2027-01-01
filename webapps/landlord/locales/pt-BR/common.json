@@ -1388,6 +1388,8 @@
   "Unsupported provider": "Fornecedor não suportado",
   "Reading interrupted": "Leitura interrompida",
   "{{count}} pending": "{{count}} pendentes",
+  "+{{count}} photos without bill details": "+{{count}} fotos sem dados da conta",
+  "+{{count}} photos without bill details_one": "+{{count}} foto sem dados da conta",
   "Record bill": "Registrar fatura",
   "Match payment receipt": "Corresponder recibo de pagamento",
   "Receipt details": "Detalhes do recibo",

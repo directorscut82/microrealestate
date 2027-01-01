@@ -32,7 +32,16 @@
  *   open {chatId}   the chat is known to the bot without a message (as if the person had
  *     pressed «Start»); say / voice / photo / document open it too
  *   voice {chatId, fromId?, bytesBase64 | path}          → {messageId, updateId, fileId}
- *   photo / document {…the same, caption?, fileName?, mimeType?}
+ *   photo / document {…the same, caption?, fileName?, mimeType?, mediaGroupId?}   mediaGroupId: the
+ *     message carries it as `media_group_id` (text), as one message of an album does
+ *   album {chatId, fromId?, mediaGroupId?, items: [{kind: 'photo' | 'document', bytesBase64 | path,
+ *     caption?, fileName?, mimeType?}], split?, gapMs?}   N messages of ONE album, a photo or a file
+ *     each, sharing one `media_group_id` (the one given, else a new one of digits). By default every
+ *     update of the album waits before an open long poll is answered (one answer holds them all);
+ *     `split: k` answers an open poll with the first k and leaves the rest for the next poll;
+ *     `gapMs`: each message that long after the one before it, answered as it arrives. No bound on
+ *     the count (Telegram's own is not modelled: a test may send more).
+ *                                     → {mediaGroupId, messageIds, updateIds, fileIds, splitAnswered?}
  *   press {chatId, fromId?, messageId, text}  the button labelled `text` of that message, while
  *     it is shown; the update carries its callback_data as the bot sent it
  *                                                       → {updateId, callbackQueryId}
@@ -78,6 +87,7 @@ function freshState() {
     pressMaxAgeMs: PRESS_MAX_AGE_MS,
     nextFile: 1,
     nextPress: 1,
+    nextGroup: 1,
     firstToken: null
   };
 }
@@ -125,6 +135,9 @@ export function createFakeTelegram() {
   });
   const person = (fromId) => ({ id: Number(fromId), is_bot: false, first_name: 'ΔΟΚΙΜΗ' });
   const keyboardOf = (buttons) => (buttons ? { inline_keyboard: buttons } : undefined);
+  // one message of an album carries its group's id (a control that names none: a message of its own)
+  const groupOf = (b) =>
+    b.mediaGroupId != null && b.mediaGroupId !== '' ? { media_group_id: String(b.mediaGroupId) } : {};
 
   /** A stored message as the Bot API shows it. */
   function messageObject(token, chatId, m) {
@@ -143,10 +156,12 @@ export function createFakeTelegram() {
     return out;
   }
 
+  // (album) while an album is put in, its updates wait together: the open poll is answered after
+  let holdPolls = false;
   function deliver(bot, update) {
     update.update_id = bot.nextUpdateId++;
     bot.updates.push(update);
-    bot.poll?.check();
+    if (!holdPolls) bot.poll?.check();
     return update.update_id;
   }
   const updateType = (u) => Object.keys(u).find((k) => k !== 'update_id');
@@ -345,13 +360,43 @@ export function createFakeTelegram() {
     photo(b) {
       const f = storeFile(b, 'photos', 'jpg');
       const photo = [{ file_id: f.fileId, file_unique_id: f.fileUniqueId, width: 1280, height: 960, file_size: f.size }];
-      return { ...personSays(b, { caption: b.caption, content: { photo } }), fileId: f.fileId };
+      return { ...personSays(b, { caption: b.caption, content: { photo, ...groupOf(b) } }), fileId: f.fileId };
     },
     document(b) {
       const fileName = typeof b.fileName === 'string' && b.fileName ? b.fileName : 'document.pdf';
       const f = storeFile(b, 'documents', (fileName.split('.').pop() || 'bin').toLowerCase());
       const document = { file_id: f.fileId, file_unique_id: f.fileUniqueId, file_name: fileName, mime_type: b.mimeType || 'application/pdf', file_size: f.size };
-      return { ...personSays(b, { caption: b.caption, content: { document } }), fileId: f.fileId };
+      return { ...personSays(b, { caption: b.caption, content: { document, ...groupOf(b) } }), fileId: f.fileId };
+    },
+    async album(b) {
+      const items = Array.isArray(b.items) ? b.items : [];
+      if (!items.length) throw new ControlError('items is required');
+      const mediaGroupId =
+        b.mediaGroupId != null && b.mediaGroupId !== '' ? String(b.mediaGroupId) : `1390${String(state.nextGroup++).padStart(13, '0')}`;
+      const split = Math.max(Number(b.split) || 0, 0);
+      const gapMs = Math.max(Number(b.gapMs) || 0, 0);
+      const bot = controlBot(b.token);
+      const out = { mediaGroupId, messageIds: [], updateIds: [], fileIds: [] };
+      for (const [k, item] of items.entries()) {
+        if (gapMs && k) await sleep(gapMs);
+        const body = { ...item, chatId: b.chatId, fromId: b.fromId, token: b.token, mediaGroupId };
+        holdPolls = !gapMs;
+        let r;
+        try {
+          r = item.kind === 'document' ? CONTROL.document(body) : CONTROL.photo(body);
+        } finally {
+          holdPolls = false;
+        }
+        out.messageIds.push(r.messageId);
+        out.updateIds.push(r.updateId);
+        out.fileIds.push(r.fileId);
+        if (split && k + 1 === split && k + 1 < items.length) {
+          out.splitAnswered = !!bot.poll;
+          bot.poll?.check();
+        }
+      }
+      bot.poll?.check();
+      return out;
     },
     press(b) {
       const chat = state.chats.get(String(b.chatId));
@@ -512,7 +557,7 @@ export function createFakeTelegram() {
       let body;
       try {
         body = { ...Object.fromEntries(url.searchParams), ...(raw.length ? JSON.parse(raw.toString('utf8')) : {}) };
-        return reply(res, 200, { ok: true, ...CONTROL[control[1]](body) });
+        return reply(res, 200, { ok: true, ...(await CONTROL[control[1]](body)) });
       } catch (err) {
         return reply(res, 400, { ok: false, error: err instanceof ControlError ? err.message : `bad request: ${err?.message || err}` });
       }

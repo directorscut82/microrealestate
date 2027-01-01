@@ -216,6 +216,58 @@ test('a photo and a voice note: getFile and the download give the bytes back', a
   assert.deepEqual(chat.map((m) => [m.who, m.kind, m.text]), [['user', 'photo', 'ΔΕΗ'], ['user', 'voice', null]]);
 });
 
+test('an album: N messages sharing one media_group_id, all in ONE answer of an open poll; a message without one has none', async () => {
+  const single = await control('photo', { chatId: CHAT, fromId: 1, bytesBase64: Buffer.from('p0').toString('base64') });
+  const none = (await poll({ offset: single.updateId, timeout: 0 })).body.result[0];
+  assert.equal('media_group_id' in none.message, false);
+  const open = poll({ offset: single.updateId + 1, timeout: 10 });
+  await sleep(200);
+  const a = await control('album', {
+    chatId: CHAT,
+    fromId: 1,
+    items: [
+      { kind: 'photo', bytesBase64: Buffer.from('p1').toString('base64'), caption: 'ΔΕΗ' },
+      { kind: 'photo', bytesBase64: Buffer.from('p2').toString('base64') }
+    ]
+  });
+  assert.match(a.mediaGroupId, /^\d+$/);
+  assert.deepEqual(a.messageIds, [single.messageId + 1, single.messageId + 2]);
+  const r = (await open).body.result;
+  assert.deepEqual(r.map((u) => u.update_id), a.updateIds);
+  assert.deepEqual(r.map((u) => u.message.media_group_id), [a.mediaGroupId, a.mediaGroupId]);
+  assert.deepEqual(r.map((u) => u.message.caption), ['ΔΕΗ', undefined]);
+  assert.deepEqual(r.map((u) => u.message.photo.at(-1).file_id), a.fileIds);
+});
+
+test('the album ids the fake makes are distinct texts of digits (none above MAX_SAFE_INTEGER as a Number)', async () => {
+  const ids = [];
+  for (let k = 0; k < 6; k++) {
+    ids.push((await control('album', { chatId: CHAT, items: [{ kind: 'photo', bytesBase64: Buffer.from(`g${k}`).toString('base64') }] })).mediaGroupId);
+  }
+  assert.equal(new Set(ids).size, 6);
+  for (const id of ids) assert.match(id, /^\d+$/);
+});
+
+test('an album split over two answers (`split`), a document album, a photo given a media_group_id', async () => {
+  const open = poll({ offset: 1, timeout: 10 });
+  await sleep(200);
+  const a = await control('album', {
+    chatId: CHAT,
+    mediaGroupId: '555',
+    split: 1,
+    items: [1, 2, 3].map((n) => ({ kind: 'document', fileName: `p${n}.pdf`, bytesBase64: Buffer.from(`%PDF ${n}`).toString('base64') }))
+  });
+  assert.equal(a.splitAnswered, true);
+  const first = (await open).body.result;
+  assert.deepEqual(first.map((u) => u.update_id), a.updateIds.slice(0, 1));
+  const rest = (await poll({ offset: a.updateIds[0] + 1, timeout: 0 })).body.result;
+  assert.deepEqual(rest.map((u) => u.update_id), a.updateIds.slice(1));
+  assert.deepEqual([...first, ...rest].map((u) => [u.message.media_group_id, u.message.document.file_name]), [['555', 'p1.pdf'], ['555', 'p2.pdf'], ['555', 'p3.pdf']]);
+  const one = await control('photo', { chatId: CHAT, mediaGroupId: 777001, bytesBase64: Buffer.from('p').toString('base64') });
+  const u = (await poll({ offset: one.updateId, timeout: 0 })).body.result[0];
+  assert.equal(u.message.media_group_id, '777001');
+});
+
 test('fail answers the next N calls of a method with a status; hold answers late', async () => {
   await control('fail', { method: 'sendMessage', status: 502, times: 2 });
   assert.equal((await bot('sendMessage', { chat_id: CHAT, text: 'α' })).status, 502);

@@ -548,6 +548,15 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
   const [createOpen, setCreateOpen] = useState(false);
 
   const parsed = useMemo(() => item.parsed || {}, [item.parsed]);
+  // ALBUM: photos of the album with nothing of a bill kept as this bill's pages, said under the title
+  // (the owner's answer, 02/01/2027); none, a missing field or a value that is no count: no line
+  const riders = Math.floor(Number(item.photosWithoutBillDetails));
+  const ridersLine =
+    riders >= 1 ? (
+      <div className="text-[11px] text-muted-foreground break-words" data-cy="inboxAlbumPhotos">
+        {t('+{{count}} photos without bill details', { count: riders })}
+      </div>
+    ) : null;
   // BOTCARD: a ΔΕΗ bill read only in part (shown, not recorded here)
   // (not useFormatNumber: the card is drawn where no organisation is in the store, its tests too)
   const formatNumber = (n) =>
@@ -911,6 +920,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
             {moment(item.createdDate).fromNow()}
           </span>
         </div>
+        {ridersLine}
         <div
           className="text-sm rounded-md bg-destructive/5 border border-destructive/30 p-2.5 text-destructive break-words"
           data-cy="inboxRefusal"
@@ -957,6 +967,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
             {moment(item.createdDate).fromNow()}
           </span>
         </div>
+        {ridersLine}
         <div
           className="flex items-start gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200"
           data-cy="inboxPartialReason"
@@ -1042,6 +1053,7 @@ export function InboxCard({ item, buildings, onGone, onConfirmed }) {
           {moment(item.createdDate).fromNow()}
         </span>
       </div>
+      {ridersLine}
 
       {toType ? (
         <div

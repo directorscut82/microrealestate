@@ -565,7 +565,10 @@ describe('the Telegram IMAGE path', () => {
         // BOTCARD C: «ως αρχείο PDF» offers the file route too — the accented lower case
         // is not the upper case's case-insensitive twin (Ί ≠ Ι) in a JS regex
         !/ως (ΑΡΧΕΙΟ|αρχείο)/i.test(r) &&
-        !/δεν θα βοηθήσει/.test(r)
+        !/δεν θα βοηθήσει/.test(r) &&
+        // (ALBUM-1) the owner's line of 02/01/2027 asks for THE SAME photo again, alone, if it was
+        // another bill: no advice to photograph a bill instead of sending its file
+        !/στείλτε την ξανά μόνη της\./.test(r)
     );
     expect(badFraming).toEqual([]);
     // And the original defect's exact wording must never come back.

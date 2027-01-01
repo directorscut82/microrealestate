@@ -399,6 +399,21 @@ const InboxItemSchema = new mongoose.Schema<CollectionTypes.InboxItem>({
   ackChatId: String,
   telegramMessageId: Number,
   telegramFileId: String,
+  // (ALBUM) an album's row (photos sent together): the album's id, EVERY page gathered into it (its
+  // first page's message is `telegramMessageId`; `telegramFileId` is its first page's file, or, once
+  // read, the file of the photo its bill was read from when that photo came later: a back sent
+  // first), and when its reading began (from then on a later photo of the album is read on its
+  // own). Absent on every other row.
+  mediaGroupId: String,
+  albumPages: {
+    type: [new mongoose.Schema({ messageId: Number, fileId: String }, { _id: false })],
+    default: undefined
+  },
+  readStartedAt: Date,
+  // (ALBUM) how many photos of the album that carry nothing of a bill (a plain back) were kept as
+  // pages of THIS bill, with no card of their own: the chat's message and the bell's card say so
+  // (the owner's answer, 02/01/2027). Not a page count of the bill's reading. Absent: none.
+  photosWithoutBillDetails: Number,
   // (REREAD) how many times the start-up sweep began reading this bill again after a restart
   // cut its reading: stored before the reading again, and it is done ONCE (api
   // telegramInboxScanner.ts `_rereadAtStartup`). Absent: never.
@@ -436,6 +451,12 @@ InboxItemSchema.index(
     unique: true,
     partialFilterExpression: { telegramMessageId: { $type: 'number' } }
   }
+);
+// (ALBUM) A page of an album Telegram delivers again is looked up among its row's pages, and a later
+// page finds the row that gathers its album. Not unique: only album rows carry the fields.
+InboxItemSchema.index(
+  { realmId: 1, mediaGroupId: 1, 'albumPages.messageId': 1 },
+  { partialFilterExpression: { mediaGroupId: { $type: 'string' } } }
 );
 // Voice replay guard: a message Telegram delivers again is looked up among the messages
 // a stored dialogue consumed. Not unique — only voiceCommand rows carry the field.

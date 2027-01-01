@@ -1534,6 +1534,8 @@
   "Reading interrupted": "Reading interrupted",
   "{{count}} pending": "{{count}} pending",
   "{{count}} pending_one": "1 pending",
+  "+{{count}} photos without bill details": "+{{count}} photos without bill details",
+  "+{{count}} photos without bill details_one": "+1 photo without bill details",
   "Record bill": "Record bill",
   "Match payment receipt": "Match payment receipt",
   "Receipt details": "Receipt details",

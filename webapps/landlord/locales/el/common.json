@@ -1554,6 +1554,8 @@
   "Reading interrupted": "Η ανάγνωση διακόπηκε",
   "{{count}} pending": "{{count}} εκκρεμούν",
   "{{count}} pending_one": "1 εκκρεμεί",
+  "+{{count}} photos without bill details": "+{{count}} φωτογραφίες χωρίς στοιχεία λογαριασμού",
+  "+{{count}} photos without bill details_one": "+1 φωτογραφία χωρίς στοιχεία λογαριασμού",
   "Record bill": "Καταχώρηση",
   "Match payment receipt": "Αντιστοίχιση απόδειξης πληρωμής",
   "Receipt details": "Στοιχεία απόδειξης",

@@ -56,7 +56,7 @@ import {
   sessionFromRecord as _sessionFromRecord,
   sweepAbandoned as _sweepAbandonedVoice
 } from '../managers/voicesession.js';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type * as BotExecution from '../managers/botexecution.js';
 
 // (EXEC-1b-B1b) The confirming act: the look at the ledger and the execution engine, handed to
@@ -305,6 +305,18 @@ export interface InboxScanDeps {
     match: { buildingId: string; expenseId: string },
     parsed: any
   ) => Promise<{ totalAmount: number; term: number } | null>;
+  /**
+   * (ALBUM) A later photo of an album joins the row its album's first photo made, in ONE write and
+   * only while that row gathers (status 'processing', its reading not begun, fewer than
+   * ALBUM_MAX_PAGES pages): the row as it now is, or null (this photo starts a row of its own).
+   */
+  joinAlbum?: (
+    realmId: string,
+    mediaGroupId: string,
+    page: { messageId: number; fileId: string }
+  ) => Promise<any | null>;
+  /** (ALBUM) Its reading begins (a compare-and-set): the pages as stored, or null when it no longer gathers. */
+  startAlbumRead?: (itemId: string) => Promise<{ messageIds: number[]; fileIds: string[] } | null>;
 }
 
 export interface TgUpdate {
@@ -343,6 +355,8 @@ export interface TgUpdate {
     // (a name, an amount, ναι/όχι) is usually typed even when it started as voice.
     text?: string;
     caption?: string;
+    // (ALBUM) the messages of one album (photos or files sent together) share it
+    media_group_id?: string;
   };
 }
 
@@ -615,7 +629,11 @@ async function _hasInboxItem(
 ): Promise<boolean> {
   const existing = await Collections.InboxItem.findOne({
     realmId,
-    telegramMessageId
+    // (ALBUM) or a later page of an album, kept among its row's pages
+    $or: [
+      { telegramMessageId },
+      { mediaGroupId: { $type: 'string' }, 'albumPages.messageId': telegramMessageId }
+    ]
   }).lean();
   return !!existing;
 }
@@ -624,6 +642,50 @@ async function _hasInboxItem(
 async function _createInboxItem(doc: Record<string, unknown>): Promise<string> {
   const created: any = await Collections.InboxItem.create(doc);
   return String(created?._id || '');
+}
+
+/**
+ * (ALBUM) A page joins its album's row in ONE write, only while the row gathers: nothing else (its
+ * reading, a dismiss, the sweep) has taken it, and it holds fewer than ALBUM_MAX_PAGES pages.
+ * `$addToSet`: a page given again adds nothing.
+ */
+async function _joinAlbum(
+  realmId: string,
+  mediaGroupId: string,
+  page: { messageId: number; fileId: string }
+): Promise<any | null> {
+  return Collections.InboxItem.findOneAndUpdate(
+    {
+      realmId,
+      mediaGroupId,
+      status: 'processing',
+      readStartedAt: { $exists: false },
+      [`albumPages.${ALBUM_MAX_PAGES - 1}`]: { $exists: false }
+    },
+    {
+      $addToSet: { albumPages: { messageId: page.messageId, fileId: page.fileId } },
+      $set: { updatedDate: new Date() }
+    },
+    { new: true }
+  ).lean();
+}
+
+/** (ALBUM) The album's reading begins (a compare-and-set): its pages as stored, or null. */
+async function _startAlbumRead(itemId: string): Promise<{ messageIds: number[]; fileIds: string[] } | null> {
+  const row: any = await Collections.InboxItem.findOneAndUpdate(
+    { _id: itemId, status: 'processing', readStartedAt: { $exists: false } },
+    { $set: { readStartedAt: new Date(), updatedDate: new Date() } },
+    { new: true }
+  ).lean();
+  return row ? _pagesOf(row) : null;
+}
+
+/** (ALBUM) A row's pages in the order of their messages (the order the landlord sent them). */
+function _pagesOf(row: any): { messageIds: number[]; fileIds: string[] } {
+  const pages = [...(Array.isArray(row?.albumPages) ? row.albumPages : [])].sort(
+    (a: any, b: any) => a.messageId - b.messageId
+  );
+  return { messageIds: pages.map((p: any) => p.messageId), fileIds: pages.map((p: any) => p.fileId) };
 }
 
 /**
@@ -1414,6 +1476,8 @@ export function _defaultDeps(): InboxScanDeps {
     notePoll: _notePoll,
     downloadFile: _downloadFile,
     parseBill: parseBillPdf,
+    joinAlbum: _joinAlbum,
+    startAlbumRead: _startAlbumRead,
     findRecordedCopy: _findRecordedCopy,
     findMatch: _findMatch,
     hasInboxItem: _hasInboxItem,
@@ -2032,6 +2096,17 @@ async function _handleUpdate(
     }
   }
 
+  // (ALBUM) A PHOTO of an album (a file is read on its own, as today): a later page joins the row its
+  // album's first page made (no row, no message of its own), and the album is read when it is quiet.
+  const album = msg.photo?.length && msg.media_group_id ? String(msg.media_group_id) : null;
+  if (album && deps.joinAlbum) {
+    const row = await deps.joinAlbum(realm.realmId, album, { messageId: msg.message_id, fileId });
+    if (row) {
+      _albumPage(realm, row, msg.message_id, file.buffer, deps);
+      return 'ingested';
+    }
+  }
+
   // ── ACK NOW, PARSE LATER ───────────────────────────────────────────────────────
   // Everything above is fast (an in-memory session check, a file download). Everything
   // below — OCR at up to ~50s per page — used to run HERE, awaited inside the poll tick,
@@ -2110,6 +2185,7 @@ async function _handleUpdate(
       docClass === 'bill' ? mimeType : mimeType || 'application/pdf',
     telegramMessageId: msg.message_id,
     telegramFileId: fileId,
+    ...(album ? { mediaGroupId: album, albumPages: [{ messageId: msg.message_id, fileId }] } : {}),
     ackMessageId: ackMessageId ?? undefined,
     ackChatId: String(msg.chat.id),
     createdDate: receivedAt,
@@ -2120,10 +2196,7 @@ async function _handleUpdate(
   // producer; what matters here is that only ONE parse runs at a time (the OCR is the
   // documented OOM risk in this container) and that a full queue degrades visibly rather
   // than silently dropping or ballooning memory with held buffers.
-  // (BOTLIMIT) At the cap enqueueParse holds the pass until the queue drains: the watch says so,
-  // so a full queue is told apart from a database that does not answer.
-  if (passWatch && parseQueue.length >= QUEUE_CAP) _step(`${passWatch.step}, waiting for the bill-reading queue`);
-  await enqueueParse({
+  const job: ParseJob = {
     realm,
     file,
     msg,
@@ -2132,7 +2205,15 @@ async function _handleUpdate(
     ackMessageId,
     docClass,
     deps
-  });
+  };
+  // (ALBUM) its reading begins when the album is quiet (`_albumQuiet`)
+  if (album && deps.startAlbumRead) _albumOpen(job);
+  else {
+    // (BOTLIMIT) At the cap enqueueParse holds the pass until the queue drains: the watch says so,
+    // so a full queue is told apart from a database that does not answer.
+    if (passWatch && parseQueue.length >= QUEUE_CAP) _step(`${passWatch.step}, waiting for the bill-reading queue`);
+    await enqueueParse(job);
+  }
   return 'ingested';
 }
 
@@ -2172,6 +2253,10 @@ type ParseJob = {
   /** Receipt-time routing decision; 'bill' runs the OCR lane unchanged. */
   docClass: DocClass;
   deps: InboxScanDeps;
+  /** (ALBUM) the album's pictures, their messages and their files, in the order of their messages */
+  pages?: Buffer[];
+  pageMessageIds?: number[];
+  pageFileIds?: string[];
 };
 const parseQueue: ParseJob[] = [];
 let parseRunning = false;
@@ -2222,6 +2307,128 @@ async function enqueueParse(job: ParseJob): Promise<void> {
   void _drainParseQueue();
 }
 
+// ── (ALBUM) the pages of an album, gathered before it is read ──────────────────────────────────
+/**
+ * How long an album must be quiet (no page joining it) before its reading begins: every page that
+ * joins waits this long again. Telegram delivers the messages of an album one by one, possibly
+ * over two answers of getUpdates (not verified from its documentation: PREP-ALBUM.md).
+ */
+const ALBUM_QUIET_MS = 3_000;
+let albumQuietMs = ALBUM_QUIET_MS;
+/** Test seam: the quiet window (the real one when omitted). */
+export function _setAlbumQuietMs(ms: number = ALBUM_QUIET_MS): void {
+  albumQuietMs = ms;
+}
+/** (ALBUM) At most this many pages are one album (Telegram's albums: 2 to 10, not verified); a later photo starts its own row. */
+const ALBUM_MAX_PAGES = 10;
+// the owner's sentence of a reading cancelled meanwhile (as `_parseAndFinish` says it)
+const CANCELLED_MEANWHILE =
+  'Ελήφθη, αλλά η καταχώρηση ακυρώθηκε στο μεταξύ (απορρίφθηκε ή διακόπηκε). Στείλτε τον λογαριασμό ξανά αν τον χρειάζεστε.';
+/** (ALBUM) The albums gathering in this process: the first page's job, the pictures held by message, the timer. */
+const albums = new Map<string, { job: ParseJob; pages: Map<number, Buffer>; timer: NodeJS.Timeout | null }>();
+
+/** (ALBUM) An album gathers from its row on (held like a queued row: the periodic sweep leaves it alone). */
+function _albumOpen(job: ParseJob, pages?: Map<number, Buffer>): void {
+  const held = albums.get(job.itemId);
+  if (held) {
+    for (const [messageId, buffer] of pages ?? [[job.msg.message_id, job.file.buffer]]) held.pages.set(messageId, buffer);
+  } else {
+    ownedItemIds.add(job.itemId);
+    albums.set(job.itemId, { job, pages: pages ?? new Map([[job.msg.message_id, job.file.buffer]]), timer: null });
+  }
+  _albumArm(job.itemId);
+}
+
+/** (ALBUM) A page joined the album's row: held, and the album must be quiet again. */
+function _albumPage(realm: TelegramRealmConfig, row: any, messageId: number, buffer: Buffer, deps: InboxScanDeps): void {
+  const itemId = String(row._id);
+  // a row this process does not hold (it gathered in the process before a restart, and the start-up
+  // sweep has not opened it yet): held from here; its other pages are given again by their file ids
+  if (!albums.has(itemId)) {
+    // its reading began in this process while this page joined it (the join came first): the page is
+    // among the stored pages the reading takes
+    if (ownedItemIds.has(itemId)) return;
+    _albumOpen(_jobFromRow(row, realm, { buffer }, deps), new Map());
+  }
+  albums.get(itemId)!.pages.set(messageId, buffer);
+  _albumArm(itemId);
+}
+
+function _albumArm(itemId: string): void {
+  const a = albums.get(itemId);
+  if (!a) return;
+  if (a.timer) clearTimeout(a.timer);
+  a.timer = setTimeout(() => void _albumQuiet(itemId), albumQuietMs);
+  a.timer.unref?.();
+}
+
+/** W1, the owner's words (26/12/2026), its count of 2 to 10 ruled on 01/01/2027. */
+function _albumAckText(count: number): string {
+  return `Ελήφθησαν ${count} φωτογραφίες. Τις διαβάζω ως έναν λογαριασμό…`;
+}
+
+/** (ALBUM) Quiet: its reading begins, on every page its row holds, each picture once, in the queue. */
+async function _albumQuiet(itemId: string): Promise<void> {
+  const a = albums.get(itemId);
+  if (!a) return;
+  albums.delete(itemId);
+  const { job } = a;
+  const { realm, msg, deps } = job;
+  try {
+    const stored = await deps.startAlbumRead!(itemId);
+    if (!stored) {
+      // dismissed while it gathered
+      ownedItemIds.delete(itemId);
+      await deps.editReply?.(realm.botToken, msg.chat.id, job.ackMessageId, CANCELLED_MEANWHILE);
+      return;
+    }
+    const { pages, pageMessageIds, pageFileIds } = await _albumPictures(
+      stored,
+      async (messageId, fileId) =>
+        // a page this process does not hold (a restart): given again by its file id
+        a.pages.get(messageId) ?? (await deps.downloadFile(realm.botToken, fileId).catch(() => null))?.buffer ?? null,
+      itemId
+    );
+    a.pages.clear();
+    // D6: the album's message says W1 ONCE, now; an album of one picture keeps today's ack
+    if (pages.length > 1 && job.ackMessageId) {
+      await Promise.resolve(
+        deps.editReply?.(realm.botToken, msg.chat.id, job.ackMessageId, _albumAckText(pages.length))
+      ).catch(() => {});
+    }
+    await enqueueParse({ ...job, file: { buffer: pages[0] ?? job.file.buffer }, pages, pageMessageIds, pageFileIds });
+  } catch (err: any) {
+    // the row stays 'processing', unowned: the periodic sweep says it was not read
+    ownedItemIds.delete(itemId);
+    logger.error(`telegram-inbox: album ${itemId} was not read (${err?.constructor?.name ?? typeof err})`);
+  }
+}
+
+/** (ALBUM) An album's pictures in the order of their messages, each picture once (sha256 of its bytes). */
+async function _albumPictures(
+  stored: { messageIds: number[]; fileIds: string[] },
+  pictureOf: (messageId: number, fileId: string) => Promise<Buffer | null>,
+  itemId: string
+): Promise<{ pages: Buffer[]; pageMessageIds: number[]; pageFileIds: string[] }> {
+  const seen = new Set<string>();
+  const out = { pages: [] as Buffer[], pageMessageIds: [] as number[], pageFileIds: [] as string[] };
+  for (const [k, messageId] of stored.messageIds.entries()) {
+    const buffer = await pictureOf(messageId, stored.fileIds[k]);
+    if (!buffer) {
+      logger.warn(`telegram-inbox: a page of album ${itemId} was not given again: read without it`);
+      continue;
+    }
+    // the same picture twice in one album is one page
+    const sum = createHash('sha256').update(buffer).digest('hex');
+    if (seen.has(sum)) continue;
+    seen.add(sum);
+    out.pages.push(buffer);
+    out.pageMessageIds.push(messageId);
+    out.pageFileIds.push(stored.fileIds[k]);
+  }
+  return out;
+}
+
 async function _drainParseQueue(): Promise<void> {
   if (parseRunning) return;
   parseRunning = true;
@@ -2248,7 +2455,8 @@ async function _runParseJob(job: ParseJob): Promise<void> {
         safeName,
         itemId,
         ackMessageId,
-        deps
+        deps,
+        job
       );
     }
   } catch (err: any) {
@@ -2456,6 +2664,145 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
   );
 }
 
+/** (ALBUM) A bill of an album: its reading, its pages (indexes in message order), the page it is kept with. */
+export type AlbumBill = { reading: any; pages: number[]; file: number };
+
+/**
+ * (ALBUM) The bills of an album, from each photo's own reading (read as a single photo is read),
+ * in the order of their first page. NOTHING read is joined: the pages of an album cannot prove
+ * that they are one bill, because every value two of them can share is shared by two months of
+ * one meter too (the supply; ΔΕΗ's RF, the meter's: billidentity.ts; an amount an estimated bill
+ * repeats). So:
+ *  - a photo that carries anything of a bill is a bill of its own, with today's row, card and
+ *    sentence (two photos that both read in full with the same identity key are one bill);
+ *  - a photo that carries NOTHING of a bill rides with the album's bill (its picture one of the
+ *    bill's pages, no row of its own) only when the album has exactly ONE bill, its provider, when
+ *    its reading names one, is not another, and it reads as a document's text (a plain back of
+ *    the bill); else it is read on its own, as it is today (a blurred photo keeps its card). It is
+ *    not silent (the owner's answer, 02/01/2027): the bill's message and card say how many stayed;
+ *  - a photo whose reading threw is its own outcome, as it is sent alone; nothing rides with it.
+ * Every bill's reading is exactly the reading of ONE of its photos, the one it is kept with.
+ */
+export function _billsOfAlbum(readings: any[]): AlbumBill[] {
+  const bills: AlbumBill[] = [];
+  const byKey = new Map<string, number>();
+  const empty: number[] = [];
+  for (const [k, p] of readings.entries()) {
+    // a photo whose reading failed is its own outcome, as it is when it is sent alone
+    if (p?.readFailed) {
+      bills.push({ reading: p, pages: [k], file: k });
+      continue;
+    }
+    if (!_carries(p)) {
+      empty.push(k);
+      continue;
+    }
+    const key = p?.success && p.bill ? billIdentityKey(p.bill) : '';
+    if (key && byKey.has(key)) {
+      bills[byKey.get(key)!].pages.push(k);
+      continue;
+    }
+    if (key) byKey.set(key, bills.length);
+    bills.push({ reading: p, pages: [k], file: k });
+  }
+  const one = bills.length === 1 && !bills[0].reading?.readFailed ? bills[0] : null;
+  for (const k of empty) {
+    if (one && !_providerDiffers(one.reading, readings[k]) && looksLikeFullBillText(readings[k]?.rawText)) {
+      one.pages.push(k);
+      one.pages.sort((x, y) => x - y);
+    } else bills.push({ reading: readings[k], pages: [k], file: k });
+  }
+  return bills.sort((a, b) => a.pages[0] - b.pages[0]);
+}
+
+// (ALBUM) what a reading carries of a bill: the supply, the RF, the payment code, a period date,
+// the issue date, the amount. Absent, null and '' are nothing; anything else (0, a number as text) is.
+const BILL_FIELDS = ['billingIdNormalized', 'rfCode', 'paymentCode', 'periodStart', 'periodEnd', 'issueDate', 'totalAmount'];
+const _given = (v: unknown) => v != null && String(v).trim() !== '';
+
+/** (ALBUM) Does a photo's own reading carry anything of a bill? */
+function _carries(p: any): boolean {
+  const b = p?.bill || p?.partial || {};
+  return BILL_FIELDS.some((f) => _given(b[f]));
+}
+
+/** (ALBUM) How many photos that carry nothing of a bill ride with this bill (its pages, not its own photo). */
+export function _ridersOf(bill: AlbumBill, readings: any[]): number {
+  return bill.pages.filter((k) => k !== bill.file && !readings[k]?.readFailed && !_carries(readings[k])).length;
+}
+
+/** (ALBUM) The second line of a bill's message when photos with nothing of a bill ride with it: the owner's words (02/01/2027). */
+function _withRiders(outcome: string, riders: number): string {
+  if (!(riders > 0)) return outcome;
+  return riders === 1
+    ? `${outcome}\n1 φωτογραφία χωρίς στοιχεία λογαριασμού φυλάχτηκε ως σελίδα του. Αν ήταν άλλος λογαριασμός, στείλτε την ξανά μόνη της.`
+    : `${outcome}\n${riders} φωτογραφίες χωρίς στοιχεία λογαριασμού φυλάχτηκαν ως σελίδες του. Αν κάποια ήταν άλλος λογαριασμός, στείλτε την ξανά μόνη της.`;
+}
+
+/** (ALBUM) A page's provider, when both readings name one, is not the bill's (an absent one is no difference). */
+function _providerDiffers(bill: any, page: any): boolean {
+  const a = bill?.detectedProvider;
+  const b = page?.detectedProvider;
+  return _given(a) && _given(b) && String(a).trim() !== String(b).trim();
+}
+
+/**
+ * (ALBUM) Another bill of an album: its own row, keyed by its first page's message (the pages
+ * joined into the album's row made none), and its own message, today's ack edited into today's
+ * outcome. Its row exists already when the album is read again after a restart: that row is read
+ * on its own.
+ */
+async function _finishAnotherBill(
+  realm: TelegramRealmConfig,
+  msg: NonNullable<TgUpdate['message']>,
+  deps: InboxScanDeps,
+  bill: AlbumBill,
+  pages: Buffer[],
+  ids: number[],
+  fileIds: string[],
+  riders = 0
+): Promise<void> {
+  const messageId = ids[bill.pages[0]];
+  const name = `photo-${messageId}.jpg`;
+  const now = deps.now();
+  let itemId: string;
+  try {
+    itemId = await deps.createInboxItem({
+      realmId: realm.realmId,
+      source: 'telegram',
+      status: 'processing',
+      kind: 'bill',
+      parsed: {},
+      sourceFileName: name,
+      sourceMimeType: 'image/jpeg',
+      telegramMessageId: messageId,
+      telegramFileId: fileIds[bill.file],
+      mediaGroupId: String(msg.media_group_id ?? ''),
+      albumPages: bill.pages.map((k) => ({ messageId: ids[k], fileId: fileIds[k] })),
+      readStartedAt: now,
+      ackChatId: String(msg.chat.id),
+      createdDate: now,
+      updatedDate: now
+    });
+  } catch (err: any) {
+    if (err?.code === 11000) return;
+    throw err;
+  }
+  ownedItemIds.add(itemId);
+  try {
+    const ackMessageId =
+      (await deps.sendReply?.(realm.botToken, msg.chat.id, 'Ελήφθη η φωτογραφία — τη διαβάζω τώρα…')) ?? null;
+    if (ackMessageId) await deps.updateInboxItem?.(itemId, { ackMessageId });
+    await _parseAndFinish(realm, { buffer: pages[bill.file] }, { ...msg, message_id: messageId }, name, itemId, ackMessageId, deps, {
+      pages: bill.pages.map((k) => pages[k]),
+      preread: bill.reading,
+      riders
+    });
+  } finally {
+    ownedItemIds.delete(itemId);
+  }
+}
+
 /** The OCR/parse/match/archive half — everything that was inline on the poll tick. */
 async function _parseAndFinish(
   realm: TelegramRealmConfig,
@@ -2464,7 +2811,9 @@ async function _parseAndFinish(
   safeName: string,
   itemId: string,
   ackMessageId: number | null,
-  deps: InboxScanDeps
+  deps: InboxScanDeps,
+  // (ALBUM) the album's pictures; `preread`: another bill of the album, already read (no second reading)
+  album: Pick<ParseJob, 'pages' | 'pageMessageIds' | 'pageFileIds'> & { preread?: any; riders?: number } = {}
 ): Promise<void> {
   // Same pipeline as the import dialog. A parse failure still creates an
   // InboxItem (with parseError) — the landlord must SEE that a bill arrived
@@ -2486,8 +2835,44 @@ async function _parseAndFinish(
   let recordedCopy: { totalAmount: number; term: number } | null = null;
   let toType = false;
   let paymentCode: { irisCodeBase64?: string; paymentCodeKind?: 'qr' | 'barcode' } = {};
+  // (ALBUM) the picture this row's bill is kept with, and what its row learns of its pages
+  let kept: Buffer = file.buffer;
+  let albumPatch: Record<string, unknown> = {};
+  let riders = album.riders ?? 0;
   try {
-    const parseResult = await deps.parseBill(file.buffer);
+    const pages = album.pages && album.pages.length > 1 ? album.pages : null;
+    let parseResult: any = album.preread;
+    if (!parseResult && !pages) parseResult = await deps.parseBill(file.buffer);
+    // (ALBUM) every photo read on its own, one after the other, exactly as a single photo is read;
+    // this row keeps the bill of its own first page, every other bill gets a row and a message of
+    // its own, with the sentences of today
+    if (pages && !album.preread) {
+      const ids = album.pageMessageIds || [];
+      const fileIds = album.pageFileIds || [];
+      const readings: any[] = [];
+      for (const picture of pages) {
+        // a photo whose reading throws is its own outcome (the others' readings are kept)
+        try {
+          readings.push(await deps.parseBill(picture));
+        } catch (error) {
+          readings.push({ readFailed: true, error });
+        }
+      }
+      const bills = _billsOfAlbum(readings);
+      const own = Math.max(0, bills.findIndex((b) => b.pages.some((k) => ids[k] === msg.message_id)));
+      parseResult = bills[own].reading;
+      kept = pages[bills[own].file] ?? file.buffer;
+      // the file kept is the photo its bill was read from (a back sent first is not)
+      if (ids[bills[own].file] !== msg.message_id && fileIds[bills[own].file]) {
+        albumPatch = { telegramFileId: fileIds[bills[own].file] };
+      }
+      riders = _ridersOf(bills[own], readings);
+      for (const [i, other] of bills.entries()) {
+        if (i !== own) await _finishAnotherBill(realm, msg, deps, other, pages, ids, fileIds, _ridersOf(other, readings));
+      }
+    }
+    // (ALBUM) its photo's reading threw: the outcome of a reading that threw, as for that photo alone
+    if (parseResult?.readFailed) throw parseResult.error;
     if (parseResult?.success && parseResult.bill) {
       const bill = parseResult.bill;
       parsed = {
@@ -2656,7 +3041,7 @@ async function _parseAndFinish(
     );
     parseError = `Η ανάλυση απέτυχε απρόσμενα. ${_manualFallback('bill')}`;
     // CARD C6: a file that is neither a PDF nor a picture is no bill the reader failed on
-    if (!_isPdfOrPicture(file.buffer)) refusal = { reason: 'notRecognised' };
+    if (!_isPdfOrPicture(kept)) refusal = { reason: 'notRecognised' };
   }
 
   // Archive the source bytes to B2 at ingest (best-effort — a failure returns
@@ -2667,7 +3052,7 @@ async function _parseAndFinish(
         realm,
         `tg-${msg.message_id}`,
         safeName,
-        file.buffer
+        kept
       )
     : null;
 
@@ -2687,7 +3072,10 @@ async function _parseAndFinish(
     ...paymentCode,
     suggestedMatch,
     warnings: termWarnings,
-    sourcePdfUrl: sourcePdfUrl || undefined
+    sourcePdfUrl: sourcePdfUrl || undefined,
+    ...albumPatch,
+    // (ALBUM) the photos with nothing of a bill kept as its pages (the chat and the card say so); absent: none
+    ...(riders > 0 ? { photosWithoutBillDetails: riders } : {})
   });
 
   if (landed === false) {
@@ -2712,19 +3100,23 @@ async function _parseAndFinish(
     realm.botToken,
     msg.chat.id,
     ackMessageId,
-    // (AMOUNT-G-2, F-a: a bill whose amount alone was not read that is already recorded is said a
-    // copy, as an accepted one, before any «amount not read»)
-    recordedCopy && (!refusal || toType)
-      ? `Ελήφθη. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί (${euro(recordedCopy.totalAmount)}, ${monthYear(recordedCopy.term)}).`
-      : refusal
-        ? _refusalChatText(refusal, {
-            amount: parsed.totalAmount,
-            photo: !!msg.photo?.length,
-            toType
-          })
-        : parseError
-          ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${msg.photo?.length ? PHOTO_HINT : ''} Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
-          : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`
+    // (ALBUM) every outcome of a bill that photos with nothing of a bill ride with says so, once, below it
+    _withRiders(
+      // (AMOUNT-G-2, F-a: a bill whose amount alone was not read that is already recorded is said a
+      // copy, as an accepted one, before any «amount not read»)
+      recordedCopy && (!refusal || toType)
+        ? `Ελήφθη. Ο λογαριασμός αυτός έχει ήδη καταχωρηθεί (${euro(recordedCopy.totalAmount)}, ${monthYear(recordedCopy.term)}).`
+        : refusal
+          ? _refusalChatText(refusal, {
+              amount: parsed.totalAmount,
+              photo: !!msg.photo?.length,
+              toType
+            })
+          : parseError
+            ? `Ελήφθη, αλλά δεν διαβάστηκε (${parseError}).${msg.photo?.length ? PHOTO_HINT : ''} Θα το βρείτε στις ειδοποιήσεις για χειροκίνητη καταχώρηση.`
+            : `Ελήφθη ο λογαριασμός${parsed.totalAmount ? ` (${euro(parsed.totalAmount)})` : ''} — εκκρεμεί επιβεβαίωση στις ειδοποιήσεις της εφαρμογής.`,
+      riders
+    )
   );
 }
 
@@ -2927,7 +3319,9 @@ function _jobFromRow(
               file_name: item.sourceFileName,
               mime_type: item.sourceMimeType
             }
-          })
+          }),
+      // (ALBUM) an album's row: its later pages join it again, and its other bills name the album
+      ...(typeof item.mediaGroupId === 'string' ? { media_group_id: item.mediaGroupId } : {})
     },
     safeName,
     itemId: String(item._id),
@@ -2997,7 +3391,26 @@ async function _rereadAtStartup(
     return false;
   }
   logger.info(`telegram-inbox: item ${itemId} is read again after the restart`);
-  await enqueueParse(_jobFromRow(item, realm, file, deps));
+  const job = _jobFromRow(item, realm, file, deps);
+  // (ALBUM) an album cut while it gathered gathers again (the rest of it comes again: the offsets of
+  // its pages not yet joined were not stored); one cut while it was read is read again on all its pages
+  if (typeof item.mediaGroupId === 'string' && Array.isArray(item.albumPages) && item.albumPages.length) {
+    if (!item.readStartedAt) {
+      _albumOpen(job);
+      return true;
+    }
+    const album = await _albumPictures(
+      _pagesOf(item),
+      async (_messageId, fileId) =>
+        fileId === item.telegramFileId
+          ? file!.buffer
+          : ((await deps.downloadFile(realm.botToken, fileId).catch(() => null))?.buffer ?? null),
+      itemId
+    );
+    await enqueueParse({ ...job, file: { buffer: album.pages[0] ?? file.buffer }, ...album });
+    return true;
+  }
+  await enqueueParse(job);
   return true;
 }
 

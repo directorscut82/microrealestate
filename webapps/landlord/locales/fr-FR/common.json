@@ -1388,6 +1388,8 @@
   "Unsupported provider": "Fournisseur non pris en charge",
   "Reading interrupted": "Lecture interrompue",
   "{{count}} pending": "{{count}} en attente",
+  "+{{count}} photos without bill details": "+{{count}} photos sans données de facture",
+  "+{{count}} photos without bill details_one": "+{{count}} photo sans données de facture",
   "Record bill": "Enregistrer la facture",
   "Match payment receipt": "Rapprocher le reçu de paiement",
   "Receipt details": "Détails du reçu",
