@@ -22,12 +22,15 @@ const baseOccupant = (properties) => ({
 });
 
 describe('toOccupantData property expense sum (H1 / L5)', () => {
+  // (H1 and the clean case: the property's window holds any «now»; the expenses take its dates,
+  // and an expense whose window has ended is rightly dropped: M1 below. It was 2026 alone, and
+  // both read 0 from 01/01/2027: NEWYEAR.)
   it('H1: a property with one undefined-amount expense still sums the rest (not €0)', () => {
     const occ = toOccupantData(
       baseOccupant([
         {
-          entryDate: new Date('2026-01-01'),
-          exitDate: new Date('2026-12-31'),
+          entryDate: new Date('2020-01-01'),
+          exitDate: new Date('2099-12-31'),
           rent: 500,
           property: { name: 'apt', type: 'apartment', surface: 50, price: 500 },
           expenses: [
@@ -62,8 +65,8 @@ describe('toOccupantData property expense sum (H1 / L5)', () => {
     const occ = toOccupantData(
       baseOccupant([
         {
-          entryDate: new Date('2026-01-01'),
-          exitDate: new Date('2026-12-31'),
+          entryDate: new Date('2020-01-01'),
+          exitDate: new Date('2099-12-31'),
           rent: 500,
           property: { name: 'apt', type: 'apartment', surface: 50, price: 500 },
           expenses: [

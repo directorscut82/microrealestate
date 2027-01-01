@@ -840,7 +840,26 @@ export async function openBuildingMonth(
     { timeout: 60_000 }
   );
   await page.locator('[data-cy=expensesTab]').click();
-  await page.locator(`[data-cy="expenseMonth-${month.term}"]`).click();
+  // The calendar shows one year: a month of another year (December, seen in January) is a
+  // press of «Προηγούμενο» / «Επόμενο» away
+  await page.locator('[data-cy^="expenseMonth-"]').first().waitFor();
+  const target = page.locator(`[data-cy="expenseMonth-${month.term}"]`);
+  if (!(await target.count())) {
+    const shown = await page
+      .locator('[data-cy^="expenseMonth-"]')
+      .first()
+      .getAttribute('data-cy');
+    const shownYear = Number(
+      String(shown).slice('expenseMonth-'.length, 'expenseMonth-'.length + 4)
+    );
+    await page
+      .getByRole('button', {
+        name: month.year < shownYear ? 'Προηγούμενο' : 'Επόμενο'
+      })
+      .first()
+      .click();
+  }
+  await target.click();
   expect((await answered).status(), '«Χρεώσεις» of the month').toBe(200);
 }
 

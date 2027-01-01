@@ -7,13 +7,18 @@ const GATEWAY = process.env.NAS_GATEWAY_URL || 'http://192.168.0.96:1350';
  * a UI session here — the seed data setup runs before the browser flow under
  * test, so it must be independently callable.
  */
-export async function getAccessToken(request: APIRequestContext): Promise<string> {
+export async function getAccessToken(
+  request: APIRequestContext
+): Promise<string> {
   const email = process.env.TEST_EMAIL!;
   const password = process.env.TEST_PASSWORD!;
-  const r = await request.post(`${GATEWAY}/api/v2/authenticator/landlord/signin`, {
-    data: { email, password },
-    headers: { 'Content-Type': 'application/json' }
-  });
+  const r = await request.post(
+    `${GATEWAY}/api/v2/authenticator/landlord/signin`,
+    {
+      data: { email, password },
+      headers: { 'Content-Type': 'application/json' }
+    }
+  );
   expect(r.status(), 'signin status').toBe(200);
   const body = await r.json();
   expect(body.accessToken, 'accessToken').toBeTruthy();
@@ -36,7 +41,9 @@ export interface SeedHandles {
  * Subsequent runs reuse existing fixtures. Names are namespaced with E2E- so a
  * human looking at the NAS UI can tell what is test data.
  */
-export async function ensureSeed(request: APIRequestContext): Promise<SeedHandles> {
+export async function ensureSeed(
+  request: APIRequestContext
+): Promise<SeedHandles> {
   const token = await getAccessToken(request);
   const orgName = process.env.TEST_ORG_NAME || 'CYPRESS-TEST-DO-NOT-USE';
 
@@ -47,7 +54,9 @@ export async function ensureSeed(request: APIRequestContext): Promise<SeedHandle
   });
 
   // 1. Realm — list and find by name; create if missing.
-  let realms = await request.get(`${GATEWAY}/api/v2/realms`, { headers: auth() });
+  let realms = await request.get(`${GATEWAY}/api/v2/realms`, {
+    headers: auth()
+  });
   expect(realms.status(), 'list realms').toBe(200);
   let realmList = (await realms.json()) as Array<{ _id: string; name: string }>;
   let realm = realmList.find((r) => r.name === orgName);
@@ -78,7 +87,10 @@ export async function ensureSeed(request: APIRequestContext): Promise<SeedHandle
     headers: auth(realmId)
   });
   expect(buildingsResp.status(), 'list buildings').toBe(200);
-  const buildings = (await buildingsResp.json()) as Array<{ _id: string; name: string }>;
+  const buildings = (await buildingsResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let building = buildings.find((b) => b.name === 'E2E-Building');
   if (!building) {
     const created = await request.post(`${GATEWAY}/api/v2/buildings`, {
@@ -135,9 +147,12 @@ export async function ensureSeed(request: APIRequestContext): Promise<SeedHandle
   // 3. Expense — fetch the building (expenses live nested), find one with a
   // known E2E name + recurring, create if missing. Recurring is the trigger
   // for the wave-21 server guard that demands startTerm.
-  const buildingResp = await request.get(`${GATEWAY}/api/v2/buildings/${buildingId}`, {
-    headers: auth(realmId)
-  });
+  const buildingResp = await request.get(
+    `${GATEWAY}/api/v2/buildings/${buildingId}`,
+    {
+      headers: auth(realmId)
+    }
+  );
   expect(buildingResp.status(), 'fetch building').toBe(200);
   const fullBuilding = (await buildingResp.json()) as {
     _id: string;
@@ -177,7 +192,13 @@ export async function ensureSeed(request: APIRequestContext): Promise<SeedHandle
     if (!expense) throw new Error('Created expense not present in response');
   }
 
-  return { token, realmId, realmName: realm.name, buildingId, expenseId: expense._id };
+  return {
+    token,
+    realmId,
+    realmName: realm.name,
+    buildingId,
+    expenseId: expense._id
+  };
 }
 
 /**
@@ -238,9 +259,12 @@ export async function ensureSeedWithUnit(
     'Content-Type': 'application/json',
     organizationid: seed.realmId
   };
-  const buildingResp = await request.get(`${GATEWAY}/api/v2/buildings/${seed.buildingId}`, {
-    headers: auth
-  });
+  const buildingResp = await request.get(
+    `${GATEWAY}/api/v2/buildings/${seed.buildingId}`,
+    {
+      headers: auth
+    }
+  );
   expect(buildingResp.status(), 'fetch building for unit seed').toBe(200);
   const fullBuilding = (await buildingResp.json()) as {
     _id: string;
@@ -290,9 +314,14 @@ export async function ensureSeedLease(
     'Content-Type': 'application/json',
     organizationid: seed.realmId
   };
-  const leasesResp = await request.get(`${GATEWAY}/api/v2/leases`, { headers: auth });
+  const leasesResp = await request.get(`${GATEWAY}/api/v2/leases`, {
+    headers: auth
+  });
   expect(leasesResp.status(), 'list leases').toBe(200);
-  const leases = (await leasesResp.json()) as Array<{ _id: string; name: string }>;
+  const leases = (await leasesResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let lease = leases.find((l) => l.name === 'E2E-Lease');
   if (!lease) {
     const created = await request.post(`${GATEWAY}/api/v2/leases`, {
@@ -330,9 +359,14 @@ export async function ensureSeedProperty(
     'Content-Type': 'application/json',
     organizationid: seed.realmId
   };
-  const propsResp = await request.get(`${GATEWAY}/api/v2/properties`, { headers: auth });
+  const propsResp = await request.get(`${GATEWAY}/api/v2/properties`, {
+    headers: auth
+  });
   expect(propsResp.status(), 'list properties').toBe(200);
-  const props = (await propsResp.json()) as Array<{ _id: string; name: string }>;
+  const props = (await propsResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let prop = props.find((p) => p.name === 'E2E-Property') as
     | { _id: string; name: string; price?: number }
     | undefined;
@@ -359,7 +393,11 @@ export async function ensureSeedProperty(
       [200, 201],
       `create property (status=${created.status()}, body: ${await created.text().catch(() => '')})`
     ).toContain(created.status());
-    prop = (await created.json()) as { _id: string; name: string; price?: number };
+    prop = (await created.json()) as {
+      _id: string;
+      name: string;
+      price?: number;
+    };
   } else if (!Number(prop.price)) {
     // The fixture SURVIVES across runs, so a property created by the old helper
     // is still price-less in every realm that has one. Repair it in place rather
@@ -425,8 +463,12 @@ export async function ensureSeedLeasedTenant(
   // request even though we surface ISO YYYY-MM-DD on the LeasedTenantSeed
   // for callers that need to compare to JS Date arithmetic.
   const today = new Date();
-  const beginUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1));
-  const endUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 7, 0));
+  const beginUtc = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1)
+  );
+  const endUtc = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 7, 0)
+  );
   const beginDate = beginUtc.toISOString().substring(0, 10); // YYYY-MM-DD
   const endDate = endUtc.toISOString().substring(0, 10);
   const toDDMMYYYY = (iso: string) => {
@@ -437,9 +479,14 @@ export async function ensureSeedLeasedTenant(
   const endDateApi = toDDMMYYYY(endDate);
 
   // Find or create the leased tenant.
-  const tenantsResp = await request.get(`${GATEWAY}/api/v2/tenants`, { headers: auth });
+  const tenantsResp = await request.get(`${GATEWAY}/api/v2/tenants`, {
+    headers: auth
+  });
   expect(tenantsResp.status(), 'list tenants').toBe(200);
-  const tenants = (await tenantsResp.json()) as Array<{ _id: string; name: string }>;
+  const tenants = (await tenantsResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let tenant = tenants.find((t) => t.name === 'E2E-LeasedTenant');
 
   if (!tenant) {
@@ -449,7 +496,7 @@ export async function ensureSeedLeasedTenant(
     const afmDigits = [1, 2, 3, 4, 5, 6, 7, 8];
     let afmSum = 0;
     for (let i = 0; i < 8; i++) afmSum += afmDigits[i] * Math.pow(2, 8 - i);
-    const seedTaxId = afmDigits.join('') + (((afmSum % 11) % 10).toString());
+    const seedTaxId = afmDigits.join('') + ((afmSum % 11) % 10).toString();
     const created = await request.post(`${GATEWAY}/api/v2/tenants`, {
       headers: auth,
       data: {
@@ -459,11 +506,21 @@ export async function ensureSeedLeasedTenant(
         taxId: seedTaxId,
         isCompany: false,
         manager: 'E2E-LeasedTenant',
-        contacts: [{ contact: 'E2E-LeasedTenant', email: '', phone1: '6900000000', phone: '', phone2: '' }],
+        contacts: [
+          {
+            contact: 'E2E-LeasedTenant',
+            email: '',
+            phone1: '6900000000',
+            phone: '',
+            phone2: ''
+          }
+        ],
         leaseId: seedLease.leaseId,
         beginDate: beginDateApi,
         endDate: endDateApi,
-        properties: [{ propertyId: seedProperty.propertyId, rent: 500, expenses: [] }]
+        properties: [
+          { propertyId: seedProperty.propertyId, rent: 500, expenses: [] }
+        ]
       }
     });
     expect(
@@ -472,23 +529,36 @@ export async function ensureSeedLeasedTenant(
     ).toContain(created.status());
     tenant = (await created.json()) as { _id: string; name: string };
   } else {
-    // PATCH to make sure the lease + property assignment + dates are current
-    // (a previous failed run might have left the tenant in a partial state).
-    const patched = await request.patch(`${GATEWAY}/api/v2/tenants/${tenant._id}`, {
-      headers: auth,
-      data: {
-        leaseId: seedLease.leaseId,
-        beginDate: beginDateApi,
-        endDate: endDateApi,
-        properties: [{ propertyId: seedProperty.propertyId, rent: 500, expenses: [] }]
-      }
-    });
-    // PATCH may 200 or no-op depending on diff; both are fine, only fail loud
-    // on a 4xx/5xx that isn't 422 "no rents to recompute" or similar.
-    if (patched.status() >= 400 && patched.status() !== 422) {
-      throw new Error(
-        `failed to refresh leased tenant: HTTP ${patched.status()} ${await patched.text().catch(() => '')}`
+    // The lease must still run: it was set to «six months back, seven ahead» when the tenant was
+    // made, and the refresh below answered 422 for months (no name, then no `__v`: the tenant's
+    // PATCH takes the whole tenant) while the 422 was taken for «nothing to do». The seed then
+    // had no rent after its old end (31/01/2027: spec 16 T05 found no row in February). Its
+    // begin stays (its months hold payments); its end moves on when it is nearer than seven
+    // months ahead. The whole tenant is sent back, with its `__v`.
+    const stored = await request.get(
+      `${GATEWAY}/api/v2/tenants/${tenant._id}`,
+      { headers: auth }
+    );
+    expect(stored.status(), 'read the leased tenant').toBe(200);
+    const full = (await stored.json()) as Record<string, unknown> & {
+      endDate?: string;
+    };
+    const [d, m, y] = String(full.endDate || '')
+      .split('/')
+      .map(Number);
+    const storedEnd = y ? Date.UTC(y, m - 1, d) : 0;
+    if (storedEnd < endUtc.getTime()) {
+      const patched = await request.patch(
+        `${GATEWAY}/api/v2/tenants/${tenant._id}`,
+        {
+          headers: auth,
+          data: { ...full, endDate: endDateApi }
+        }
       );
+      expect(
+        patched.status(),
+        `extend the leased tenant's lease: ${await patched.text().catch(() => '')}`
+      ).toBe(200);
     }
   }
 
@@ -519,7 +589,7 @@ export function makeValidGreekAFM(first8: string): string {
   for (let i = 0; i < 8; i++) {
     sum += parseInt(digits[i], 10) * Math.pow(2, 8 - i);
   }
-  return digits + (((sum % 11) % 10).toString());
+  return digits + ((sum % 11) % 10).toString();
 }
 
 /**
@@ -560,7 +630,9 @@ export async function ensureSeedTenant(
       taxId,
       isCompany: false,
       manager: tenantName,
-      contacts: [{ contact: tenantName, phone1, email: '', phone: '', phone2: '' }]
+      contacts: [
+        { contact: tenantName, phone1, email: '', phone: '', phone2: '' }
+      ]
     }
   });
   expect(
@@ -569,7 +641,12 @@ export async function ensureSeedTenant(
   ).toContain(created.status());
   const tenant = (await created.json()) as { _id: string; name: string };
 
-  return { ...seed, tenantId: tenant._id, tenantName: tenant.name, tenantPhone1: phone1 };
+  return {
+    ...seed,
+    tenantId: tenant._id,
+    tenantName: tenant.name,
+    tenantPhone1: phone1
+  };
 }
 
 export interface PaidLeasedTenantSeed extends LeasedTenantSeed {
@@ -791,20 +868,14 @@ export async function ensureSeedRichBuilding(
   // Note: dashboard pie has a 'repair' bucket but the building-expense
   // type whitelist exposes 'repairs_fund' (validators.ts EXPENSE_TYPES).
   // The pipeline maps repairs_fund → 'repair' bucket via type matching.
-  const expenseRepairId = await ensureExpense(
-    'E2E-Repair',
-    'repairs_fund',
-    50
-  );
+  const expenseRepairId = await ensureExpense('E2E-Repair', 'repairs_fund', 50);
 
   // Trigger a tenant PATCH so their rents[] array picks up the new
   // building expenses (occupantmanager re-runs the contract pipeline).
   await request.patch(`${GATEWAY}/api/v2/tenants/${seed.tenantId}`, {
     headers: auth,
     data: {
-      properties: [
-        { propertyId: seed.propertyId, rent: 500, expenses: [] }
-      ]
+      properties: [{ propertyId: seed.propertyId, rent: 500, expenses: [] }]
     }
   });
 
@@ -846,7 +917,10 @@ export async function ensureSeedSecondTenant(
     headers: auth
   });
   expect(propsResp.status(), 'list props for second').toBe(200);
-  const props = (await propsResp.json()) as Array<{ _id: string; name: string }>;
+  const props = (await propsResp.json()) as Array<{
+    _id: string;
+    name: string;
+  }>;
   let propB = props.find((p) => p.name === 'E2E-Property-B');
   if (!propB) {
     const created = await request.post(`${GATEWAY}/api/v2/properties`, {

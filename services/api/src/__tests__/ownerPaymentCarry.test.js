@@ -108,17 +108,26 @@ const term = (mm, year) => Number(`${year}${String(mm).padStart(2, '0')}0100`);
 // drop/preserve behaviour, so a hardcoded literal (e.g. 2026060100) silently
 // rots into a failure the moment wall-clock passes that month. Compute the
 // CURRENT month (and the NEXT, for the chargeTerm-move test) at run time, in
-// UTC to match the code's moment.utc().startOf('month') anchor.
+// the ORGANISATION's month, as the code reads it (orgclock.ts `orgNow()`, zone
+// ORG_TIMEZONE, default Europe/Athens). It was UTC: for the first two or three
+// hours of every month the two disagreed (NEWYEAR, 01/01/2027 00:30 Athens).
+const _orgYearMonth = () => {
+  const [y, m] = new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.ORG_TIMEZONE || 'Europe/Athens',
+    year: 'numeric',
+    month: '2-digit'
+  })
+    .format(new Date())
+    .split('-')
+    .map(Number);
+  return { y, m };
+};
 const _curr = (() => {
-  const d = new Date();
-  return Number(
-    `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}0100`
-  );
+  const { y, m } = _orgYearMonth();
+  return Number(`${y}${String(m).padStart(2, '0')}0100`);
 })();
 const _next = (() => {
-  const d = new Date();
-  const y = d.getUTCFullYear();
-  const m = d.getUTCMonth() + 1; // 1..12
+  const { y, m } = _orgYearMonth(); // m: 1..12
   const ny = m === 12 ? y + 1 : y;
   const nm = m === 12 ? 1 : m + 1;
   return Number(`${ny}${String(nm).padStart(2, '0')}0100`);
@@ -379,7 +388,7 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
       {
         _id: 't1',
         beginDate: '2026-01-01',
-        endDate: '2027-01-01',
+        endDate: '2099-12-31',
         properties: [{ propertyId: 'p1', entryDate: '2026-01-01' }]
       }
     ];
@@ -422,7 +431,7 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     const { owedByTerm, paidByTerm } = await computeOwnerEksodaByMonth(
       'r1',
       building,
-      2026
+      Math.floor(T / 1000000) // the year of the term (NEWYEAR: it was 2026 while T is «now»)
     );
     expect(owedByTerm.get(T) || 0).toBe(100);
     expect(paidByTerm.get(T) || 0).toBe(200);
@@ -487,7 +496,7 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     TENANTS = ['p2', 'p3', 'p4', 'p5'].map((p) => ({
       _id: `t_${p}`,
       beginDate: '2026-01-01',
-      endDate: '2027-01-01',
+      endDate: '2099-12-31',
       properties: [{ propertyId: p, entryDate: '2026-01-01' }]
     }));
     const building = mk5Unit();
@@ -521,7 +530,7 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
     const { owedByTerm, paidByTerm } = await computeOwnerEksodaByMonth(
       'r1',
       building,
-      2026
+      Math.floor(T / 1000000) // the year of the term (NEWYEAR: it was 2026 while T is «now»)
     );
     // owed is the genuine vacant share (p1 €40); paid €200 = that €40 + his €160
     // credits (a credit adds paid, never owed).
@@ -1266,7 +1275,7 @@ describe('C2 _distributeRepairCharge — owner repair payments survive', () => {
         {
           _id: 't1',
           beginDate: '2026-01-01',
-          endDate: '2027-01-01',
+          endDate: '2099-12-31',
           properties: [{ propertyId: 'p1', entryDate: '2026-01-01' }]
         }
       ];

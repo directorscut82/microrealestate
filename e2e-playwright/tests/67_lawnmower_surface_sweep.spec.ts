@@ -142,8 +142,10 @@ test('lawnmower: every top-level surface renders without literals or English ble
   ];
 
   for (const surfaceFullPath of surfaces) {
-    // baseURL ends with /landlord/, so use the full URL directly.
-    await page.goto(`http://192.168.0.96:1350${surfaceFullPath}`, {
+    // An absolute path, resolved against the run's base URL (its origin): the server's on the
+    // server, a sandbox's on the laptop. It was the server's address written out, so a run on a
+    // sandbox swept the landlord's server (NEWYEAR, 01/01/2027).
+    await page.goto(surfaceFullPath, {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
@@ -187,7 +189,7 @@ test('lawnmower: every top-level surface renders without literals or English ble
   ];
 
   for (const dialogPath of addDialogPaths) {
-    await page.goto(`http://192.168.0.96:1350${dialogPath}`, {
+    await page.goto(dialogPath, {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });

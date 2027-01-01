@@ -1272,11 +1272,14 @@ describe('W1a/b — closeBotDialogue: the dialogue\'s fate is decided on the ten
 });
 
 describe('W1c/d — a worker held while another goes on: never a payment under `refused`', () => {
-  // the quote was made, and the first worker computed its payment, the day before
+  // the quote was made, and the first worker computed its payment, the day before. Both days
+  // lie in the month the test asks for (CURRENT): the 15th and the 16th of it, at noon. From the
+  // real «now», on the 1st of a month «the day before» was last month, and PREVIEW rightly
+  // refused the month that had not begun yet (NEWYEAR, 01/01/2027).
   const DAY = 24 * 3_600_000;
   const yesterday = () =>
     jest.useFakeTimers({
-      now: Date.now() - DAY,
+      now: m0.clone().add(14, 'days').add(12, 'hours').valueOf(),
       doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance']
     });
   afterEach(() => jest.useRealTimers());
