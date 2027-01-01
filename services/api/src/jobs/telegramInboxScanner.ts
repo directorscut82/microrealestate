@@ -1722,6 +1722,7 @@ export async function scanTelegramInbox(
 
   let realms: TelegramRealmConfig[];
   try {
+    _step('the organisations');
     realms = await deps.findTelegramRealms();
   } catch (err: any) {
     logger.error(`telegram-inbox: realm lookup failed: ${err?.message || err}`);
@@ -1735,10 +1736,12 @@ export async function scanTelegramInbox(
     result.realms++;
     try {
       const bot = botIdOf(realm.botToken);
+      _step(`realm ${realm.realmId}: its offset`);
       const last = await deps.getOffset(realm.realmId, bot);
       const asked = performance.now();
       let updates: TgUpdate[];
       try {
+        _step(`realm ${realm.realmId}: getUpdates`);
         updates = await deps.getUpdates(realm.botToken, last + 1, pollSeconds, signal);
       } catch (err) {
         // a poll ended by the loop's stop is no failure of Telegram's
@@ -1775,10 +1778,12 @@ export async function scanTelegramInbox(
       let stored = last;
       for (const u of updates) {
         if (committed > stored) {
+          _step(`realm ${realm.realmId}: its offset`);
           await deps.setOffset(realm.realmId, committed, bot);
           stored = committed;
         }
         try {
+          _step(`realm ${realm.realmId}: update ${u.update_id}`);
           const handled = await _handleUpdate(realm, u, deps);
           if (handled === 'ingested') result.ingested++;
           else result.skipped++;
@@ -1854,6 +1859,7 @@ export async function scanTelegramInbox(
           break;
         }
       }
+      _step(`realm ${realm.realmId}: its offset`);
       if (committed > stored) {
         await deps.setOffset(realm.realmId, committed, bot);
       }
@@ -2114,6 +2120,9 @@ async function _handleUpdate(
   // producer; what matters here is that only ONE parse runs at a time (the OCR is the
   // documented OOM risk in this container) and that a full queue degrades visibly rather
   // than silently dropping or ballooning memory with held buffers.
+  // (BOTLIMIT) At the cap enqueueParse holds the pass until the queue drains: the watch says so,
+  // so a full queue is told apart from a database that does not answer.
+  if (passWatch && parseQueue.length >= QUEUE_CAP) _step(`${passWatch.step}, waiting for the bill-reading queue`);
   await enqueueParse({
     realm,
     file,
@@ -2728,6 +2737,33 @@ let loopAbort: AbortController | null = null; // the running loop's; aborted by 
 let loopErrors = 0; // consecutive passes with an error
 let voiceRecordsDue = true; // set by the minute timer, consumed by the next clean pass
 
+// (BOTLIMIT) What the running pass is doing, in memory, for the watch below. A read that waits
+// (a lock, a slow disk) has no time limit on purpose: a limit turns «slow» into «failed», and an
+// update that fails MAX_UPDATE_RETRIES times is set aside. So the wait is not cut but SAID, by a
+// timer that asks neither the database nor Telegram. At `error`: a pass held this long is an
+// error state (and the lab runs the api at LOGGER_LEVEL=error).
+const SLOW_PASS_MS = 120_000;
+const WATCH_EVERY_MS = 15_000;
+let passWatch: { since: number; step: string; warnedAt: number } | null = null;
+let watchTimer: NodeJS.Timeout | null = null;
+function _step(step: string): void {
+  if (passWatch) passWatch.step = step;
+}
+/** One look of the watch: a pass running for SLOW_PASS_MS is logged, and again every SLOW_PASS_MS. */
+function _watchPass(): void {
+  const now = performance.now();
+  if (!passWatch || now - passWatch.since < SLOW_PASS_MS) return;
+  if (passWatch.warnedAt && now - passWatch.warnedAt < SLOW_PASS_MS) return;
+  passWatch.warnedAt = now;
+  try {
+    logger.error(
+      `telegram-inbox: the pass has been running for ${Math.round((now - passWatch.since) / 1000)} s, at ${passWatch.step}`
+    );
+  } catch {
+    // a log line that throws must not escape a timer: that would end the process
+  }
+}
+
 export async function runInboxPollOnce(
   overrides: Partial<InboxScanDeps> = {},
   // The loop's signal, and whether this pass also sweeps the voice records (the loop: once
@@ -2739,6 +2775,7 @@ export async function runInboxPollOnce(
   // for one token (Telegram answers 409 and may drop one).
   if (pollRunning) return null;
   pollRunning = true;
+  passWatch = { since: performance.now(), step: 'its start', warnedAt: 0 };
   try {
     const r = await scanTelegramInbox(overrides, loop.signal);
     if (r.updates > 0 || r.errors > 0 || r.stalled) {
@@ -2747,6 +2784,7 @@ export async function runInboxPollOnce(
       );
     }
     // (EXEC-1b-B1b) the confirmed commands: after every scan, one that had errors too
+    _step('the confirmed commands');
     await _executionPass(overrides.now ? overrides.now() : new Date());
     // Persist timed-out voice dialogues as 'abandoned' samples — the give-up signal the
     // validation dataset needs. AFTER the scan and inside this guard: an answer written
@@ -2757,6 +2795,7 @@ export async function runInboxPollOnce(
       // The dialogues in memory after every pass (no read); the records (a realm lookup and
       // one read per organisation) only when due, not after every long poll.
       const records = loop.takeVoiceRecords ? loop.takeVoiceRecords() : true;
+      _step('the voice sweep');
       const realms = records ? await deps.findTelegramRealms().catch(() => []) : [];
       await _sweepAbandonedVoiceSessions(
         (overrides.now ? overrides.now() : new Date()).getTime(),
@@ -2772,6 +2811,15 @@ export async function runInboxPollOnce(
     return null;
   } finally {
     pollRunning = false;
+    const watched = passWatch;
+    passWatch = null;
+    if (watched?.warnedAt) {
+      try {
+        logger.error(`telegram-inbox: the pass ended after ${Math.round((performance.now() - watched.since) / 1000)} s`);
+      } catch {
+        // a log line that throws must not replace what the pass returns
+      }
+    }
   }
 }
 
@@ -3157,6 +3205,8 @@ export function startTelegramInboxCron(): void {
     voiceRecordsDue = true;
   }, POLL_MS);
   pollTimer.unref();
+  watchTimer = setInterval(_watchPass, WATCH_EVERY_MS);
+  watchTimer.unref();
   loopErrors = 0;
   voiceRecordsDue = true;
   // (EXEC-1b-B1b) what the previous process left of the confirmed commands, at the start
@@ -3192,6 +3242,10 @@ export function stopTelegramInboxCron(): void {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
+  }
+  if (watchTimer) {
+    clearInterval(watchTimer);
+    watchTimer = null;
   }
   if (loopTimer) {
     clearTimeout(loopTimer);
