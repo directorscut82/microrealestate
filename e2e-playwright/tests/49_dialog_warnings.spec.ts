@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -31,7 +31,7 @@ const REALM = process.env.LANDLORD_REALM || account.REALM || 'landlord';
 // 0 general-thousandths and that owns a <100%-owner unit — the conditions these
 // warnings need. Hardcoding a real address would put personal data in a public
 // repo (and the PII guard blocks it).
-async function pickBuilding(page): Promise<string> {
+async function pickBuilding(page: Page): Promise<string> {
   await page.goto(`${BASE}/landlord/el/${REALM}/buildings`, {
     waitUntil: 'domcontentloaded'
   });
@@ -39,18 +39,22 @@ async function pickBuilding(page): Promise<string> {
   const rows = page.locator('table tbody tr');
   const n = await rows.count();
   expect(n, 'the realm must have at least one building').toBeGreaterThan(0);
-  return String(await rows.first().innerText()).split('\n')[0].trim();
+  return String(await rows.first().innerText())
+    .split('\n')[0]
+    .trim();
 }
 
-async function signIn(page) {
-  await page.goto(`${BASE}/landlord/el/signin`, { waitUntil: 'domcontentloaded' });
+async function signIn(page: Page) {
+  await page.goto(`${BASE}/landlord/el/signin`, {
+    waitUntil: 'domcontentloaded'
+  });
   await page.getByLabel(/Email/i).fill(EMAIL);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /Σύνδεση/ }).click();
   await page.waitForURL(/\/landlord\/el\/(?!signin)/, { timeout: 45000 });
 }
 
-async function openBuilding(page) {
+async function openBuilding(page: Page) {
   const name = await pickBuilding(page);
   await page.getByText(name, { exact: false }).first().click();
   await page.waitForLoadState('networkidle');
@@ -109,16 +113,16 @@ test('W1 zero-thousandths allocation warning renders in the expense dialog', asy
   await page.screenshot({ path: '/tmp/w1-thousandths.png', fullPage: false });
 });
 
-test('W2 repair on vacant units warns, with NO euro figure', async ({ page }) => {
+test('W2 repair on vacant units warns, with NO euro figure', async ({
+  page
+}) => {
   await signIn(page);
   await openBuilding(page);
   await page.getByRole('tab', { name: 'Έξοδα' }).click();
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(1200);
 
-  const addRepair = page
-    .getByRole('button', { name: /επισκευ/i })
-    .first();
+  const addRepair = page.getByRole('button', { name: /επισκευ/i }).first();
   await expect(addRepair).toBeVisible({ timeout: 20000 });
   await addRepair.click();
 
@@ -143,15 +147,16 @@ test('W2 repair on vacant units warns, with NO euro figure', async ({ page }) =>
   const boxes = dialog.locator('input[type="checkbox"], [role="checkbox"]');
   const n = await boxes.count();
   for (let i = 0; i < Math.min(3, n); i++) {
-    await boxes.nth(i).click({ force: true }).catch(() => {});
+    await boxes
+      .nth(i)
+      .click({ force: true })
+      .catch(() => {});
   }
 
-  await expect(
-    dialog.getByText(/είναι κεν(ές|ή) αυτόν τον μήνα/)
-  ).toBeVisible({ timeout: 10000 });
-  await expect(
-    dialog.getByText(/ΔΕΝ θα χρεωθεί σε κανέναν/)
-  ).toBeVisible();
+  await expect(dialog.getByText(/είναι κεν(ές|ή) αυτόν τον μήνα/)).toBeVisible({
+    timeout: 10000
+  });
+  await expect(dialog.getByText(/ΔΕΝ θα χρεωθεί σε κανέναν/)).toBeVisible();
 
   // The euro figure was REMOVED (it over-stated 10x). Assert its absence.
   await expect(dialog.getByText(/Ακάλυπτο ποσό/)).toHaveCount(0);
@@ -168,7 +173,10 @@ test('W3 the two money-losing allocation methods are gone from the repair dialog
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(1200);
 
-  await page.getByRole('button', { name: /επισκευ/i }).first().click();
+  await page
+    .getByRole('button', { name: /επισκευ/i })
+    .first()
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
@@ -184,15 +192,21 @@ test('W3 the two money-losing allocation methods are gone from the repair dialog
     page.getByRole('option', { name: /Προσαρμοσμένη αναλογία|Custom Ratio/ })
   ).toHaveCount(0);
   await expect(
-    page.getByRole('option', { name: /Προσαρμοσμένο ποσοστό|Custom Percentage/ })
+    page.getByRole('option', {
+      name: /Προσαρμοσμένο ποσοστό|Custom Percentage/
+    })
   ).toHaveCount(0);
   // The five working ones remain.
-  await expect(page.getByRole('option', { name: /Γενικά Χιλιοστά/ })).toBeVisible();
+  await expect(
+    page.getByRole('option', { name: /Γενικά Χιλιοστά/ })
+  ).toBeVisible();
 
   await page.screenshot({ path: '/tmp/w3-alloc-options.png' });
 });
 
-test('W4 owners-under-100 warning renders on the unit dialog', async ({ page }) => {
+test('W4 owners-under-100 warning renders on the unit dialog', async ({
+  page
+}) => {
   await signIn(page);
   await openBuilding(page);
   await page.getByRole('tab', { name: 'Μονάδες' }).click();
@@ -241,7 +255,9 @@ test('W5 the payment dialog surfaces an overpay as next-month credit', async ({
   // trigger `aria-label={t('Record payment')}` = «Καταχώρηση πληρωμής». Using the
   // accessible name is stable in a way DOM-shape guesses are not — «Καταβολή» is
   // only a column label and clicking it opens nothing (probed live).
-  const payBtn = page.getByRole('button', { name: 'Καταχώρηση πληρωμής' }).last();
+  const payBtn = page
+    .getByRole('button', { name: 'Καταχώρηση πληρωμής' })
+    .last();
   await expect(payBtn).toBeVisible({ timeout: 25000 });
   await payBtn.click();
 
@@ -258,7 +274,7 @@ test('W5 the payment dialog surfaces an overpay as next-month credit', async ({
   // where the credit line was structurally unreachable before this fix, because
   // autoSpreadAllocation caps every line at its owed so allocSum can never
   // exceed owedTotal.
-  const amount = dialog.locator('input[type="number"]').first();
+  const amount = dialog.locator('input[name="payments.0.amount"]');
   await expect(amount).toBeVisible({ timeout: 10000 });
   await amount.fill('99999');
   await page.waitForTimeout(1500);

@@ -143,6 +143,25 @@ export const formatMoneyBox = (locale, value) => {
     ? String(value).replace('.', ',')
     : String(value);
 };
+// A payment's amount box (the rent payment window): the text as readMoneyBox reads it, with
+// a minus before the figures kept as a minus, so that «-5» is refused by the form's minimum
+// as it was when the box was a number box; a number passes as it is; emptied: undefined.
+// NaN: a text that is not an amount («1.2.3,45», «1e3», «-» alone). A figure below one cent
+// («0,001») is kept, so that the form's minimum says why, as it did.
+export const readAmountBox = (v) => {
+  if (typeof v !== 'string') return v ?? undefined;
+  const text = v.trim();
+  if (text === '') return undefined;
+  const minus = /^[-\u2010-\u2014\u2212]\s*/.exec(text);
+  const figures = minus ? text.slice(minus[0].length) : text;
+  let n = readMoneyBox(figures);
+  if (n === null) return NaN;
+  if (Number.isNaN(n)) {
+    const below = parseGreekMoney(figures);
+    if (below > 0 && below < 0.01) n = below;
+  }
+  return minus && !Number.isNaN(n) ? -n : n;
+};
 // The minus sign printed before a magnitude: none when the amount shows as
 // 0,00 — «−0,00 €» is a negative zero.
 export const minusUnlessZero = (value) =>

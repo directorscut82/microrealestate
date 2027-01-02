@@ -32,6 +32,7 @@ import ConfirmDialog from '../ConfirmDialog';
 import { cn } from '../../utils';
 import moment from 'moment';
 import { payRent, QueryKeys } from '../../utils/restcalls';
+import { readAmountBox } from '../../utils/numberformat';
 import {
   buildingLineKey,
   buildingLineOf,
@@ -55,13 +56,22 @@ import useTranslation from 'next-translate/useTranslation';
 const _AMOUNT_MAX = 10000000;
 const _AMOUNT_MIN = 0.01;
 const _NOTE_MAX = 1000;
+// What a draft's amount box holds now, as a number for the preview (0 while it is no amount).
+const _typedAmount = (v) => {
+  const n = readAmountBox(v);
+  return Number.isFinite(n) ? n : 0;
+};
 
 export const paymentSchema = z
   .object({
     amount: z.preprocess(
-      (v) => (v === '' || v == null ? undefined : v),
-      z.coerce
-        .number()
+      // A text box read as the app's other amount boxes read what the landlord types
+      // (readAmountBox: «1.200» is 1200); in a number box the browser read the thousands
+      // dot as a decimal point («1.200» was recorded as 1,20). A text that is not an
+      // amount: «Invalid format».
+      readAmountBox,
+      z
+        .number({ invalid_type_error: 'Invalid format' })
         .min(0, 'The amount must be at least {{min}}.')
         .max(_AMOUNT_MAX, 'The amount cannot exceed {{max}}.')
         .optional()
@@ -1180,7 +1190,7 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                   )}
                   <div className="space-y-1">
                     <Label htmlFor={`payments.${index}.amount`}>{t('Amount')}</Label>
-                    <Input id={`payments.${index}.amount`} type="number" {...register(`payments.${index}.amount`)} />
+                    <Input id={`payments.${index}.amount`} type="text" inputMode="decimal" {...register(`payments.${index}.amount`)} />
                     {errors.payments?.[index]?.amount?.message && (
                       <p className="text-sm text-destructive">
                         {t(errors.payments[index].amount.message, _refusalParams)}
@@ -1191,11 +1201,12 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                 {/* Wave-25: per-payment allocation block. Hidden when no */}
                 {/* amount is entered yet (UX: don't clutter the form before */}
                 {/* the user has typed an amount). */}
-                {Number(payments?.[index]?.amount) > 0 && (
+                {/* read as the submit reads it: the preview shows the amount that is sent */}
+                {_typedAmount(payments?.[index]?.amount) > 0 && (
                   <AllocationBlock
                     index={index}
                     fieldKey={field.id}
-                    amount={Number(payments?.[index]?.amount) || 0}
+                    amount={_typedAmount(payments?.[index]?.amount)}
                     owedLines={owedLines}
                     state={allocState[field.id] || {}}
                     onModeChange={(mode) => _setAllocMode(field.id, mode)}
