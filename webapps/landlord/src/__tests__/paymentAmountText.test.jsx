@@ -477,3 +477,32 @@ describe('the reader of the box (readAmountBox) and the schema', () => {
     expect(n).toBe(3200006);
   });
 });
+
+// MONEY-SPACE (order of 02/01/2027): a space was thrown away before the reader read («12 34» was
+// recorded as a payment of 1234, a pasted «1.20 0,55» as 1.200,55) and the decimals were counted
+// on the number («1.200,550» was 1.200,55). Refused now as «1.2.3,45» is.
+describe('MONEY-SPACE — the window: a space that does not group thousands, or a third decimal digit, is refused', () => {
+  it.each([['12 34'], ['1.20 0,55'], ['1 2'], ['1234,560'], ['1.200,550'], ['0,100']])(
+    'MONEY-SPACE payment «%s»: «Μη έγκυρη μορφή», nothing sent, the text kept',
+    async (text) => {
+      await mount();
+      await addDraft(text);
+      await save();
+      expect(mockPayRent).not.toHaveBeenCalled();
+      expect(under()).toBe(INVALID);
+      expect(box().value).toBe(text);
+      // no preview of an amount while the box holds none
+      expect(preview()).toBeFalsy();
+    }
+  );
+  it.each([
+    ['1 200', 1200],
+    ['1 200,50', 1200.5],
+    ['1\u202f200', 1200]
+  ])('MONEY-SPACE payment «%s» is sent as %p', async (text, amount) => {
+    await mount();
+    await addDraft(text);
+    await save();
+    expect(sent()).toEqual([[amount]]);
+  });
+});

@@ -753,3 +753,29 @@ describe('must-hold 1: plain digits and one decimal separator, as today', () => 
     expect(n).toBeGreaterThan(600);
   }, 120_000);
 });
+
+// MONEY-SPACE (order of 02/01/2027): a space was thrown away before the reader read («12 34» was
+// saved as 1234) and the decimals were counted on the number («1234,560» was 1234,56). Refused
+// now as «1.2.3,45» is; «1 200» is 1200 as before.
+describe.each(Object.keys(BOXES))('MONEY-SPACE — the %s box', (name) => {
+  it.each(['12 34', '1.20 0,55', '1234,560', '1.200,550'])(
+    `MONEY-SPACE lease ${name}: «%s» is refused with «${INVALID}» under it, nothing sent`,
+    async (text) => {
+      await mount(TENANT_FOR[name]());
+      await typeInto(BOXES[name](), text);
+      await save();
+      expect(sent()).toEqual([]);
+      expect(refusalUnder(BOXES[name]())).toBe(INVALID);
+      expect(BOXES[name]().value).toBe(text);
+      // a refused text is no rent of 0: not the sentence of a lease that bills nothing
+      if (name === 'rent') expect(rentZeroShown()).toBe(false);
+    }
+  );
+  it(`MONEY-SPACE lease ${name}: «1 200» is sent as 1200`, async () => {
+    await mount(TENANT_FOR[name]());
+    await typeInto(BOXES[name](), '1 200');
+    await save();
+    expect(sent()).toHaveLength(1);
+    expect(FIGURE_OF[name](lastSent())).toBe(1200);
+  });
+});

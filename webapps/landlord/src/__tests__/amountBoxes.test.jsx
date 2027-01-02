@@ -952,3 +952,74 @@ describe('MONEY-GROUP — the month box: a broken grouping is refused as «-50»
     expect(amounts(sentMonth()).tenants).toEqual([[W, 1234.56]]);
   });
 });
+
+// MONEY-SPACE (order of 02/01/2027): a space was thrown away before the reader read («12 34» sent
+// 1234, a pasted «1.20 0,55» 1.200,55) and a box counted the decimals of the number («1234,560»
+// sent 1234,56). Each box refuses them now as it refuses «1.2.3,45»; «1 200» is 1200.
+const SPACE_SLIPS = ['12 34', '1.20 0,55', '1 2', '1234,560', '1.200,550'];
+
+describe('MONEY-SPACE — the form: a space that does not group, or a third decimal digit, is refused', () => {
+  it.each(SPACE_SLIPS)('MONEY-SPACE form «Ποσό» «%s»: nothing sent, «Μη έγκυρη μορφή», the box keeps it', async (text) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(errors()).toEqual([REFUSED.unreadable]);
+    expect(box('#amount').getAttribute('aria-invalid')).toBe('true');
+    expect(box('#amount').value).toBe(text);
+  });
+  it.each([
+    ['1 200', 1200],
+    ['1 200,50', 1200.5],
+    ['1234,56', 1234.56]
+  ])('MONEY-SPACE form «Ποσό» «%s» is read as before → %p', async (text, n) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(sentAdd().amount).toBe(n);
+  });
+  it.each(['12 34', '1234,560'])(
+    'MONEY-SPACE form switch: a stored 4.321,87, «%s» typed, «Κυμαινόμενο ποσό» on and off: the text back, refused, nothing sent',
+    async (text) => {
+      await openForm(stored({ amount: 4321.87, isVariable: false }));
+      await type(box('#amount'), text);
+      await click(box('#isVariable'));
+      await click(box('#isVariable'));
+      expect(box('#amount').value).toBe(text);
+      await press(EL.Update);
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(errors()).toEqual([REFUSED.unreadable]);
+    }
+  );
+  it('MONEY-SPACE form «Μηνιαίο ποσό ιδιοκτήτη» «12 34»: nothing sent, the sentence of «-50»', async () => {
+    await addWith('100');
+    await click(box('#trackOwnerExpense'));
+    await type(box('#ownerAmount'), '12 34');
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(errors()).toEqual([REFUSED.owner]);
+  });
+});
+
+describe('MONEY-SPACE — the month box: a space that does not group, or a third decimal digit, is refused', () => {
+  const REFUSAL = EL['Please enter a valid amount for {{name}}'].replace('{{name}}', 'NB-Νερό');
+  it.each(SPACE_SLIPS)('MONEY-SPACE month box «%s»: marked, said why, out of the total, the month NOT saved', async (text) => {
+    await openPanel();
+    await type(panelBox('tenant', W), text);
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('true');
+    expect(refusalOf('tenant', W)).toBe(REFUSAL);
+    expect(headerTotal()).toBe('50.5');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(panelBox('tenant', W).value).toBe(text);
+  });
+  it('MONEY-SPACE month box «12 34», saved, then «1 200»: 1200 saved, once', async () => {
+    await openPanel();
+    await type(panelBox('tenant', W), '12 34');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+    await type(panelBox('tenant', W), '1 200');
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('false');
+    await saveMonth();
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(amounts(sentMonth()).tenants).toEqual([[W, 1200]]);
+  });
+});

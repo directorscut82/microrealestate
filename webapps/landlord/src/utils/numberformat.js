@@ -40,7 +40,9 @@ const currencyTokens = () => {
       for (const currency of codes) {
         Intl.NumberFormat(locale, { style: 'currency', currency })
           .formatToParts(1234.56)
-          .forEach(({ type, value }) => type === 'currency' && tokens.add(value));
+          .forEach(
+            ({ type, value }) => type === 'currency' && tokens.add(value)
+          );
       }
     }
     printedTokens = [...tokens];
@@ -69,6 +71,21 @@ const figuresOf = (text) => {
   const code = CODE_FIRST.exec(body) || CODE_LAST.exec(body);
   return code ? code[1] : null;
 };
+// A whole part grouped by spaces (an ordinary, a no-break, a narrow no-break or a thin one): a
+// first group not beginning with 0, then groups of three; after it a comma and its decimals (as
+// French money is printed, three for a currency that has them) or a dot and one or two, never
+// a dot and three («1 200.000»: a second grouping, not a decimal mark).
+const SPACE_GROUPED =
+  /^[1-9]\d{0,2}([ \u00a0\u202f\u2009]\d{3})+(,\d+|\.\d{1,2})?$/;
+// The decimals as typed, which the number does not keep: «1.200,550» has three. None after
+// dots that group thousands («1.234»).
+const typedDecimals = (text) => {
+  const s = (figuresOf(String(text)) || '').replace(/\s/g, '');
+  const mark = Math.max(s.lastIndexOf(','), s.lastIndexOf('.'));
+  if (mark < 0 || (s.indexOf(',') < 0 && /^[1-9]\d{0,2}(\.\d{3})+$/.test(s)))
+    return 0;
+  return s.length - 1 - mark;
+};
 // Parse a human-typed money string into a number, handling BOTH the Greek
 // grouped format ("1.234,56") and the English one ("1,234.56"): whichever
 // separator is rightmost is the decimal separator, the other is a thousands
@@ -90,7 +107,11 @@ export const parseGreekMoney = (raw) => {
   // never stripped out and read («1o0» was 10, «12abc34» 1234; order MONEY-TEXT).
   const figures = figuresOf(text);
   if (figures === null) return NaN;
-  let s = figures.replace(/[^\d.,]/g, '');
+  // A space inside the figures groups the thousands of the whole part, alone, or it is not an
+  // amount: «12 34» was read as 1234 and «1.20 0,55» as 1200,55 (order MONEY-SPACE).
+  const inner = figures.trim();
+  if (/\s/.test(inner) && !SPACE_GROUPED.test(inner)) return NaN;
+  let s = inner.replace(/\s/g, '');
   if (!s) return NaN;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
@@ -130,6 +151,9 @@ export const parseGreekMoney = (raw) => {
 export const readMoneyBox = (text) => {
   if (String(text == null ? '' : text).trim() === '') return null;
   const n = parseGreekMoney(text);
+  // Money has cents as TYPED too: «1.200,550» or «0,100» is no amount, though its number
+  // has two decimals (order MONEY-SPACE).
+  if (typedDecimals(text) > 2) return NaN;
   // The shortest decimal writing of the number: «50.55», never «50.549999…»; an amount
   // below a cent is written «1e-7».
   return /^\d+(\.\d{1,2})?$/.test(String(n)) ? n : NaN;

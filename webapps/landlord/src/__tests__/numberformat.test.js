@@ -308,6 +308,9 @@ const SPACES = [
   '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u2028',
   '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'
 ];
+// MONEY-SPACE: the four of them that group thousands inside the figures (ordinary, no-break,
+// narrow no-break, thin); any other is white space only around them.
+const GROUPING_SPACES = [' ', '\u00a0', '\u202f', '\u2009'];
 
 describe('R5 — a text with anything but digits, dots, commas, spaces and one currency token at an end is not a number', () => {
   it.each([
@@ -420,10 +423,10 @@ describe('R5 — a text with anything but digits, dots, commas, spaces and one c
   });
 
   it.each(SPACES.map((s) => [s.codePointAt(0).toString(16)]))(
-    'a space U+%s between the figures is read as before',
+    'a space U+%s between the figures is read as before when it is one of the four that group thousands (MONEY-SPACE: any other, NaN); around them, as before',
     (hex) => {
       const s = String.fromCodePoint(parseInt(hex, 16));
-      expect(read(`1${s}234,50`)).toBe(1234.5);
+      expect(read(`1${s}234,50`)).toBe(GROUPING_SPACES.includes(s) ? 1234.5 : NAN);
       expect(read(`${s}50${s}€${s}`)).toBe(50);
     }
   );
@@ -622,6 +625,37 @@ const groupingBroken = (figures) => {
   return !grouped;
 };
 
+// MONEY-SPACE, said character by character: with the outer white space off, white space inside
+// the figures must be one of the four grouping spaces, each between groups of the whole part (a
+// first one of one to three digits not beginning with 0, then exactly three), with no dot or
+// comma among them; after the last group nothing, a comma and one or more digits, or a dot and
+// one or two. Anything else with white space inside: true; none inside: false.
+const spacingBroken = (figures) => {
+  const chars = [...String(figures).trim()];
+  if (!chars.some((c) => SPACES.includes(c))) return false;
+  const isDigit = (c) => c >= '0' && c <= '9';
+  const at = chars.findIndex((c) => c === '.' || c === ',');
+  const whole = at < 0 ? chars : chars.slice(0, at);
+  const tail = at < 0 ? [] : chars.slice(at);
+  const groups = [''];
+  for (const c of whole) {
+    if (GROUPING_SPACES.includes(c)) groups.push('');
+    else if (isDigit(c)) groups[groups.length - 1] += c;
+    else return true;
+  }
+  const [first, ...rest] = groups;
+  if (
+    !rest.length ||
+    !(first.length >= 1 && first.length <= 3 && first[0] !== '0') ||
+    !rest.every((g) => g.length === 3)
+  )
+    return true;
+  if (!tail.length) return false;
+  const decimals = tail.slice(1);
+  if (!decimals.length || !decimals.every(isDigit)) return true;
+  return tail[0] === '.' && decimals.length > 2;
+};
+
 describe('R5 — nothing else reads differently: the function of `nas` against this one', () => {
   let seed = 20261230;
   const rnd = () => {
@@ -671,7 +705,7 @@ describe('R5 — nothing else reads differently: the function of `nas` against t
     return s;
   };
 
-  it('20.000 texts: around the figures only one currency token at an end, read as `nas` read the figures (a broken grouping, MONEY-GROUP: NaN); any other text NaN', () => {
+  it('20.000 texts: around the figures only one currency token at an end, read as `nas` read the figures (a broken grouping, MONEY-GROUP, or a space that does not group thousands, MONEY-SPACE: NaN); any other text NaN', () => {
     const wrong = [];
     let allowed = 0;
     let withToken = 0;
@@ -684,7 +718,14 @@ describe('R5 — nothing else reads differently: the function of `nas` against t
       if (figures !== null) {
         allowed++;
         if (figures !== text) withToken++;
-        if (!Object.is(now, groupingBroken(figures) ? NaN : nasParseGreekMoney(figures)))
+        if (
+          !Object.is(
+            now,
+            groupingBroken(figures) || spacingBroken(figures)
+              ? NaN
+              : nasParseGreekMoney(figures)
+          )
+        )
           wrong.push(JSON.stringify(text));
       } else {
         other++;
@@ -1007,5 +1048,271 @@ describe('readAmountBoxOrZero — an amount box whose emptied box is 0 (the leas
     [undefined, undefined]
   ])('%p is read as %p', (v, n) => {
     expect(readAmountBoxOrZero(v)).toBe(n);
+  });
+});
+
+// ── MONEY-SPACE (order of 02/01/2027) ────────────────────────────────────────────────────
+// The reader threw every space away before it read («12 34» was 1234, a pasted «1.20 0,55»
+// 1.200,55), and an amount box counted the decimals of the number, not of the text («1.200,550»
+// was 1.200,55). A space inside the figures groups the thousands of the whole part, alone, or
+// the text is not an amount; an amount box takes at most two decimal digits AS TYPED. The
+// reference is the function of `nas` (858918f7), frozen in fixtures/. Invented amounts only.
+const nas858 = require('./fixtures/numberformat.858918f7');
+const { readAmountBox } = require('../utils/numberformat');
+const NARROW = '\u202f';
+const THIN = '\u2009';
+const NBSP = '\u00a0';
+
+describe('MONEY-SPACE R1 — a space inside the figures groups thousands, or it is not an amount', () => {
+  it.each([
+    ['1 200', 1200],
+    ['1 200,50', 1200.5],
+    ['1 200,5', 1200.5],
+    ['12 345 678', 12345678],
+    ['123 456', 123456],
+    ['1 234.56', 1234.56],
+    ['€ 1 200', 1200],
+    ['1 200 €', 1200],
+    ['  1 200  ', 1200],
+    [`1${NBSP}200`, 1200],
+    [`1 234${NBSP}567,89`, 1234567.89]
+  ])('MONEY-SPACE R1 a space that groups thousands: «%s» → %p, as today', (text, n) => {
+    expect(nas858.parseGreekMoney(text)).toBe(n);
+    expect(read(text)).toBe(n);
+    expect(readMoneyBox(text)).toBe(n);
+  });
+  it.each([
+    ['12 34', 1234],
+    ['1 2', 12],
+    ['1 200 50', 120050],
+    ['12 3', 123],
+    ['1 2345', 12345],
+    ['1234 567', 1234567],
+    ['0 500', 500],
+    ['1  200', 1200],
+    ['1 200,', 1200],
+    ['1\t200', 1200],
+    ['1\u2007200', 1200],
+    ['12 34 €', 1234]
+  ])('MONEY-SPACE R1 a space that does not group thousands: «%s» → NaN (today %p)', (text, before) => {
+    expect(nas858.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+    expect(readMoneyBox(text)).toBeNaN();
+  });
+  it.each([
+    ['1.20 0,55', 1200.55],
+    ['1 ,5', 1.5],
+    ['1, 5', 1.5],
+    ['1,5 0', 1.5],
+    ['1 200.000', 1200],
+    ['1.234 567', 1.234567],
+    ['1.2 34,8', 1234.8],
+    ['1. 200', 1200]
+  ])('MONEY-SPACE R1 a space beside a dot or a comma: «%s» → NaN (today %p)', (text, before) => {
+    expect(nas858.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    ['12 34 56', 123456],
+    ['1 23 456', 123456],
+    ['1 234 56,78', 123456.78]
+  ])('MONEY-SPACE R1 groups of two by spaces: «%s» → NaN (today %p)', (text, before) => {
+    expect(nas858.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    [`1${NARROW}200`, 1200],
+    [`1${NARROW}234,56`, 1234.56],
+    [`12${NARROW}345${NARROW}678,90`, 12345678.9],
+    [`1${THIN}200`, 1200],
+    [`1${THIN}234,56`, 1234.56]
+  ])('MONEY-SPACE R1 the narrow and the thin space group thousands too: «%s» → %p', (text, n) => {
+    expect(read(text)).toBe(n);
+    expect(readMoneyBox(text)).toBe(n);
+  });
+  it.each([0.5, 12, 1234.56, 1234567.89, 1000, 999999.99])(
+    'MONEY-SPACE R1 French money as the app prints it is read: formatNumber(fr-FR, EUR, %p)',
+    (n) => {
+      const text = formatNumber('fr-FR', 'EUR', n);
+      expect(read(text)).toBe(n);
+      expect(readMoneyBox(text)).toBe(n);
+    }
+  );
+});
+
+describe('MONEY-SPACE R2 — an amount box takes at most two decimal digits as typed', () => {
+  it.each([
+    ['1234,560', 1234.56],
+    ['1.200,550', 1200.55],
+    ['1200.550', 1200.55],
+    ['0,100', 0.1],
+    ['0.500', 0.5],
+    ['1 234,560', 1234.56],
+    ['1,234.560', 1234.56],
+    ['12,3400', 12.34],
+    ['1234,560 €', 1234.56]
+  ])('MONEY-SPACE R2 a third decimal digit as typed: readMoneyBox «%s» → NaN (today %p)', (text, before) => {
+    expect(nas858.readMoneyBox(text)).toBe(before);
+    expect(readMoneyBox(text)).toBeNaN();
+    expect(readAmountBox(text)).toBeNaN();
+  });
+  it.each([
+    ['1234,5', 1234.5],
+    ['1234,50', 1234.5],
+    ['1.234,5', 1234.5],
+    ['1.234,05', 1234.05],
+    ['0,05', 0.05],
+    ['1.234', 1234],
+    ['12.345.678', 12345678],
+    ['50', 50],
+    ['1 200,50', 1200.5]
+  ])('MONEY-SPACE R2 one or two decimals, or none: readMoneyBox «%s» → %p, as today', (text, n) => {
+    expect(nas858.readMoneyBox(text)).toBe(n);
+    expect(readMoneyBox(text)).toBe(n);
+  });
+  it('MONEY-SPACE R2 a NUMBER handed on is untouched, and below a cent is kept for the minimum to say why (readAmountBox)', () => {
+    expect(readAmountBox(1234.567)).toBe(1234.567);
+    expect(readAmountBox(1.23456)).toBe(1.23456);
+    expect(readAmountBox('0,001')).toBe(0.001);
+    expect(readAmountBoxOrZero('')).toBe(0);
+  });
+  it('MONEY-SPACE R2 the shared reader itself keeps a third decimal (three-decimal currencies, as today)', () => {
+    expect(parseGreekMoney('1234,560')).toBe(1234.56);
+    expect(parseGreekMoney('1.234,567')).toBe(1234.567);
+  });
+});
+
+describe('MONEY-SPACE — must-hold 1: never another number, spaces of four kinds in every position', () => {
+  // every text of up to 7 characters over «0123.,» and a space; a text with spaces once for each of
+  // the four grouping spaces (all its spaces that one), and each again with « €» after it
+  const KINDS = [' ', NBSP, NARROW, THIN];
+  const ALPHABET = '0123.,_';
+  it('MONEY-SPACE the space: today’s number or NaN, NaN only for a space that does not group or a third decimal as typed', () => {
+    const wrong = [];
+    const c = { texts: 0, same: 0, refused: 0, boxSame: 0, boxRefused: 0 };
+    const visit = (t) => {
+      const variants = t.includes('_') ? KINDS.map((k) => t.split('_').join(k)) : [t];
+      for (const v of variants) {
+        for (const text of [v, `${v} €`]) {
+          c.texts++;
+          const before = nas858.parseGreekMoney(text);
+          const now = parseGreekMoney(text);
+          const expected = spacingBroken(v) ? NaN : before;
+          if (!Object.is(now, expected)) wrong.push(`parse ${JSON.stringify(text)}: ${now} (today ${before})`);
+          else if (Object.is(now, before)) c.same++;
+          else c.refused++;
+          const boxBefore = nas858.readMoneyBox(text);
+          const boxNow = readMoneyBox(text);
+          if (!Object.is(boxNow, boxBefore)) {
+            if (!Number.isNaN(boxNow)) wrong.push(`box ${JSON.stringify(text)}: ${boxNow} (today ${boxBefore})`);
+            else c.boxRefused++;
+          } else c.boxSame++;
+        }
+      }
+    };
+    const walk = (p) => {
+      visit(p);
+      if (p.length < 7) for (const ch of ALPHABET) walk(p + ch);
+    };
+    walk('');
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(c.texts).toBe(5670862);
+    expect(c.refused).toBe(1534464);
+    expect(c.boxRefused).toBe(1237568);
+  }, 180000);
+});
+
+describe('MONEY-SPACE — must-hold 2: everything the app writes is read as today', () => {
+  let seed = 20270103;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const LOCALES = ['el', 'en', 'fr-FR', 'de-DE', 'es-CO', 'pt-BR'];
+  it('MONEY-SPACE formatMoneyBox: every cent from 0 to 10.000,00 and a sample above, six locales', () => {
+    const wrong = [];
+    const stored = [];
+    for (let cents = 0; cents <= 1000000; cents++) stored.push(cents / 100);
+    for (let i = 0; i < 20000; i++) stored.push(Math.floor(rnd() * 1000000001) / 100);
+    for (const n of stored) {
+      for (const locale of ['el', 'en']) {
+        // formatMoneyBox writes el one way and every other locale the other
+        const text = formatMoneyBox(locale, n);
+        if (readMoneyBox(text) !== n || readAmountBox(text) !== n) wrong.push(text);
+      }
+    }
+    expect(LOCALES.map((l) => formatMoneyBox(l, 1234.5))).toEqual([
+      '1234,5', '1234.5', '1234.5', '1234.5', '1234.5', '1234.5'
+    ]);
+    expect(wrong.slice(0, 10)).toEqual([]);
+  }, 120000);
+  it('MONEY-SPACE formatNumber with the currency, six locales, thousands and cents: the same number as today', () => {
+    const wrong = [];
+    const values = [0.01, 0.5, 12, 999.99, 1000, 1234.56, 12345.6, 999999.99, 1234567.89, 10000000];
+    for (let i = 0; i < 200; i++) values.push(Math.floor(rnd() * 1000000001) / 100);
+    let read2 = 0;
+    for (const locale of LOCALES) {
+      for (const currency of CURRENCIES) {
+        for (const n of values) {
+          const text = formatNumber(locale, currency, n);
+          read2++;
+          if (!Object.is(parseGreekMoney(text), nas858.parseGreekMoney(text))) wrong.push(`${locale} ${currency} «${text}»`);
+          if (currency === 'EUR' && (parseGreekMoney(text) !== n || readMoneyBox(text) !== n)) wrong.push(`${locale} «${text}»`);
+        }
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(read2).toBeGreaterThan(200000);
+  }, 120000);
+  it('MONEY-SPACE the texts the app puts into a box from a read bill or receipt: as today', () => {
+    // formatSeedAmount (a bill card's read «Ποσό»), amountShown (a receipt's read amount), also for a
+    // read with three decimals
+    const wrong = [];
+    for (const n of [0.005, 12.345, 110, 1234.567, 1234.56, 99999.999, 1000000]) {
+      for (const text of [formatSeedAmount(n), amountShown(n)]) {
+        if (!Object.is(parseGreekMoney(text), nas858.parseGreekMoney(text))) wrong.push(text);
+        if (!Object.is(amountSent(text), nas858.parseGreekMoney(text))) wrong.push(`sent ${text}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('MONEY-SPACE — must-hold 3: well-formed typed amounts read as today', () => {
+  let seed = 20270104;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const group = (int, sep) => String(int).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+  const dressed = (t) => [t, ` ${t} `, `${t} €`, `€ ${t}`, `${t}${NBSP}€`, `€${t}`];
+  it('MONEY-SPACE digits, one decimal mark with one or two decimals, dot, comma or space grouping, outer spaces, a token: as today', () => {
+    const wrong = [];
+    let count = 0;
+    const ints = [0, 1, 9, 10, 99, 100, 999, 1000, 1234, 9999, 10000, 123456, 1000000, 12345678];
+    for (let i = 0; i < 300; i++) ints.push(Math.floor(rnd() * 100000000));
+    for (const int of ints) {
+      const forms = [[String(int), int]];
+      if (int >= 1000) {
+        forms.push([group(int, '.'), int]);
+        for (const s of [' ', NBSP, NARROW, THIN]) forms.push([group(int, s), int]);
+      }
+      for (const d of ['0', '5', '9', '00', '05', '50', '99']) {
+        const n = Number(`${int}.${d}`);
+        forms.push([`${int},${d}`, n], [`${int}.${d}`, n]);
+        if (int >= 1000) {
+          forms.push([`${group(int, '.')},${d}`, n], [`${group(int, ',')}.${d}`, n]);
+          for (const s of [' ', NBSP, NARROW, THIN]) forms.push([`${group(int, s)},${d}`, n]);
+        }
+      }
+      for (const [bare, n] of forms) {
+        for (const text of dressed(bare)) {
+          count++;
+          if (readMoneyBox(text) !== n || nas858.readMoneyBox(text) !== n) wrong.push(`${JSON.stringify(text)} → ${readMoneyBox(text)}`);
+        }
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(count).toBeGreaterThan(100000);
   });
 });

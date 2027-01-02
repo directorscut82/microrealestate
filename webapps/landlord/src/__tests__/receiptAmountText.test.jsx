@@ -272,3 +272,24 @@ describe('MONEY-GROUP — a receipt’s «Ποσό» with a broken grouping is r
     expect(state.recorded).toBe(1);
   });
 });
+
+// MONEY-SPACE (order of 02/01/2027): a receipt's «Ποσό» with a space that does not group thousands
+// was sent with the space thrown away («12 34» → 1234). No amount is sent now, as for «-5».
+describe('MONEY-SPACE — a receipt’s «Ποσό» with a space that does not group is refused as «-5» is', () => {
+  it.each(['12 34', '8 4,50', '1.20 0,55', '84 ,50'])('MONEY-SPACE receipt «%s»: the same as «-5»', async (typed) => {
+    expect(await recordWith(typed)).toEqual({
+      sent: [[undefined]],
+      errors: [NO_AMOUNT],
+      recorded: 0,
+      open: true
+    });
+  });
+  it.each([
+    ['1 234,50', 1234.5],
+    ['84,50', 84.5]
+  ])('MONEY-SPACE receipt «%s» is read as before → %p, recorded', async (typed, n) => {
+    const state = await recordWith(typed);
+    expect(state.sent).toEqual([[n]]);
+    expect(state.recorded).toBe(1);
+  });
+});

@@ -179,3 +179,17 @@ describe('MONEY-GROUP — «Ποσό» with a broken grouping: unreadable, as «
     }
   );
 });
+
+// MONEY-SPACE (order of 02/01/2027): «12 34» on the accepted card was read as 1234 (the space thrown
+// away). It is no amount now, as «-50» is: a change, which the confirm refuses.
+describe('MONEY-SPACE — «Ποσό» with a space that does not group: unreadable, as «-50»', () => {
+  const PRIOR_BILL = { totalAmount: READ, chargeableAmount: 40, priorBalance: 10 };
+  it.each(['12 34', '5 0', '50 ,00', '1.20 0,55'])(
+    'MONEY-SPACE «%s»: no amount, a change, nothing apart sent — as «-50»',
+    (typed) => {
+      expect(parseGreekMoney(typed)).toBeNaN();
+      expect(amountEdited(typed, READ)).toBe(true);
+      expect(chargeableOf(typed, PRIOR_BILL)).toEqual(chargeableOf('-50', PRIOR_BILL));
+    }
+  );
+});

@@ -851,3 +851,53 @@ describe('must-hold 1: plain digits and one decimal separator read as the number
     expect(n).toBe(320006);
   });
 });
+
+// MONEY-SPACE (order of 02/01/2027): a space that does not group thousands was thrown away
+// («12 34» read 1234) and a third decimal digit was counted on the number («1234,560» read
+// 1234,56). The window's other boxes refuse them now as they refuse «1.2.3,45».
+const SPACE_SLIPS = [['12 34'], ['1.20 0,55'], ['1234,560'], ['1.200,550']];
+describe('MONEY-SPACE — the payment window’s other boxes', () => {
+  describe.each([['promo'], ['extracharge']])('%s', (field) => {
+    it.each(SPACE_SLIPS)(
+      `MONEY-SPACE ${field}: «%s», «Μη έγκυρη μορφή» under it, nothing sent`,
+      async (text) => {
+        await mount();
+        await addDraft('5000');
+        await typeField(field, text);
+        await save();
+        expect(mockPayRent).not.toHaveBeenCalled();
+        expect(under(byId(`payments.0.${field}`))).toBe(INVALID);
+        expect(byId(`payments.0.${field}`).value).toBe(text);
+      }
+    );
+    it(`MONEY-SPACE ${field}: «1 200» is sent as 1200`, async () => {
+      await mount();
+      await addDraft('5000');
+      await typeField(field, '1 200');
+      await save();
+      expect(lastSent()).toEqual([
+        expect.objectContaining({ amount: 5000, [field]: 1200 })
+      ]);
+    });
+  });
+  it.each(SPACE_SLIPS)(
+    'MONEY-SPACE saved payment «%s»: the sentence shows, «Εφαρμογή αλλαγών» is disabled, nothing applied',
+    async (text) => {
+      await mount({ ...baseRent, payments: [stored()] });
+      await openTile();
+      await typeInto(tileBoxes()[0], text);
+      expect(under(tileBoxes()[0])).toBe(INVALID);
+      expect(apply().disabled).toBe(true);
+    }
+  );
+  it.each(SPACE_SLIPS)(
+    'MONEY-SPACE custom split line «%s»: refused under the line, nothing sent',
+    async (text) => {
+      await mount();
+      await customLine('1200', text);
+      expect(lineRefusal()).toBe(INVALID);
+      await save();
+      expect(mockPayRent).not.toHaveBeenCalled();
+    }
+  );
+});

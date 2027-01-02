@@ -598,3 +598,36 @@ describe('MONEY-GROUP — the window: «Ποσό» with a broken grouping is ref
     expect(bill).toMatchObject({ totalAmount: n });
   });
 });
+
+// MONEY-SPACE (order of 02/01/2027): the accepted card's «Ποσό» with a space that does not group
+// thousands was sent with the space thrown away («12 34» → a bill of 1.234,00). Refused as «-50».
+describe('MONEY-SPACE — the window: «Ποσό» with a space that does not group is refused as «-50» is', () => {
+  const refusedWith = async (typed) => {
+    mockToast.error.mockClear();
+    await openWindow([matched(PLAIN)]);
+    await type(typed);
+    const bill = await confirm();
+    const toasts = mockToast.error.mock.calls.map((c) => c[0]);
+    act(() => root.render(null));
+    mockConfirmBills.mockClear();
+    return { bill, toasts };
+  };
+  it.each(['12 34', '1.20 0,55', '1 2'])(
+    'MONEY-SPACE bill card «%s»: nothing sent, «Καταχωρίστε έγκυρο ποσό για …» — as «-50»',
+    async (typed) => {
+      const slip = await refusedWith(typed);
+      expect(slip).toEqual({
+        bill: null,
+        toasts: ['Καταχωρίστε έγκυρο ποσό για tb-bill.pdf']
+      });
+      expect(slip).toEqual(await refusedWith('-50'));
+    }
+  );
+  it.each([
+    ['1 234,56', 1234.56],
+    ['1 200', 1200]
+  ])('MONEY-SPACE bill card «%s» is read as before → %p', async (typed, n) => {
+    const { bill } = await sent(PLAIN, typed);
+    expect(bill).toMatchObject({ totalAmount: n });
+  });
+});
