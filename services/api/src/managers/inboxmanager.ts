@@ -797,14 +797,22 @@ export async function getOriginal(req: Req, res: Res): Promise<void> {
   if (!buffer) {
     throw refusal('Το αρχικό αρχείο δεν είναι διαθέσιμο', 404);
   }
+  // (ALBUM-2) the archived file of a bill of several photos is a PDF; without the archive, Telegram
+  // gives again the photo it was read from: a JPEG, said as one
+  const photoInstead =
+    item.sourceMimeType === 'application/pdf' &&
+    buffer.length > 2 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8;
 
-  const name = item.sourceFileName || 'document.pdf';
+  const name = photoInstead ? `photo-${item.telegramMessageId}.jpg` : item.sourceFileName || 'document.pdf';
   // The STORED type first. Deriving it from the filename served a PDF sent
   // without a «.pdf» name as octet-stream, which the document-upload middleware
   // then refused — so the lease dialog's archive-the-original step failed
   // silently after a successful import. The two import kinds are always PDFs.
-  const contentType =
-    item.sourceMimeType ||
+  const contentType = photoInstead
+    ? 'image/jpeg'
+    : item.sourceMimeType ||
     (item.kind === 'leaseImport' || item.kind === 'e9Import'
       ? 'application/pdf'
       : /\.pdf$/i.test(name)

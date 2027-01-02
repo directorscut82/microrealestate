@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { LuDownload, LuFileText, LuScanLine } from 'react-icons/lu';
 import { Button } from '../ui/button';
 import { fetchDocumentObjectUrl } from '../../utils/fetch';
+import { billFileKind, picturesOfPhotosPdf } from '../../utils/billFileKind';
 import moment from 'moment';
 import NumberFormat from '../NumberFormat';
 import ResponsiveDialog from '../ResponsiveDialog';
@@ -34,6 +35,8 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
   const [objectUrl, setObjectUrl] = useState(null);
   const [mimeType, setMimeType] = useState('');
   const [error, setError] = useState(null);
+  // (ALBUM-2) the pictures of a 'photos' file, one object URL each; null while they are taken out
+  const [pictureUrls, setPictureUrls] = useState(null);
 
   const key = useMemo(() => {
     if (!bill) return null;
@@ -54,10 +57,12 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
     if (!open || !key) return;
     let revoked = false;
     let created = null;
+    const pictures = [];
     setError(null);
     setObjectUrl(null);
+    setPictureUrls(null);
     fetchDocumentObjectUrl(key)
-      .then(({ url, mimeType: mt }) => {
+      .then(async ({ url, mimeType: mt }) => {
         if (revoked) {
           // The dialog closed while the fetch was in flight. Revoke immediately or
           // the blob is held for the life of the tab with no handle to free it.
@@ -67,6 +72,20 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
         created = url;
         setObjectUrl(url);
         setMimeType(mt);
+        // (ALBUM-2) a PDF of a bill's photos is shown as its photos: a phone's browser draws no
+        // PDF in a frame. What is not recognised (none) is shown as the PDF.
+        if (billFileKind(key) !== 'photos') return;
+        let found = [];
+        try {
+          found = picturesOfPhotosPdf(await (await fetch(url)).arrayBuffer());
+        } catch {
+          found = [];
+        }
+        if (revoked) return;
+        for (const jpeg of found) {
+          pictures.push(URL.createObjectURL(new Blob([jpeg], { type: 'image/jpeg' })));
+        }
+        setPictureUrls([...pictures]);
       })
       .catch((err) => {
         // Say WHICH failure. A 403 means the key is outside this realm's prefix
@@ -85,15 +104,19 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
     return () => {
       revoked = true;
       if (created) URL.revokeObjectURL(created);
+      for (const url of pictures) URL.revokeObjectURL(url);
     };
   }, [open, key, t]);
 
-  const isPdf =
-    mimeType === 'application/pdf' || /\.pdf$/i.test(String(key || ''));
+  // (ALBUM-2) two notions: HOW the file is shown (a PDF in the browser's viewer, also the
+  // PDF the bot made of a bill's photos) and WHAT it is called (that PDF is photographs).
+  const fileKind = billFileKind(key);
+  const isPdf = mimeType === 'application/pdf' || fileKind !== 'image';
   // «OCR» when the source is a photograph, «PDF» when it is the issuer's file.
   // The distinction matters to the landlord: an OCR'd figure was read off an
   // image and is worth double-checking against the picture beside it.
-  const sourceLabel = isPdf ? t('PDF') : t('OCR');
+  const isIssuersPdf = isPdf && fileKind !== 'photos';
+  const sourceLabel = isIssuersPdf ? t('PDF') : t('OCR');
 
   const fmtDate = (d) => (d ? moment(d).format('DD/MM/YYYY') : '—');
 
@@ -124,7 +147,7 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
       className="sm:max-w-4xl"
       renderHeader={() => (
         <div className="flex items-center gap-2 min-w-0">
-          {isPdf ? (
+          {isIssuersPdf ? (
             <LuFileText className="size-4 shrink-0 text-ink-muted" />
           ) : (
             <LuScanLine className="size-4 shrink-0 text-ink-muted" />
@@ -144,9 +167,37 @@ export default function BillSourceDialog({ open, setOpen, bill, kind = 'bill' })
               <div className="rounded-md border border-stone-line bg-muted/30 p-6 text-sm text-oxide">
                 {error}
               </div>
-            ) : !objectUrl ? (
+            ) : !objectUrl || (fileKind === 'photos' && !pictureUrls) ? (
               <div className="rounded-md border border-stone-line bg-muted/30 h-80 flex items-center justify-center text-sm text-ink-muted">
                 {t('Loading...')}
+              </div>
+            ) : fileKind === 'photos' && pictureUrls.length ? (
+              <div className="space-y-2">
+                {/* (ALBUM-2) the bill's photos one under the other, each as a single photo is
+                    shown; the link below still opens the PDF of them. */}
+                <div
+                  data-cy="billPhotoPages"
+                  className="h-[70vh] min-h-80 overflow-y-auto space-y-2"
+                >
+                  {pictureUrls.map((url) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={url}
+                      src={url}
+                      alt={t('Bill')}
+                      className="w-full max-h-[70vh] object-contain rounded-md border border-stone-line bg-white"
+                    />
+                  ))}
+                </div>
+                <a
+                  href={objectUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-cy="billOpenInTab"
+                  className="text-label text-ink-muted underline underline-offset-2 hover:text-ink"
+                >
+                  {t('Open in a new tab')}
+                </a>
               </div>
             ) : isPdf ? (
               <div className="space-y-2">

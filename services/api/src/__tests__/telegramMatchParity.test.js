@@ -557,18 +557,25 @@ describe('the Telegram IMAGE path', () => {
     // photograph without also offering the file route. So an offender needs all three —
     // a send verb, a photograph, and neither marker. An ack has no send verb; the
     // text-only reply has one but does offer «ως αρχείο», case-insensitively.
-    const mentioningPhotos = replies.filter((r) => /φωτογραφ/i.test(r));
+    // (ALBUM-1) the owner's line of 02/01/2027 (and the lead's plural of it) asks for THE SAME photo
+    // again, alone, if it was another bill: no advice to photograph a bill instead of sending its
+    // file. Only his WHOLE sentence is set aside: anything else in the same reply is judged as before.
+    const OWNERS_LINES = [
+      '1 φωτογραφία χωρίς στοιχεία λογαριασμού φυλάχτηκε ως σελίδα του. Αν ήταν άλλος λογαριασμός, στείλτε την ξανά μόνη της.',
+      '${riders} φωτογραφίες χωρίς στοιχεία λογαριασμού φυλάχτηκαν ως σελίδες του. Αν κάποια ήταν άλλος λογαριασμός, στείλτε την ξανά μόνη της.'
+    ];
+    const withoutOwnersLines = (r) => OWNERS_LINES.reduce((text, line) => text.split(line).join(''), r);
+    const mentioningPhotos = replies.map(withoutOwnersLines).filter((r) => /φωτογραφ/i.test(r));
     expect(mentioningPhotos.length).toBeGreaterThanOrEqual(3);
+    // his lines are in the source as they are (else setting them aside would set nothing aside)
+    for (const line of OWNERS_LINES) expect(src).toContain(line);
     const badFraming = mentioningPhotos.filter(
       (r) =>
         /(Στείλτε|στείλτε|στέλνετε)/.test(r) &&
         // BOTCARD C: «ως αρχείο PDF» offers the file route too — the accented lower case
         // is not the upper case's case-insensitive twin (Ί ≠ Ι) in a JS regex
         !/ως (ΑΡΧΕΙΟ|αρχείο)/i.test(r) &&
-        !/δεν θα βοηθήσει/.test(r) &&
-        // (ALBUM-1) the owner's line of 02/01/2027 asks for THE SAME photo again, alone, if it was
-        // another bill: no advice to photograph a bill instead of sending its file
-        !/στείλτε την ξανά μόνη της\./.test(r)
+        !/δεν θα βοηθήσει/.test(r)
     );
     expect(badFraming).toEqual([]);
     // And the original defect's exact wording must never come back.

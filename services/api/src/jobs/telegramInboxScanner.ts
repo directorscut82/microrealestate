@@ -57,6 +57,8 @@ import {
   sweepAbandoned as _sweepAbandonedVoice
 } from '../managers/voicesession.js';
 import { createHash, randomUUID } from 'crypto';
+import { picturesPdf } from '../managers/picturespdf.js';
+import sanitizeFileName from 'sanitize-filename';
 import type * as BotExecution from '../managers/botexecution.js';
 
 // (EXEC-1b-B1b) The confirming act: the look at the ledger and the execution engine, handed to
@@ -2121,7 +2123,10 @@ async function _handleUpdate(
   // an ack the landlord must scroll past to find the result.
   // Computed here now (it was declared inside the parse block, which has moved into the
   // worker and therefore no longer sees `fileName`).
-  const safeName = fileName || 'telegram-file';
+  // (ALBUM-2) `tg-<N>/photos-<N>.pdf` is the place of an album's file and of nothing else (the landlord
+  // app reads it as photographs: webapps/landlord/src/utils/billFileKind.js): a DOCUMENT sent under that
+  // very name is kept under another
+  const safeName = _notTheAlbumsName(fileName || 'telegram-file', msg.message_id);
 
   // ── DOCUMENT ORCHESTRATOR: classify a PDF before the row exists ─────────────────
   // A PDF sent to the bot is a bill, a μισθωτήριο, or an Ε9 — three lanes that already
@@ -2257,6 +2262,8 @@ type ParseJob = {
   pages?: Buffer[];
   pageMessageIds?: number[];
   pageFileIds?: string[];
+  /** (ALBUM-2) a page of the album could not be given again (a restart): its bill's file is not built */
+  pagesMissing?: boolean;
 };
 const parseQueue: ParseJob[] = [];
 let parseRunning = false;
@@ -2382,7 +2389,7 @@ async function _albumQuiet(itemId: string): Promise<void> {
       await deps.editReply?.(realm.botToken, msg.chat.id, job.ackMessageId, CANCELLED_MEANWHILE);
       return;
     }
-    const { pages, pageMessageIds, pageFileIds } = await _albumPictures(
+    const { pages, pageMessageIds, pageFileIds, missing } = await _albumPictures(
       stored,
       async (messageId, fileId) =>
         // a page this process does not hold (a restart): given again by its file id
@@ -2396,7 +2403,14 @@ async function _albumQuiet(itemId: string): Promise<void> {
         deps.editReply?.(realm.botToken, msg.chat.id, job.ackMessageId, _albumAckText(pages.length))
       ).catch(() => {});
     }
-    await enqueueParse({ ...job, file: { buffer: pages[0] ?? job.file.buffer }, pages, pageMessageIds, pageFileIds });
+    await enqueueParse({
+      ...job,
+      file: { buffer: pages[0] ?? job.file.buffer },
+      pages,
+      pageMessageIds,
+      pageFileIds,
+      pagesMissing: missing > 0
+    });
   } catch (err: any) {
     // the row stays 'processing', unowned: the periodic sweep says it was not read
     ownedItemIds.delete(itemId);
@@ -2409,13 +2423,14 @@ async function _albumPictures(
   stored: { messageIds: number[]; fileIds: string[] },
   pictureOf: (messageId: number, fileId: string) => Promise<Buffer | null>,
   itemId: string
-): Promise<{ pages: Buffer[]; pageMessageIds: number[]; pageFileIds: string[] }> {
+): Promise<{ pages: Buffer[]; pageMessageIds: number[]; pageFileIds: string[]; missing: number }> {
   const seen = new Set<string>();
-  const out = { pages: [] as Buffer[], pageMessageIds: [] as number[], pageFileIds: [] as string[] };
+  const out = { pages: [] as Buffer[], pageMessageIds: [] as number[], pageFileIds: [] as string[], missing: 0 };
   for (const [k, messageId] of stored.messageIds.entries()) {
     const buffer = await pictureOf(messageId, stored.fileIds[k]);
     if (!buffer) {
       logger.warn(`telegram-inbox: a page of album ${itemId} was not given again: read without it`);
+      out.missing++;
       continue;
     }
     // the same picture twice in one album is one page
@@ -2664,6 +2679,17 @@ async function _parseImportDocAndFinish(job: ParseJob): Promise<void> {
   );
 }
 
+/**
+ * (ALBUM-2) The name a file sent to the bot is kept under: its own, unless it is, once made safe for
+ * the archive as billstorage makes it, `photos-<its own message id>.pdf`, which with the folder
+ * `tg-<message id>` is the album's place: then `document-photos-<id>.pdf`.
+ */
+export function _notTheAlbumsName(name: string, messageId: number): string {
+  return sanitizeFileName(name, { replacement: '_' }) === `photos-${messageId}.pdf`
+    ? `document-photos-${messageId}.pdf`
+    : name;
+}
+
 /** (ALBUM) A bill of an album: its reading, its pages (indexes in message order), the page it is kept with. */
 export type AlbumBill = { reading: any; pages: number[]; file: number };
 
@@ -2760,7 +2786,8 @@ async function _finishAnotherBill(
   pages: Buffer[],
   ids: number[],
   fileIds: string[],
-  riders = 0
+  riders = 0,
+  pagesMissing = false
 ): Promise<void> {
   const messageId = ids[bill.pages[0]];
   const name = `photo-${messageId}.jpg`;
@@ -2796,7 +2823,8 @@ async function _finishAnotherBill(
     await _parseAndFinish(realm, { buffer: pages[bill.file] }, { ...msg, message_id: messageId }, name, itemId, ackMessageId, deps, {
       pages: bill.pages.map((k) => pages[k]),
       preread: bill.reading,
-      riders
+      riders,
+      pagesMissing
     });
   } finally {
     ownedItemIds.delete(itemId);
@@ -2813,7 +2841,7 @@ async function _parseAndFinish(
   ackMessageId: number | null,
   deps: InboxScanDeps,
   // (ALBUM) the album's pictures; `preread`: another bill of the album, already read (no second reading)
-  album: Pick<ParseJob, 'pages' | 'pageMessageIds' | 'pageFileIds'> & { preread?: any; riders?: number } = {}
+  album: Pick<ParseJob, 'pages' | 'pageMessageIds' | 'pageFileIds' | 'pagesMissing'> & { preread?: any; riders?: number } = {}
 ): Promise<void> {
   // Same pipeline as the import dialog. A parse failure still creates an
   // InboxItem (with parseError) — the landlord must SEE that a bill arrived
@@ -2839,6 +2867,12 @@ async function _parseAndFinish(
   let kept: Buffer = file.buffer;
   let albumPatch: Record<string, unknown> = {};
   let riders = album.riders ?? 0;
+  // (ALBUM-2) the pictures of a bill that has more than one, the photo it was read from first, then
+  // the others in the order they were sent: its file is ONE PDF of them
+  let filePictures: Buffer[] | null =
+    album.preread && album.pages && album.pages.length > 1
+      ? [file.buffer, ...album.pages.filter((b) => b !== file.buffer)]
+      : null;
   try {
     const pages = album.pages && album.pages.length > 1 ? album.pages : null;
     let parseResult: any = album.preread;
@@ -2867,8 +2901,12 @@ async function _parseAndFinish(
         albumPatch = { telegramFileId: fileIds[bills[own].file] };
       }
       riders = _ridersOf(bills[own], readings);
+      const others = bills[own].pages.filter((k) => k !== bills[own].file);
+      filePictures = others.length ? [kept, ...others.map((k) => pages[k])] : null;
       for (const [i, other] of bills.entries()) {
-        if (i !== own) await _finishAnotherBill(realm, msg, deps, other, pages, ids, fileIds, _ridersOf(other, readings));
+        if (i !== own) {
+          await _finishAnotherBill(realm, msg, deps, other, pages, ids, fileIds, _ridersOf(other, readings), album.pagesMissing);
+        }
       }
     }
     // (ALBUM) its photo's reading threw: the outcome of a reading that threw, as for that photo alone
@@ -3047,14 +3085,40 @@ async function _parseAndFinish(
   // Archive the source bytes to B2 at ingest (best-effort — a failure returns
   // null and never blocks ingest). We have the buffer here; confirm carries
   // the key onto the Bill's pdfUrl without a re-upload.
-  const sourcePdfUrl = deps.archiveSource
-    ? await deps.archiveSource(
-        realm,
-        `tg-${msg.message_id}`,
-        safeName,
-        kept
-      )
+  // (ALBUM-2) a bill of more than one picture: ONE PDF of them (their JPEG bytes as they are). A file
+  // that cannot be built or stored keeps what was kept before: the photo it was read from.
+  let filePdf: Buffer | null = null;
+  if (filePictures && deps.archiveSource) {
+    if (album.pagesMissing) {
+      logger.warn(`telegram-inbox: a page of item ${itemId} was not given again: its file is its read photo`);
+    } else {
+      try {
+        filePdf = picturesPdf(filePictures);
+      } catch (err: any) {
+        logger.warn(`telegram-inbox: the file of item ${itemId} was not built (${err?.message || err}): its file is its read photo`);
+      }
+    }
+  }
+  // THIS PLACE is how the file browser knows the pages are photographs (its pill «OCR»): the landlord
+  // app's webapps/landlord/src/utils/billFileKind.js reads `tg-<N>/photos-<N>.pdf` (the folder is
+  // `tg-${msg.message_id}` below; a document is never kept so: `_notTheAlbumsName`); both sides' tests pin it
+  const fileName = `photos-${msg.message_id}.pdf`;
+  let sourcePdfUrl = filePdf
+    ? await deps.archiveSource!(realm, `tg-${msg.message_id}`, fileName, filePdf, 'application/pdf')
     : null;
+  if (filePdf && sourcePdfUrl) {
+    albumPatch = { ...albumPatch, sourceFileName: fileName, sourceMimeType: 'application/pdf' };
+  } else {
+    sourcePdfUrl = deps.archiveSource
+      ? await deps.archiveSource(
+          realm,
+          `tg-${msg.message_id}`,
+          safeName,
+          kept
+        )
+      : null;
+  }
+  filePdf = null;
 
   // (No `now` here: the row's timestamps were set at receipt, and updateInboxItem stamps
   // updatedDate itself — a second clock read would only invite the two to disagree.)
@@ -3407,7 +3471,14 @@ async function _rereadAtStartup(
           : ((await deps.downloadFile(realm.botToken, fileId).catch(() => null))?.buffer ?? null),
       itemId
     );
-    await enqueueParse({ ...job, file: { buffer: album.pages[0] ?? file.buffer }, ...album });
+    await enqueueParse({
+      ...job,
+      file: { buffer: album.pages[0] ?? file.buffer },
+      pages: album.pages,
+      pageMessageIds: album.pageMessageIds,
+      pageFileIds: album.pageFileIds,
+      pagesMissing: album.missing > 0
+    });
     return true;
   }
   await enqueueParse(job);

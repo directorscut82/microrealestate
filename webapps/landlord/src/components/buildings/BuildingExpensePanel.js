@@ -47,6 +47,7 @@ import {
   storedAmountOfTerm
 } from '../../utils/monthRows';
 import { billsOfMonth, paidStateKey } from '../../utils/monthBills';
+import { billFileKind } from '../../utils/billFileKind';
 import BillSourceDialog from './BillSourceDialog';
 import {
   LuFileText,
@@ -179,7 +180,8 @@ export function termsWithData(building) {
  */
 function BillPills({ bill, onOpen, t }) {
   if (!bill) return null;
-  const isPdf = /\.pdf$/i.test(String(bill.pdfUrl || ''));
+  // (ALBUM-2) a PDF the bot made of a bill's photos is a photograph to the landlord: «OCR»
+  const isPdf = billFileKind(bill.pdfUrl) === 'pdf';
   const hasSource = !!bill.pdfUrl;
   const hasReceipt =
     (bill.receipts || []).some((r) => r?.proofUrl) || !!bill.paymentProofUrl;
