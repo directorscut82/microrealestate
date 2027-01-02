@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -30,11 +31,20 @@ import {
   loadWindowState,
   rememberLeaseDates
 } from '../../../utils/leaseWindows';
+import { formatMoneyBox, readAmountBoxOrZero } from '../../../utils/numberformat';
+import { StoreContext } from '../../../store';
+
+// A money box of this form (the rent, the deposit, the refund, a recurring expense): a text box
+// read as the app reads a typed amount (readAmountBoxOrZero: «1.200» is 1200, emptied 0); as a
+// number box the browser rewrote what he typed («1.200» was saved as a rent of 1,20 € a month).
+// A number (a stored figure, the property's price) passes as it is.
+const amountBox = (number) => z.preprocess(readAmountBoxOrZero, number);
+const amountNumber = () => z.number({ invalid_type_error: 'Invalid format' });
 
 const expenseSchema = z.object({
   key: z.string().optional(),
   title: z.string().optional(),
-  amount: z.coerce.number().min(0, 'Amount: €0.00 or more.').optional(),
+  amount: amountBox(amountNumber().min(0, 'Amount: €0.00 or more.')).optional(),
   beginDate: z.string().optional(),
   endDate: z.string().optional()
 });
@@ -42,7 +52,7 @@ const expenseSchema = z.object({
 const propertySchema = z.object({
   key: z.string().optional(),
   _id: z.string().min(1),
-  rent: z.coerce.number().min(0, 'Rent: €0.00 or more.'),
+  rent: amountBox(amountNumber().min(0, 'Rent: €0.00 or more.')),
   expenses: z.array(expenseSchema),
   entryDate: z.string().min(1),
   exitDate: z.string().min(1)
@@ -56,16 +66,17 @@ const schema = z
     terminated: z.boolean().optional(),
     terminationDate: z.string().optional(),
     properties: z.array(propertySchema).min(1, 'The lease needs at least one property.'),
-    guaranty: z
-      .coerce.number()
-      .min(0, 'Deposit: from €0.00 to €10,000,000.00.')
-      .max(10000000, 'Deposit: from €0.00 to €10,000,000.00.')
-      .finite(),
-    guarantyPayback: z
-      .coerce.number()
-      .min(0, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
-      .max(10000000, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
-      .optional()
+    guaranty: amountBox(
+      amountNumber()
+        .min(0, 'Deposit: from €0.00 to €10,000,000.00.')
+        .max(10000000, 'Deposit: from €0.00 to €10,000,000.00.')
+        .finite()
+    ),
+    guarantyPayback: amountBox(
+      amountNumber()
+        .min(0, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
+        .max(10000000, 'Amount of the deposit refund: from €0.00 to €10,000,000.00.')
+    ).optional()
   })
   .refine(
     ({ beginDate, endDate }) => {
@@ -108,6 +119,11 @@ function toDateStr(val, fmt = 'DD/MM/YYYY') {
   return m.isValid() ? m.format('YYYY-MM-DD') : '';
 }
 
+// A stored figure is what the number box made of it, `Number(x)`, never read as typed text: a
+// legacy "123.456" is 123.456 (not 123456) and "abc" is refused as it was. Absent stays absent.
+const storedFigure = (x) =>
+  x === undefined || typeof x === 'number' ? x : Number(x);
+
 const initValues = (tenant) => {
   const beginDate = toDateStr(tenant?.beginDate);
   const endDate = toDateStr(tenant?.endDate);
@@ -122,9 +138,10 @@ const initValues = (tenant) => {
       ? tenant.properties.map((property) => ({
           key: property.property._id,
           _id: property.property._id,
-          rent: property.rent || 0,
+          rent: storedFigure(property.rent || 0),
           expenses: (property.expenses || []).map((expense) => ({
             ...expense,
+            amount: storedFigure(expense.amount),
             key: nanoid(),
             beginDate: toDateStr(expense.beginDate),
             endDate: toDateStr(expense.endDate)
@@ -133,12 +150,68 @@ const initValues = (tenant) => {
           exitDate: toDateStr(property.exitDate) || endDate
         }))
       : [{ ...emptyProperty(), expenses: [], entryDate: beginDate, exitDate: endDate }],
-    guaranty: tenant?.guaranty || 0,
-    guarantyPayback: tenant?.guarantyPayback || 0
+    guaranty: storedFigure(tenant?.guaranty || 0),
+    guarantyPayback: storedFigure(tenant?.guarantyPayback || 0)
   };
 };
 
 export const validate = (tenant) => schema.parseAsync(initValues(tenant));
+
+// The box of a stored figure shows it as formatMoneyBox writes it; while its text is still that
+// one the box is untouched and gives back the stored number itself, so that opening and saving a
+// lease changes nothing, also a figure a typed text cannot carry («333,333» is refused).
+// `shown`: a Map of { text, n } by box, each property's and expense's by its key.
+const shownFor = (shown, locale, box, n) => {
+  if (typeof n !== 'number') return n;
+  const text = formatMoneyBox(locale, n);
+  shown.set(box, { text, n });
+  return text;
+};
+const rentBox = (property) => `rent ${property?.key}`;
+const expenseBox = (expense) => `expense ${expense?.key}`;
+const showStored = (values, locale) => {
+  const shown = new Map();
+  const show = (box, n) => shownFor(shown, locale, box, n);
+  return {
+    shown,
+    shownValues: {
+      ...values,
+      guaranty: show('guaranty', values.guaranty),
+      guarantyPayback: show('guarantyPayback', values.guarantyPayback),
+      properties: values.properties.map((property) => ({
+        ...property,
+        rent: show(rentBox(property), property.rent),
+        expenses: property.expenses.map((expense) => ({
+          ...expense,
+          amount: show(expenseBox(expense), expense.amount)
+        }))
+      }))
+    }
+  };
+};
+const storedIfUntouched = (value, stored) =>
+  stored && typeof value === 'string' && value === stored.text
+    ? stored.n
+    : value;
+const storedWhereUntouched = (values, shown) => ({
+  ...values,
+  guaranty: storedIfUntouched(values.guaranty, shown.get('guaranty')),
+  guarantyPayback: storedIfUntouched(
+    values.guarantyPayback,
+    shown.get('guarantyPayback')
+  ),
+  properties: values.properties?.map((property) => ({
+    ...property,
+    rent: storedIfUntouched(property.rent, shown.get(rentBox(property))),
+    expenses: property.expenses?.map((expense) => ({
+      ...expense,
+      amount: storedIfUntouched(expense.amount, shown.get(expenseBox(expense)))
+    }))
+  }))
+});
+// The number a money box holds now, as the save reads it.
+const boxNumber = (value, stored) =>
+  readAmountBoxOrZero(storedIfUntouched(value, stored));
 
 function Section({ label, visible = true, children }) {
   if (!visible) return children;
@@ -320,7 +393,7 @@ function ExpenseCard({
         </div>
         <div className="space-y-1 sm:w-1/4">
           <Label htmlFor={`properties.${index}.expenses.${ei}.amount`}>{t('Amount')}</Label>
-          <Input id={`properties.${index}.expenses.${ei}.amount`} type="number" disabled={!property._id || readOnly} {...register(`properties.${index}.expenses.${ei}.amount`)} />
+          <Input id={`properties.${index}.expenses.${ei}.amount`} type="text" inputMode="decimal" disabled={!property._id || readOnly} {...register(`properties.${index}.expenses.${ei}.amount`)} />
           {errors?.properties?.[index]?.expenses?.[ei]?.amount && <p className="text-sm text-destructive">{t(errors.properties[index].expenses[ei].amount.message)}</p>}
         </div>
         <div className="space-y-1 sm:w-1/4">
@@ -382,6 +455,19 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
   }, [tenant?.lease]);
 
   const initialValues = useMemo(() => initValues(tenant), [tenant]);
+  const locale = useContext(StoreContext)?.organization?.selected?.locale;
+  const { shown, shownValues } = useMemo(
+    () => showStored(initialValues, locale),
+    [initialValues, locale]
+  );
+  // Read by the resolver through a ref: useForm keeps the resolver of its first render.
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const resolver = useMemo(() => {
+    const zod = zodResolver(schema);
+    return (values, context, options) =>
+      zod(storedWhereUntouched(values, shownRef.current), context, options);
+  }, []);
 
   const {
     register,
@@ -392,9 +478,9 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
     getValues,
     formState: { errors, isSubmitting }
   } = useForm({
-    resolver: zodResolver(schema),
-    defaultValues: initialValues,
-    values: initialValues
+    resolver,
+    defaultValues: shownValues,
+    values: shownValues
   });
 
   const { fields: propertyFields, append: appendProperty, remove: removeProperty } = useFieldArray({ control, name: 'properties' });
@@ -471,12 +557,21 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
     const property = propertyItems.find(({ _id }) => _id === val);
     setValue(`properties.${index}._id`, val);
     if (property) {
-      setValue(`properties.${index}.rent`, property.price || 0);
+      // the price is a stored figure: shown as one, and given back as it is while untouched
+      setValue(
+        `properties.${index}.rent`,
+        shownFor(
+          shownRef.current,
+          locale,
+          rentBox({ key: getValues(`properties.${index}.key`) }),
+          storedFigure(property.price || 0)
+        )
+      );
       setValue(`properties.${index}.entryDate`, beginDate);
       setValue(`properties.${index}.exitDate`, endDate);
       onWindowGiven(index, { entryDate: beginDate, exitDate: endDate });
     }
-  }, [propertyItems, setValue, beginDate, endDate, onWindowGiven]);
+  }, [propertyItems, setValue, getValues, locale, beginDate, endDate, onWindowGiven]);
 
   const _onSubmit = useCallback(async (lease) => {
     await onSubmit({
@@ -514,7 +609,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
           </div>
           <div className="space-y-2">
             <Label htmlFor="guarantyPayback">{t('Amount of the deposit refund')}</Label>
-            <Input id="guarantyPayback" type="number" disabled={readOnly} {...register('guarantyPayback')} />
+            <Input id="guarantyPayback" type="text" inputMode="decimal" disabled={readOnly} {...register('guarantyPayback')} />
             {errors.guarantyPayback && <p className="text-sm text-destructive">{t(errors.guarantyPayback.message)}</p>}
           </div>
         </Section>
@@ -553,7 +648,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
         </div>
         <div className="space-y-2">
           <Label htmlFor="guaranty">{t('Deposit')}</Label>
-          <Input id="guaranty" type="number" disabled={!leaseId || readOnly} {...register('guaranty')} />
+          <Input id="guaranty" type="text" inputMode="decimal" disabled={!leaseId || readOnly} {...register('guaranty')} />
           {errors.guaranty && <p className="text-sm text-destructive">{t(errors.guaranty.message)}</p>}
         </div>
       </Section>
@@ -585,9 +680,9 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
               </div>
               <div className="space-y-2 md:w-1/6">
                 <Label htmlFor={`properties.${index}.rent`}>{t('Rent')}</Label>
-                <Input id={`properties.${index}.rent`} type="number" disabled={!properties?.[index]?._id || readOnly} {...register(`properties.${index}.rent`)} />
+                <Input id={`properties.${index}.rent`} type="text" inputMode="decimal" disabled={!properties?.[index]?._id || readOnly} {...register(`properties.${index}.rent`)} />
                 {errors.properties?.[index]?.rent && <p className="text-sm text-destructive">{t(errors.properties[index].rent.message)}</p>}
-                {/* Rent 0 is the SCHEMA DEFAULT here (`z.coerce.number().min(0)`),
+                {/* Rent 0 is what an emptied box is read as here (readAmountBoxOrZero, min 0),
                     and the server also permits it (occupantmanager.ts:896, min 0).
                     Measured on the live realm: a tenant created with rent 0 comes
                     back with an EMPTY rents array — the lease silently bills
@@ -595,7 +690,7 @@ function LeaseContractForm({ tenant, leases = [], properties: propertyItems = []
                     caretaker/family lease is legitimate, so warn rather than block,
                     but state the consequence. */}
                 {properties?.[index]?._id &&
-                  Number(properties?.[index]?.rent) === 0 && (
+                  boxNumber(properties?.[index]?.rent, shown.get(rentBox(properties?.[index]))) === 0 && (
                     <p className="text-label text-oxide">
                       {t(
                         'Rent 0 — this lease will bill nothing for its whole duration and no rent rows are produced. Set a rent unless this is deliberate.'

@@ -23,6 +23,7 @@ import {
   formatMoneyBox,
   formatNumber,
   parseGreekMoney,
+  readAmountBoxOrZero,
   readMoneyBox
 } from '../utils/numberformat';
 
@@ -983,4 +984,28 @@ describe('MONEY-GROUP — must-hold 2: nothing well-formed is newly refused', ()
     }
     expect(wrong.slice(0, 10)).toEqual([]);
   }, 60000);
+});
+
+describe('readAmountBoxOrZero — an amount box whose emptied box is 0 (the lease form, NUMBERBOX-L)', () => {
+  it.each([
+    ['', 0],
+    ['   ', 0],
+    [null, 0],
+    [0, 0],
+    [1200.5, 1200.5],
+    [0.1 + 0.2, 0.1 + 0.2],
+    ['1.200', 1200],
+    ['1.200,50', 1200.5],
+    ['1.234,56 €', 1234.56],
+    ['1.5', 1.5],
+    ['0,001', 0.001],
+    ['-5', -5],
+    ['1.2.3,45', NaN],
+    ['1e3', NaN],
+    ['1,234', NaN],
+    ['333,333', NaN],
+    [undefined, undefined]
+  ])('%p is read as %p', (v, n) => {
+    expect(readAmountBoxOrZero(v)).toBe(n);
+  });
 });

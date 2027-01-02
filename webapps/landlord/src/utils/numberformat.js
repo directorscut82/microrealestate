@@ -162,6 +162,13 @@ export const readAmountBox = (v) => {
   }
   return minus && !Number.isNaN(n) ? -n : n;
 };
+// An amount box whose emptied box means 0 (the lease form: the rent, the deposit, the refund, a
+// recurring expense): readAmountBox, with an emptied box, or a stored null, read as 0, as the
+// number box's `z.coerce.number()` read them.
+export const readAmountBoxOrZero = (v) =>
+  v === null || (typeof v === 'string' && v.trim() === '')
+    ? 0
+    : readAmountBox(v);
 // The minus sign printed before a magnitude: none when the amount shows as
 // 0,00 — «−0,00 €» is a negative zero.
 export const minusUnlessZero = (value) =>
