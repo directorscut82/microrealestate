@@ -12,6 +12,7 @@ import {
   LuTrash2
 } from 'react-icons/lu';
 import { payOwner, QueryKeys } from '../../utils/restcalls';
+import { readAmountBox } from '../../utils/numberformat';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Collapse } from '../ui/collapse';
@@ -40,6 +41,22 @@ import usePaymentTypes from '../../hooks/usePaymentTypes';
 import useTranslation from 'next-translate/useTranslation';
 
 const _round = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// What a draft's «Ποσό» or a custom line holds, as the window reads it: the text read as the app's
+// other amount boxes read what the landlord types (readAmountBox: «1.200» is 1200), to the cent;
+// emptied: 0; NaN: a text that is not an amount. As number boxes the browser rewrote them («1.200»
+// was recorded as 1,20 €). Exported for its test only (src/__tests__/ownerPaymentAmountText.test.jsx).
+export const _readAmount = (v) => {
+  const n = readAmountBox(v);
+  if (n === undefined) return 0;
+  return Number.isNaN(n) ? NaN : _round(n);
+};
+// The one refusal this reading adds: a text that is not an amount («1.2.3,45», «1e3», «1,234»). Any
+// other figure is what the window made of the number box's number: a minus, or a figure that
+// rounds to no cent (below half a cent), is no amount or no line; from half a cent up it is one
+// cent; a line above what its charge owes is sent (the server answers it).
+const _textRefusal = (v, t) =>
+  Number.isNaN(readAmountBox(v)) ? t('Invalid format') : null;
 const _todayISO = () => moment().format('YYYY-MM-DD');
 
 // What the server accepts of one owner payment (ownermanager.ts): an amount of at most
@@ -55,7 +72,9 @@ export function _amountRefusal(
   t,
   formatNumber
 ) {
-  const amt = _round(amount);
+  const typed = _textRefusal(amount, t);
+  if (typed) return typed;
+  const amt = _readAmount(amount);
   if (amt > _AMOUNT_MAX) {
     return t('The amount cannot exceed {{max}}.', {
       max: formatNumber(_AMOUNT_MAX)
@@ -77,7 +96,7 @@ export function _amountRefusal(
 // building is not part of it); null when the draft sends nothing. The owner allocation contract:
 // no allocation for auto; one entry for specific; the filled lines for custom; the typed amount.
 export function _draftBase(d) {
-  const amt = _round(d.amount);
+  const amt = _readAmount(d.amount);
   if (!(amt > 0)) return null;
   let allocation;
   if (d.mode === 'specific') {
@@ -85,7 +104,7 @@ export function _draftBase(d) {
     allocation = [{ ownerExpenseId: d.specificId, amount: amt }];
   } else if (d.mode === 'custom') {
     allocation = Object.entries(d.custom || {})
-      .map(([ownerExpenseId, v]) => ({ ownerExpenseId, amount: _round(v) }))
+      .map(([ownerExpenseId, v]) => ({ ownerExpenseId, amount: _readAmount(v) }))
       .filter((a) => a.amount > 0.005);
     if (allocation.length === 0) return null;
   }
@@ -113,7 +132,7 @@ export function _extrasOf(drafts, charges, ownerKey) {
   const listed = (charges || []).length > 0;
   const ids = new Set();
   return (drafts || []).map((d) => {
-    const amt = _round(d.amount);
+    const amt = _readAmount(d.amount);
     if (!(amt > 0)) return 0;
     const base = _draftBase(d);
     const id = base ? stableOwnerTxnId(ownerKey, base) : null;
@@ -128,7 +147,7 @@ export function _extrasOf(drafts, charges, ownerKey) {
       d.mode === 'custom'
         ? _round(
             Object.values(d.custom || {})
-              .map((v) => _round(v))
+              .map((v) => _readAmount(v))
               .filter((v) => v > 0.005)
               .reduce((s, v) => s + v, 0)
           )
@@ -293,7 +312,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
   // custom). Returns null when the draft is empty/invalid.
   const draftToPayload = useCallback(
     (d, asks) => {
-      const amt = _round(d.amount);
+      const amt = _readAmount(d.amount);
       if (!(amt > 0)) return null;
       let allocation;
       if (d.mode === 'specific') {
@@ -301,7 +320,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
         allocation = [{ ownerExpenseId: d.specificId, amount: amt }];
       } else if (d.mode === 'custom') {
         allocation = Object.entries(d.custom)
-          .map(([ownerExpenseId, v]) => ({ ownerExpenseId, amount: _round(v) }))
+          .map(([ownerExpenseId, v]) => ({ ownerExpenseId, amount: _readAmount(v) }))
           .filter((a) => a.amount > 0.005);
         if (allocation.length === 0)
           return { error: t('Enter at least one charge amount') };
@@ -360,9 +379,10 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
     // and is NOT atomic across drafts. Without dropping committed drafts, a
     // retry after a mid-sequence error re-submits an already-recorded payment
     // (the duplicate-payment class the tenant dialog guards against).
+    // a draft whose amount is refused is a draft too (a text that is not an amount is no amount of 0)
     const realIdx = drafts
       .map((d, i) => ({ d, i }))
-      .filter(({ d }) => _round(d.amount) > 0);
+      .filter(({ d }) => _readAmount(d.amount) > 0 || amountRefusal(d));
     if (realIdx.length === 0) {
       toast.error(t('Enter a payment amount'));
       return;
@@ -372,6 +392,19 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
       const refusal = amountRefusal(d);
       if (refusal) {
         toast.error(refusal);
+        return;
+      }
+      // in the custom mode every line the draft holds is sent, those of a charge no longer listed
+      // too: a text in any of them that is not an amount stops the press, shown or not. The lines
+      // of a split he switched away from, and of a draft with no amount, are not sent and not
+      // looked at, as before.
+      const lineRefused =
+        d.mode === 'custom' &&
+        Object.values(d.custom || {})
+          .map((v) => _textRefusal(v, t))
+          .find(Boolean);
+      if (lineRefused) {
+        toast.error(lineRefused);
         return;
       }
     }
@@ -538,13 +571,17 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
   // row (Ημερομηνία / Τύπος / IBAN ή αρ. πράξης / Ποσό + collapsible Σημείωση),
   // plus the owner allocation selector (auto / specific / custom).
   const renderDraft = (d, index) => {
+    // the lines as they are sent: each read as the amount is, the ones of a cent or more
     const customTotal = _round(
-      Object.values(d.custom).reduce((s, v) => s + (Number(v) || 0), 0)
+      Object.values(d.custom)
+        .map((v) => _readAmount(v))
+        .filter((v) => v > 0.005)
+        .reduce((s, v) => s + v, 0)
     );
     // Delta between the typed amount and the custom allocation — mirrors the
     // rent AllocationBlock so the landlord sees an over-allocation BEFORE submit
     // (rejected 422); what is left over is the extra below. Only meaningful in custom.
-    const draftAmt = _round(d.amount);
+    const draftAmt = _readAmount(d.amount);
     const customDelta = _round(draftAmt - customTotal);
     const refusal = amountRefusal(d);
     const extra = extras[index] || 0;
@@ -626,9 +663,8 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
             <Label htmlFor={`ownerPay.${index}.amount`}>{t('Amount')}</Label>
             <Input
               id={`ownerPay.${index}.amount`}
-              type="number"
-              step="0.01"
-              min="0"
+              type="text"
+              inputMode="decimal"
               value={d.amount}
               onChange={(e) => setDraft(index, { amount: e.target.value })}
             />
@@ -640,7 +676,7 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
 
         {/* Allocation — owner twin of AllocationBlock: which charge(s) this
             καταβολή settles. Shown once an amount is entered. */}
-        {Number(d.amount) > 0 && outstandingCharges.length > 0 && (
+        {draftAmt > 0 && outstandingCharges.length > 0 && (
           <div className="mt-3 space-y-2">
             <Label>{t('Apply to')}</Label>
             <div className="flex flex-wrap gap-2 text-sm">
@@ -702,34 +738,37 @@ export default function OwnerPaymentDialog({ open, setOpen, owner }) {
 
             {d.mode === 'custom' && (
               <div className="space-y-1.5">
-                {outstandingCharges.map((c) => (
-                  <div
-                    key={c.ownerExpenseId}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span className="text-sm text-ink-muted truncate min-w-0">
-                      {_termLabel(c.term)} · {ownerChargeLabel(t, c)}
-                    </span>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max={c.outstanding}
-                      className="w-24 h-8 text-right shrink-0"
-                      value={d.custom[c.ownerExpenseId] ?? ''}
-                      onChange={(e) =>
-                        setDraft(index, {
-                          custom: {
-                            ...d.custom,
-                            [c.ownerExpenseId]: e.target.value
+                {outstandingCharges.map((c) => {
+                  const refused = _textRefusal(d.custom[c.ownerExpenseId], t);
+                  return (
+                    <div key={c.ownerExpenseId}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm text-ink-muted truncate min-w-0">
+                          {_termLabel(c.term)} · {ownerChargeLabel(t, c)}
+                        </span>
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          className="w-24 h-8 text-right shrink-0"
+                          value={d.custom[c.ownerExpenseId] ?? ''}
+                          onChange={(e) =>
+                            setDraft(index, {
+                              custom: {
+                                ...d.custom,
+                                [c.ownerExpenseId]: e.target.value
+                              }
+                            })
                           }
-                        })
-                      }
-                      // zero as the organisation's locale writes it (no currency sign)
-                      placeholder={formatNumber(0).replace(/[^\d.,]/g, '')}
-                    />
-                  </div>
-                ))}
+                          // zero as the organisation's locale writes it (no currency sign)
+                          placeholder={formatNumber(0).replace(/[^\d.,]/g, '')}
+                        />
+                      </div>
+                      {refused && (
+                        <p className="text-sm text-destructive text-right">{refused}</p>
+                      )}
+                    </div>
+                  );
+                })}
                 <div className="flex justify-between text-xs pt-1 border-t border-stone-line/50">
                   <span className="text-muted-foreground">
                     {t('Allocated')}

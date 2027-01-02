@@ -279,7 +279,7 @@ describe('the window', () => {
     await openWith(owner({ buildings: [ALFA], charges: [line('nov', ALFA, 2026110100, 100), line('dec', ALFA, 2026120100, 100), line('jan', ALFA, 2027010100, 30)] }));
     await fill(amountInput(), 250);
     await click(modeButton('Προσαρμοσμένη κατανομή'));
-    const inputs = [...container.querySelectorAll('input[type="number"][max]')];
+    const inputs = [...container.querySelectorAll('input[placeholder]:not([id])')];
     await fill(inputs[0], 100);
     await fill(inputs[1], 100);
     expect(extraLine()).toEqual(['50,00 € χωρίς κατανομή σε γραμμή (καταγράφεται ως πίστωση)']);
@@ -358,7 +358,7 @@ describe('«Εκτέλεση» and the requests', () => {
     await openWith(owner({ buildings: [ALFA], charges: [line('nov', ALFA, 2026110100, 100), line('dec', ALFA, 2026120100, 100)] }));
     await fill(amountInput(), 250);
     await click(modeButton('Προσαρμοσμένη κατανομή'));
-    const inputs = [...container.querySelectorAll('input[type="number"][max]')];
+    const inputs = [...container.querySelectorAll('input[placeholder]:not([id])')];
     await fill(inputs[0], 100);
     await fill(inputs[1], 100);
     await record();
@@ -371,7 +371,7 @@ describe('«Εκτέλεση» and the requests', () => {
     await openWith(caseC());
     await fill(amountInput(), 150);
     await click(modeButton('Προσαρμοσμένη κατανομή'));
-    await fill(container.querySelector('input[type="number"][max]'), 100);
+    await fill(container.querySelector('input[placeholder]:not([id])'), 100);
     await record();
     expect(toasts(mockToast.error)).toEqual(['Επιλέξτε κτίριο']);
     expect(mockPay).not.toHaveBeenCalled();

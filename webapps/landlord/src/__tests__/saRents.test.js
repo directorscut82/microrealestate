@@ -937,13 +937,18 @@ describe('the co-owner payment window refuses in the form', () => {
     expect(
       refusal({ amount: '30', mode: 'specific', specificId: 'c2' })
     ).toBe('');
+    // a figure of a third decimal (a number: the box is a text box since NUMBERBOX-3, where a
+    // typed third decimal is refused as no amount, «30,004» below)
     expect(
-      refusal({ amount: '30.004', mode: 'specific', specificId: 'c2' })
+      refusal({ amount: 30.004, mode: 'specific', specificId: 'c2' })
     ).toBe('');
     // the server rounds the typed amount to cents first (ownermanager.ts _round): 30.005 is 30.01
     expect(
-      refusal({ amount: '30.005', mode: 'specific', specificId: 'c2' })
+      refusal({ amount: 30.005, mode: 'specific', specificId: 'c2' })
     ).not.toBe('');
+    expect(
+      refusal({ amount: '30,004', mode: 'specific', specificId: 'c2' })
+    ).toBe('Μη έγκυρη μορφή');
     expect(
       refusal({ amount: '30.01', mode: 'specific', specificId: 'c2' })
     ).not.toBe('');
