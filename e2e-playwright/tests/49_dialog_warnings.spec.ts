@@ -107,7 +107,8 @@ test('W1 zero-thousandths allocation warning renders in the expense dialog', asy
     dialog.getByText('Οι μονάδες δεν έχουν χιλιοστά για αυτή τη μέθοδο')
   ).toBeVisible({ timeout: 10000 });
   await expect(
-    dialog.getByText(/Κάθε μονάδα θα υπολογίζει μηδενικό μερίδιο/)
+    // (the Greek was rewritten on 2026-08-09: «βγάζει», not «θα υπολογίζει»)
+    dialog.getByText(/Κάθε μονάδα βγάζει μηδενικό μερίδιο/)
   ).toBeVisible();
 
   await page.screenshot({ path: '/tmp/w1-thousandths.png', fullPage: false });
@@ -156,7 +157,10 @@ test('W2 repair on vacant units warns, with NO euro figure', async ({
   await expect(dialog.getByText(/είναι κεν(ές|ή) αυτόν τον μήνα/)).toBeVisible({
     timeout: 10000
   });
-  await expect(dialog.getByText(/ΔΕΝ θα χρεωθεί σε κανέναν/)).toBeVisible();
+  // (rewritten on 2026-08-09: «… δεν χρεώνεται σε κανέναν και παραμένει ακάλυπτο»)
+  await expect(
+    dialog.getByText(/Το μερίδιο των κενών μονάδων δεν χρεώνεται σε κανέναν/)
+  ).toBeVisible();
 
   // The euro figure was REMOVED (it over-stated 10x). Assert its absence.
   await expect(dialog.getByText(/Ακάλυπτο ποσό/)).toHaveCount(0);
