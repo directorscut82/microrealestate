@@ -36,6 +36,7 @@ import {
   signIn
 } from './lib/ledger';
 import { readRent } from './lib/mongoExec';
+import { typeInto } from './lib/typing';
 
 const GATEWAY = process.env.NAS_GATEWAY_URL as string;
 const CURRENT = monthRef(0);
@@ -161,7 +162,7 @@ for (const [n, width] of [
 
       // «1.200», key by key, as he types it
       let box = await openWindow(page, width);
-      await box.pressSequentially('1.200');
+      await typeInto(box, '1.200');
       // soft: on the code before the order the window goes on to record what it read
       await expect
         .soft(page.getByText('Προεπισκόπηση μετά την πληρωμή των 1.200,00 €'))
@@ -189,7 +190,7 @@ for (const [n, width] of [
       // «1.2.3,45»: refused, nothing sent, nothing stored, what he typed still in the box
       patches.length = 0;
       box = await openWindow(page, width);
-      await box.pressSequentially('1.2.3,45');
+      await typeInto(box, '1.2.3,45');
       await record(page);
       await expect(box.locator('xpath=following-sibling::p[1]')).toHaveText(
         INVALID

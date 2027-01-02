@@ -42,6 +42,7 @@ import {
   signIn
 } from './lib/ledger';
 import { mongoExec } from './lib/mongoExec';
+import { typeInto } from './lib/typing';
 
 const GATEWAY = process.env.NAS_GATEWAY_URL as string;
 const REALM_NAME = process.env.TEST_ORG_NAME || 'CYPRESS-TEST-DO-NOT-USE';
@@ -348,8 +349,7 @@ for (const width of WIDTHS) {
       `[data-cy=tenantExpenseRow][data-expense="${waterIds[width]}"]`
     );
     const box = row.locator('input');
-    await box.fill('');
-    await box.pressSequentially(SLIP);
+    await typeInto(box, SLIP);
     await expect(box).toHaveValue(SLIP);
     // listening before the press: on the code before the order it stores 123,45
     const pressed = outcome(
@@ -381,8 +381,7 @@ for (const width of WIDTHS) {
     });
 
     // the same box, a real grouping: stored, the shares adding up to 1234,56
-    await box.fill('');
-    await box.pressSequentially(WELL);
+    await typeInto(box, WELL);
     await expect(box).toHaveAttribute('aria-invalid', 'false');
     const saved = page.waitForResponse(
       (r) =>
@@ -417,8 +416,8 @@ for (const width of WIDTHS) {
     await choose(0, 'Κοινόχρηστο Ρεύμα');
     await choose(1, 'Γενικά Χιλιοστά');
     const amount = dialog.locator('#amount');
-    await amount.fill('');
-    await amount.pressSequentially(SLIP);
+    // typed right after a dropdown closed: not before the box holds it (lib/typing.ts)
+    await typeInto(amount, SLIP);
     const sent = writesOf(page);
     const add = dialog.getByRole('button', { name: 'Προσθήκη', exact: true });
     // listening before the press: on the code before the order it adds an expense of 123,45
@@ -438,8 +437,7 @@ for (const width of WIDTHS) {
     await expect(amount).toHaveValue(SLIP);
     await expect(amount).toHaveAttribute('aria-invalid', 'true');
 
-    await amount.fill('');
-    await amount.pressSequentially(WELL);
+    await typeInto(amount, WELL);
     const post = page.waitForRequest(
       (r) => r.method() === 'POST' && /\/expenses$/.test(r.url())
     );
@@ -475,8 +473,7 @@ for (const width of WIDTHS) {
     const amount = card.locator('input[aria-label="Ποσό"]');
     await expect(amount).toHaveValue('110,00');
     const sent = writesOf(page);
-    await amount.fill('');
-    await amount.pressSequentially(SLIP);
+    await typeInto(amount, SLIP);
     await expect(amount).toHaveValue(SLIP);
     const toast = page.locator(
       `[data-sonner-toast] :text-is("Καταχωρίστε έγκυρο ποσό για ${FILE}")`
@@ -504,8 +501,7 @@ for (const width of WIDTHS) {
       path: test.info().outputPath(`bill-card-slip-refused-${width}.png`)
     });
 
-    await amount.fill('');
-    await amount.pressSequentially(WELL);
+    await typeInto(amount, WELL);
     const confirmed = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
@@ -545,8 +541,7 @@ for (const width of WIDTHS) {
     });
     const amount = dialog.locator('#amount');
     await openEdit();
-    await amount.fill('');
-    await amount.pressSequentially(STEADY_SLIP);
+    await typeInto(amount, STEADY_SLIP);
     await flip();
     await page.screenshot({
       path: test.info().outputPath(`switch-slip-${width}.png`)
@@ -585,8 +580,7 @@ for (const width of WIDTHS) {
     await expect(amount).toHaveAttribute('aria-invalid', 'true');
 
     // a real amount: back after the switch, and saved
-    await amount.fill('');
-    await amount.pressSequentially(STEADY_WELL);
+    await typeInto(amount, STEADY_WELL);
     await flip();
     await expect(amount).toHaveValue(STEADY_WELL);
     await page.screenshot({

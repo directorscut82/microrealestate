@@ -21,6 +21,7 @@ import { expect, Page, request, test } from '@playwright/test';
 import { ensureSeed, makeValidGreekAFM, SeedHandles } from './lib/api';
 import { signIn } from './lib/ledger';
 import { mongoExec, readTenant } from './lib/mongoExec';
+import { typeInto } from './lib/typing';
 
 const F = {
   tenant: 'ΤΒ-142-ΑΛΦΑ',
@@ -152,8 +153,7 @@ for (const [n, width] of [
 
     // «1.200», key by key, as he types it
     let rent = await openLease(page);
-    await rent.fill('');
-    await rent.pressSequentially('1.200');
+    await typeInto(rent, '1.200');
     await saveLease(page);
     await expect.poll(() => stored().rent, { timeout: 30_000 }).toBe(1200);
     expect(stored().guaranty).toBe(STORED.guaranty);
@@ -165,8 +165,7 @@ for (const [n, width] of [
     // «1.2.3,45»: refused under the box, nothing sent, the stored rent as it was
     patches.length = 0;
     rent = await openLease(page);
-    await rent.fill('');
-    await rent.pressSequentially('1.2.3,45');
+    await typeInto(rent, '1.2.3,45');
     await page.getByRole('tabpanel').locator('[data-cy="submit"]').click();
     // the refusal is the form's own: once it shows, the save has stopped before any request
     await expect(rent.locator('xpath=following-sibling::p[1]')).toHaveText(
