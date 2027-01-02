@@ -601,6 +601,26 @@ const figuresAllowed = (text) => {
   return null;
 };
 
+// MONEY-GROUP, said group by group: with both a dot and a comma among the figures, the last of
+// them is the decimal mark, and what is before it is a first group of one to three digits not
+// beginning with 0, then one or more groups of exactly three digits, each after the OTHER mark.
+// Anything else with both marks is a broken grouping (true); one mark or none: false.
+const groupingBroken = (figures) => {
+  const s = String(figures).replace(/[^\d.,]/g, '');
+  if (!s.includes('.') || !s.includes(',')) return false;
+  const decimal = s.lastIndexOf('.') > s.lastIndexOf(',') ? '.' : ',';
+  const other = decimal === '.' ? ',' : '.';
+  const [first, ...rest] = s.slice(0, s.lastIndexOf(decimal)).split(other);
+  const digits = (g) => g.length > 0 && [...g].every((c) => c >= '0' && c <= '9');
+  const grouped =
+    rest.length > 0 &&
+    digits(first) &&
+    first.length <= 3 &&
+    first[0] !== '0' &&
+    rest.every((g) => digits(g) && g.length === 3);
+  return !grouped;
+};
+
 describe('R5 — nothing else reads differently: the function of `nas` against this one', () => {
   let seed = 20261230;
   const rnd = () => {
@@ -650,7 +670,7 @@ describe('R5 — nothing else reads differently: the function of `nas` against t
     return s;
   };
 
-  it('20.000 texts: around the figures only one currency token at an end, read as `nas` read the figures; any other text NaN', () => {
+  it('20.000 texts: around the figures only one currency token at an end, read as `nas` read the figures (a broken grouping, MONEY-GROUP: NaN); any other text NaN', () => {
     const wrong = [];
     let allowed = 0;
     let withToken = 0;
@@ -663,7 +683,8 @@ describe('R5 — nothing else reads differently: the function of `nas` against t
       if (figures !== null) {
         allowed++;
         if (figures !== text) withToken++;
-        if (!Object.is(now, nasParseGreekMoney(figures))) wrong.push(JSON.stringify(text));
+        if (!Object.is(now, groupingBroken(figures) ? NaN : nasParseGreekMoney(figures)))
+          wrong.push(JSON.stringify(text));
       } else {
         other++;
         if (!Number.isNaN(nasParseGreekMoney(text))) readBefore++;
@@ -756,4 +777,210 @@ describe('R5 — what is handed to the function that is not a text', () => {
   ])('%p → %p', (value, n) => {
     expect(read(value)).toBe(n);
   });
+});
+
+// ── MONEY-GROUP (order of 02/01/2027) ────────────────────────────────────────────────────
+// With both a dot and a comma, the reader took the last one for the decimal mark and removed
+// EVERY other one, whatever it grouped: «1.2.3,45» was 123,45, «12.34,56» 1.234,56, and in the
+// mirror «1,2,3.45» 123,45. What is before the decimal mark must group in threes now (a first
+// group of one to three digits not beginning with 0), as «1.234» already had to; else NaN.
+// The reference is the function of `nas` (69504927), frozen in fixtures/. Invented amounts only.
+const today = require('./fixtures/numberformat.69504927');
+
+describe('MONEY-GROUP — a broken Greek grouping before the comma is not a number', () => {
+  it.each([
+    ['1.2.3,45', 123.45],
+    ['1.23,45', 123.45],
+    ['1.2,5', 12.5],
+    ['1.2345,6', 12345.6],
+    ['1234.567,89', 1234567.89],
+    ['1.234.56,78', 123456.78],
+    ['.234,5', 234.5],
+    ['1.,5', 1.5],
+    ['1..234,5', 1234.5],
+    ['1.234.,5', 1234.5],
+    ['1.2.3,45 €', 123.45],
+    ['€ 1.2345,6', 12345.6],
+    ['1 2.3,45', 123.45]
+  ])('MONEY-GROUP Greek slip «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+    expect(readMoneyBox(text)).toBeNaN();
+  });
+  it.each([
+    ['0.123,45', 123.45],
+    ['01.234,56', 1234.56],
+    ['00.500,5', 500.5],
+    ['0.000,5', 0.5]
+  ])('MONEY-GROUP a leading 0 is never a Greek group: «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    ['12.34,56', 1234.56],
+    ['1.23.45,6', 12345.6],
+    ['123.45,67', 12345.67]
+  ])('MONEY-GROUP groups of two are no Greek grouping: «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    ['1,2.3,45', NaN],
+    ['1.234,5,6', NaN]
+  ])('MONEY-GROUP a comma before the last comma: «%s» → NaN (today %p too)', (text) => {
+    expect(read(text)).toBe(NAN);
+  });
+});
+
+describe('MONEY-GROUP — the mirror: a broken English grouping before the dot is not a number', () => {
+  it.each([
+    ['1,2,3.45', 123.45],
+    ['1,23.45', 123.45],
+    ['1,2345.6', 12345.6],
+    ['1234,567.89', 1234567.89],
+    [',234.5', 234.5],
+    ['1,.5', 1.5],
+    ['1,2,3.45 €', 123.45]
+  ])('MONEY-GROUP English slip «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    ['0,123.45', 123.45],
+    ['01,234.56', 1234.56]
+  ])('MONEY-GROUP a leading 0 is never an English group: «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+  it.each([
+    ['12,34.56', 1234.56],
+    ['1,23,45.6', 12345.6]
+  ])('MONEY-GROUP groups of two are no English grouping: «%s» → NaN (today %p)', (text, before) => {
+    expect(today.parseGreekMoney(text)).toBe(before);
+    expect(read(text)).toBe(NAN);
+  });
+});
+
+describe('MONEY-GROUP — one separator alone, or none: read as today', () => {
+  it.each([
+    ['1.234', 1234],
+    ['12.345.678', 12345678],
+    ['12,5', 12.5],
+    ['12.5', 12.5],
+    ['0,5', 0.5],
+    ['0.500', 0.5],
+    ['1.23', 1.23],
+    ['12.34', 12.34],
+    ['123.45', 123.45],
+    ['1234,567', 1234.567],
+    ['1.2.3', NaN],
+    ['1,234', NaN],
+    ['1,2,3', NaN],
+    ['50', 50],
+    ['1.234 €', 1234],
+    ['12,5 €', 12.5]
+  ])('MONEY-GROUP one mark «%s» → %p, as today', (text, n) => {
+    expect(Object.is(today.parseGreekMoney(text), n)).toBe(true);
+    expect(Object.is(parseGreekMoney(text), n)).toBe(true);
+  });
+  it.each([
+    ['1.234,56', 1234.56],
+    ['12.345.678,90', 12345678.9],
+    ['1.234,5', 1234.5],
+    ['1.234,567', 1234.567],
+    ['1,234.56', 1234.56],
+    ['1,234,567.89', 1234567.89],
+    ['1.234,56 €', 1234.56],
+    ['€ 1,234.56', 1234.56]
+  ])('MONEY-GROUP a real grouping «%s» → %p, as today', (text, n) => {
+    expect(today.parseGreekMoney(text)).toBe(n);
+    expect(parseGreekMoney(text)).toBe(n);
+  });
+});
+
+describe('MONEY-GROUP — must-hold 1: over every text of up to 8 characters of «0123.,», today’s number or NaN', () => {
+  // the 2.015.539 texts, and each again with « €» after it
+  const ALPHABET = '0123.,';
+  const everyText = (visit) => {
+    const walk = (t) => {
+      visit(t);
+      if (t.length < 8) for (const c of ALPHABET) walk(t + c);
+    };
+    walk('');
+  };
+  it('MONEY-GROUP the space: exactly today’s number, or NaN where the grouping before the decimal mark is broken', () => {
+    const wrong = [];
+    let texts = 0;
+    let same = 0;
+    let refused = 0;
+    everyText((t) => {
+      for (const text of [t, `${t} €`]) {
+        texts++;
+        const before = today.parseGreekMoney(text);
+        const now = parseGreekMoney(text);
+        const expected = !Number.isNaN(before) && groupingBroken(t) ? NaN : before;
+        if (!Object.is(now, expected)) wrong.push(`${JSON.stringify(text)}: ${now} (today ${before})`);
+        else if (Object.is(now, before)) same++;
+        else refused++;
+      }
+    });
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(texts).toBe(2 * 2015539);
+    // the space holds many texts that today's reader read as another number
+    expect(refused).toBeGreaterThan(100000);
+    expect(same + refused).toBe(texts);
+  }, 120000);
+});
+
+describe('MONEY-GROUP — must-hold 2: nothing well-formed is newly refused', () => {
+  let seed = 20270102;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const group = (int, sep) => String(int).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+  const dressed = (t) => [t, ` ${t} `, `${t} €`, `€ ${t}`, `${t}\u00a0€`, `€${t}`];
+  // [text, the number it means]
+  const wellFormed = () => {
+    const out = [];
+    const ints = [0, 1, 9, 10, 99, 100, 999, 1000, 1234, 9999, 10000, 123456, 1000000, 12345678];
+    for (let i = 0; i < 400; i++) ints.push(Math.floor(rnd() * 100000000));
+    for (const int of ints) {
+      out.push([String(int), int]);
+      for (const d of ['0', '5', '9', '00', '05', '50', '99']) {
+        const n = Number(`${int}.${d}`);
+        out.push([`${int},${d}`, n], [`${int}.${d}`, n]);
+        if (int >= 1000) out.push([`${group(int, '.')},${d}`, n], [`${group(int, ',')}.${d}`, n]);
+      }
+      if (int >= 1000) out.push([group(int, '.'), int]);
+    }
+    return out;
+  };
+  it('MONEY-GROUP digits, one decimal mark, Greek and English grouping, with a token and spaces: as today', () => {
+    const wrong = [];
+    let read = 0;
+    for (const [bare, n] of wellFormed()) {
+      for (const text of dressed(bare)) {
+        read++;
+        const now = parseGreekMoney(text);
+        if (now !== n || now !== today.parseGreekMoney(text)) wrong.push(`${JSON.stringify(text)} → ${now}`);
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+    expect(read).toBeGreaterThan(50000);
+  });
+  it('MONEY-GROUP what formatMoneyBox writes for a stored number is read as today, and back as itself', () => {
+    const wrong = [];
+    const stored = [1.234, 1.23456, 50.555, 1e-7];
+    for (let c = 0; c <= 1000000; c++) stored.push(c / 100);
+    for (let i = 0; i < 20000; i++) stored.push(Math.floor(rnd() * 1000000001) / 100);
+    for (const n of stored) {
+      for (const locale of ['el', 'en']) {
+        const text = formatMoneyBox(locale, n);
+        if (!Object.is(parseGreekMoney(text), today.parseGreekMoney(text))) wrong.push(text);
+        if (!Object.is(readMoneyBox(text), today.readMoneyBox(text))) wrong.push(text);
+      }
+    }
+    expect(wrong.slice(0, 10)).toEqual([]);
+  }, 60000);
 });

@@ -94,6 +94,17 @@ export const parseGreekMoney = (raw) => {
   if (!s) return NaN;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
+  // Both marks: the last is the decimal one, and what is before it must group in threes by the
+  // other, as «1.234» must below; a leading 0 is never a group. «1.2.3,45» was 123,45 and
+  // «12.34,56» 1234,56 (order MONEY-GROUP).
+  if (lastComma >= 0 && lastDot >= 0) {
+    const whole = s.slice(0, Math.max(lastComma, lastDot));
+    const grouped =
+      lastComma > lastDot
+        ? /^[1-9]\d{0,2}(\.\d{3})+$/.test(whole)
+        : /^[1-9]\d{0,2}(,\d{3})+$/.test(whole);
+    if (!grouped) return NaN;
+  }
   // Dots grouping threes, no comma: thousands. A leading 0 is never a group («0.500»).
   if (lastComma < 0 && /^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
     return Number(s.replace(/\./g, ''));

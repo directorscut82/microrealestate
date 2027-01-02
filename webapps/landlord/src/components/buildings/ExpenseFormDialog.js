@@ -1397,9 +1397,14 @@ function ExpenseFormDialog({ open, setOpen, expense, building, onCreated }) {
                       // The text as it is (a box shown and untouched gives back its stored
                       // number), only when it holds an amount.
                       const typed = watch('amount');
-                      clearedAmountRef.current = boxNumber(typed, shown?.amount)
-                        ? typed
-                        : 0;
+                      // A text the reader refuses is what the landlord typed, never «no
+                      // amount»: remembered too, and put back to be refused (MONEY-GROUP).
+                      clearedAmountRef.current =
+                        boxNumber(typed, shown?.amount) ||
+                        (typeof typed === 'string' &&
+                          Number.isNaN(readMoneyBox(typed)))
+                          ? typed
+                          : 0;
                       setValue('amount', 0, { shouldDirty: true });
                     } else if (clearedAmountRef.current) {
                       setValue('amount', clearedAmountRef.current, {

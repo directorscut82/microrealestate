@@ -159,3 +159,23 @@ describe('MONEY-TEXT — «Ποσό» with a letter or a sign: unreadable, as «
     expect(dialog).toMatch(/!Number\.isFinite\(v\) \|\|/);
   });
 });
+
+// MONEY-GROUP (order of 02/01/2027): the accepted card's «Ποσό» with a broken grouping was read
+// with every dot removed («1.2.3,45» sent 123,45). It is no amount now, as «-50» is.
+describe('MONEY-GROUP — «Ποσό» with a broken grouping: unreadable, as «-50»', () => {
+  const PRIOR_BILL = { totalAmount: READ, chargeableAmount: 40, priorBalance: 10 };
+  it.each(['1.2.3,45', '12.34,56', '1.2345,6', '0.123,45', '1,2,3.45', '12,34.56', '5.0,00'])(
+    'MONEY-GROUP «%s»: no amount, a change, nothing apart sent — as «-50»',
+    (typed) => {
+      expect(parseGreekMoney(typed)).toBeNaN();
+      expect(amountEdited(typed, READ)).toBe(true);
+      expect(chargeableOf(typed, PRIOR_BILL)).toEqual(chargeableOf('-50', PRIOR_BILL));
+    }
+  );
+  it.each(['50,00', '50.00', '50', ' 50,00 € '])(
+    'MONEY-GROUP the read amount typed back as «%s»: not changed, as before',
+    (typed) => {
+      expect(amountEdited(typed, READ)).toBe(false);
+    }
+  );
+});

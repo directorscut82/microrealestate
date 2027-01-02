@@ -843,3 +843,112 @@ describe('MONEY-TEXT — a refused text put right is sent as typed', () => {
     expect(amounts(sentMonth()).tenants).toEqual([[W, 1234]]);
   });
 });
+
+// MONEY-GROUP (order of 02/01/2027): a broken grouping was read with every dot removed
+// («1.2.3,45» sent 123,45, «12.34,56» 1234,56). Each box refuses it now as it refuses «-50».
+const GROUP_SLIPS = ['1.2.3,45', '12.34,56', '1.2345,6', '0.123,45', '1,2,3.45', '12,34.56'];
+
+describe('MONEY-GROUP — the form: a broken grouping is refused as «-50» is', () => {
+  it.each(GROUP_SLIPS)('MONEY-GROUP «Ποσό» «%s»: nothing sent, «Μη έγκυρη μορφή», the box keeps it', async (text) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(errors()).toEqual([REFUSED.unreadable]);
+    expect(box('#amount').getAttribute('aria-invalid')).toBe('true');
+    expect(box('#amount').value).toBe(text);
+  });
+  it.each([
+    ['1.234,56', 1234.56],
+    ['12.345,6', 12345.6],
+    ['1,234.56', 1234.56]
+  ])('MONEY-GROUP «Ποσό» «%s» is read as before → %p', async (text, n) => {
+    await addWith(text);
+    await press(EL.Add);
+    expect(sentAdd().amount).toBe(n);
+  });
+});
+
+// MONEY-GROUP repair 1 (the review of 7eea8fae): «Κυμαινόμενο ποσό» turned on remembered only a
+// text the reader read, so a refused one («4.3.21,87», or a letter) was forgotten and the switch
+// turned off left 0 in the box, saved without a word. A refused text is remembered and put back.
+describe('MONEY-GROUP repair — «Κυμαινόμενο ποσό» on and off over a refused text puts it back', () => {
+  it.each(['4.3.21,87', '4321,8o', '43.21,87'])(
+    'MONEY-GROUP switch: a stored 4.321,87, «%s» typed, the switch on and off, «Ενημέρωση»: nothing sent, the text back, «Μη έγκυρη μορφή»',
+    async (text) => {
+      await openForm(stored({ amount: 4321.87, isVariable: false }));
+      await type(box('#amount'), text);
+      await click(box('#isVariable'));
+      expect(box('#amount').value).toBe('0');
+      await click(box('#isVariable'));
+      expect(box('#amount').value).toBe(text);
+      await press(EL.Update);
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(errors()).toEqual([REFUSED.unreadable]);
+      expect(box('#amount').getAttribute('aria-invalid')).toBe('true');
+    }
+  );
+  it('MONEY-GROUP switch: the text put right afterwards is sent, once', async () => {
+    await openForm(stored({ amount: 4321.87, isVariable: false }));
+    await type(box('#amount'), '4.3.21,87');
+    await click(box('#isVariable'));
+    await click(box('#isVariable'));
+    await press(EL.Update);
+    expect(mockUpdate).not.toHaveBeenCalled();
+    await type(box('#amount'), '4.321,87');
+    await press(EL.Update);
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(sentUpdate().amount).toBe(4321.87);
+  });
+  it.each([
+    ['4.321,87', '4.321,87', 4321.87],
+    ['100', '100', 100]
+  ])('MONEY-GROUP switch: a real amount «%s» typed comes back as «%s», sent as %p (as today)', async (text, shown, n) => {
+    await openForm(stored({ amount: 4321.87, isVariable: false }));
+    await type(box('#amount'), text);
+    await click(box('#isVariable'));
+    await click(box('#isVariable'));
+    expect(box('#amount').value).toBe(shown);
+    await press(EL.Update);
+    expect(sentUpdate().amount).toBe(n);
+  });
+  it('MONEY-GROUP switch: the stored 4.321,87 untouched comes back and is sent as it is (as today)', async () => {
+    await openForm(stored({ amount: 4321.87, isVariable: false }));
+    await click(box('#isVariable'));
+    await click(box('#isVariable'));
+    expect(box('#amount').value).toBe('4321,87');
+    await press(EL.Update);
+    expect(sentUpdate().amount).toBe(4321.87);
+  });
+  it.each(['', '0'])('MONEY-GROUP switch: a box of «%s» is not remembered: 0 stays (as today)', async (text) => {
+    await openForm(stored({ amount: 4321.87, isVariable: false }));
+    await type(box('#amount'), text);
+    await click(box('#isVariable'));
+    await click(box('#isVariable'));
+    expect(box('#amount').value).toBe('0');
+  });
+});
+
+describe('MONEY-GROUP — the month box: a broken grouping is refused as «-50» is', () => {
+  const REFUSAL = EL['Please enter a valid amount for {{name}}'].replace('{{name}}', 'NB-Νερό');
+  it.each(GROUP_SLIPS)('MONEY-GROUP the tenants’ box «%s»: marked, said why, out of the total, the month NOT saved', async (text) => {
+    await openPanel();
+    await type(panelBox('tenant', W), text);
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('true');
+    expect(refusalOf('tenant', W)).toBe(REFUSAL);
+    expect(headerTotal()).toBe('50.5');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(panelBox('tenant', W).value).toBe(text);
+  });
+  it('MONEY-GROUP the tenants’ box «1.2.3,45», saved, then «1.234,56»: 1234.56 saved, once', async () => {
+    await openPanel();
+    await type(panelBox('tenant', W), '1.2.3,45');
+    await saveMonth();
+    expect(mockSave).not.toHaveBeenCalled();
+    await type(panelBox('tenant', W), '1.234,56');
+    expect(panelBox('tenant', W).getAttribute('aria-invalid')).toBe('false');
+    await saveMonth();
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(amounts(sentMonth()).tenants).toEqual([[W, 1234.56]]);
+  });
+});

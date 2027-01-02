@@ -247,3 +247,28 @@ describe('MONEY-TEXT — a receipt’s «Ποσό» with a letter or a sign is r
     expect(state.recorded).toBe(1);
   });
 });
+
+// MONEY-GROUP (order of 02/01/2027): a receipt's «Ποσό» with a broken grouping was sent with
+// every dot removed («1.2.3,45» → 123,45). No amount is sent now, as for «-5».
+describe('MONEY-GROUP — a receipt’s «Ποσό» with a broken grouping is refused as «-5» is', () => {
+  it.each(['1.2.3,45', '8.4,50', '1.2345,6', '0.084,50', '1,2,3.45', '84,5.0'])(
+    'MONEY-GROUP «%s»: the same as «-5»',
+    async (typed) => {
+      expect(await recordWith(typed)).toEqual({
+        sent: [[undefined]],
+        errors: [NO_AMOUNT],
+        recorded: 0,
+        open: true
+      });
+    }
+  );
+  it.each([
+    ['1.234,50', 1234.5],
+    ['1,234.50', 1234.5],
+    ['84,50', 84.5]
+  ])('MONEY-GROUP «%s» is read as before → %p, recorded', async (typed, n) => {
+    const state = await recordWith(typed);
+    expect(state.sent).toEqual([[n]]);
+    expect(state.recorded).toBe(1);
+  });
+});

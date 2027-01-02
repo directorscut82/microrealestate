@@ -565,3 +565,36 @@ describe('MONEY-TEXT — the window: «Ποσό» with a letter or a sign is ref
     expect(bill).toMatchObject({ totalAmount: n });
   });
 });
+
+// MONEY-GROUP (order of 02/01/2027): the accepted card's «Ποσό» with a broken grouping was sent
+// with every dot removed («1.2.3,45» → a bill of 123,45). The confirm refuses it as «-50».
+describe('MONEY-GROUP — the window: «Ποσό» with a broken grouping is refused as «-50» is', () => {
+  const refusedWith = async (typed) => {
+    mockToast.error.mockClear();
+    await openWindow([matched(PLAIN)]);
+    await type(typed);
+    const bill = await confirm();
+    const toasts = mockToast.error.mock.calls.map((c) => c[0]);
+    act(() => root.render(null));
+    mockConfirmBills.mockClear();
+    return { bill, toasts };
+  };
+  it.each(['1.2.3,45', '12.34,56', '1.2345,6', '0.123,45', '1,2,3.45', '12,34.56'])(
+    'MONEY-GROUP «%s»: nothing sent, «Καταχωρίστε έγκυρο ποσό για …» — as «-50»',
+    async (typed) => {
+      const slip = await refusedWith(typed);
+      expect(slip).toEqual({
+        bill: null,
+        toasts: ['Καταχωρίστε έγκυρο ποσό για tb-bill.pdf']
+      });
+      expect(slip).toEqual(await refusedWith('-50'));
+    }
+  );
+  it.each([
+    ['1.234,56', 1234.56],
+    ['1,234.56', 1234.56]
+  ])('MONEY-GROUP «%s» is read as before → %p', async (typed, n) => {
+    const { bill } = await sent(PLAIN, typed);
+    expect(bill).toMatchObject({ totalAmount: n });
+  });
+});
