@@ -17,7 +17,22 @@ import {
 } from '../../utils/lineLabels';
 import { Input } from '../ui/input';
 import LineName from '../LineName';
+import { readAmountBox } from '../../utils/numberformat';
 import useFormatNumber from '../../hooks/useFormatNumber';
+
+// A custom-split line box, read as the payment's «Ποσό» is (readAmountBox), by the live line
+// and by the request alike. What the number box's min="0" and step="0.01" refused is refused
+// here: a negative line, a third decimal. `n` is what the line counts (0 while empty or
+// refused); `refusal` the key of the sentence under the line, or null.
+export const readSplitLine = (text) => {
+  const n = readAmountBox(text);
+  if (n === undefined) return { n: 0, refusal: null };
+  if (Number.isNaN(n)) return { n: 0, refusal: 'Invalid format' };
+  if (n < 0) return { n: 0, refusal: 'The amount must be at least {{min}}.' };
+  if (Math.round(n * 100) / 100 !== n)
+    return { n: 0, refusal: 'Invalid format' };
+  return { n, refusal: null };
+};
 
 // Wave-26 round-3u/3v: scalar-line labels (previousBalance / vat / extracharge)
 // where there is no per-line description to substitute in. We use the
@@ -110,7 +125,7 @@ export default function AllocationBlock({
         return {
           category: line.category,
           lineKey,
-          amount: Number(val) || 0
+          amount: readSplitLine(val).n
         };
       })
       .filter((a) => a && a.amount > 0);
@@ -123,15 +138,21 @@ export default function AllocationBlock({
   // explicitly allocated to in custom mode.
   const visibleLines = payableLines.filter((l) => {
     if (l.amount > 0.005) return true;
-    if (mode === 'custom' && Number(custom[l.lineKey]) > 0) return true;
+    if (mode === 'custom' && readSplitLine(custom[l.lineKey]).n > 0)
+      return true;
     return false;
   });
 
   const customSum = Object.values(custom).reduce(
-    (s, v) => s + (Number(v) || 0),
+    (s, v) => s + readSplitLine(v).n,
     0
   );
   const customDelta = amount - customSum; // >0 = under-allocated, <0 = over
+  // a refused line is not sent at all: the line says what is counted, nothing of what would
+  // happen to the rest
+  const lineRefused = visibleLines.some(
+    (l) => readSplitLine(custom[l.lineKey]).refusal
+  );
 
   const owedTotal = payableLines.reduce(
     (s, l) => s + (Number(l?.amount) || 0),
@@ -307,17 +328,31 @@ export default function AllocationBlock({
                       {t('owed')}: {fmt(l.amount)}
                     </div>
                     <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                      type="text"
+                      inputMode="decimal"
                       // zero as the organisation's locale writes it (no currency sign)
                       placeholder={fmt(0).replace(/[^\d.,]/g, '')}
                       value={custom[l.lineKey] ?? ''}
+                      aria-invalid={
+                        readSplitLine(custom[l.lineKey]).refusal
+                          ? true
+                          : undefined
+                      }
                       onChange={(e) =>
                         onCustomAmountChange(l.lineKey, e.target.value)
                       }
                       data-cy={`allocCustom-${index}-${l.lineKey}`}
                     />
+                    {readSplitLine(custom[l.lineKey]).refusal && (
+                      <p
+                        className="col-span-2 sm:col-span-3 text-right text-xs text-destructive"
+                        data-cy={`allocCustomRefused-${index}-${l.lineKey}`}
+                      >
+                        {t(readSplitLine(custom[l.lineKey]).refusal, {
+                          min: fmt(0)
+                        })}
+                      </p>
+                    )}
                   </div>
                 ))}
                 <div
@@ -336,7 +371,9 @@ export default function AllocationBlock({
                       · under      -> server tops up the shortfall, surplus becomes credit
                                       (rentmanager.ts:1195); nothing is stranded
                       · over       -> genuinely more than the payment */}
-                  {customSum < 0.005
+                  {lineRefused
+                    ? ''
+                    : customSum < 0.005
                     ? ' — ' + t('auto-spread will be applied')
                     : Math.abs(customDelta) >= 0.005
                       ? ' — ' +

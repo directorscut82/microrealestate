@@ -43,7 +43,7 @@ import {
   forMonthSuffix,
   isCreditLine
 } from '../../utils/lineLabels';
-import AllocationBlock from './AllocationBlock';
+import AllocationBlock, { readSplitLine } from './AllocationBlock';
 import SavedPaymentEditForm from './SavedPaymentEditForm';
 import { toast } from 'sonner';
 import usePaymentTypes from '../../hooks/usePaymentTypes';
@@ -88,15 +88,16 @@ export const paymentSchema = z
       .string()
       .max(_NOTE_MAX, 'The note cannot exceed 1,000 characters.')
       .optional(),
+    // The discount and the extra charge are read as «Ποσό» is (readAmountBox).
     promo: z.preprocess(
-      (v) => (v === '' || v == null ? undefined : v),
-      z.coerce.number().min(0).optional()
+      readAmountBox,
+      z.number({ invalid_type_error: 'Invalid format' }).min(0).optional()
     ),
     notepromo: z.string().optional(),
     extracharge: z.preprocess(
-      (v) => (v === '' || v == null ? undefined : v),
-      z.coerce
-        .number()
+      readAmountBox,
+      z
+        .number({ invalid_type_error: 'Invalid format' })
         .min(0, 'The extra charge must be from €0.00 to €10,000,000.00.')
         .optional()
     ),
@@ -423,6 +424,10 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
   //   custom   -> per-line inputs, sum must equal payment amount (or be a
   //               surplus that becomes carried-forward credit)
   const [allocState, setAllocState] = useState({});
+  // A draft's «Έκπτωση» / «Έκτακτη χρέωση» section, open or closed, by `${field.id}.promo` /
+  // `${field.id}.extracharge`. A refused «Εκτέλεση» opens the section of every box it refuses,
+  // so that the sentence under that box is seen (_revealRefused).
+  const [openSections, setOpenSections] = useState({});
 
   // Wave-26 round-3f: saved payments are managed as a separate state list
   // (locked tiles), not as form fields. The form's `payments[]` array
@@ -477,6 +482,16 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
     setEditingIndex(null);
     setConfirmingDelete(null);
   }, [rent?._id, rent?.term]);
+  // `refused`: the draft indexes and the names of their boxes a refusal is about
+  const _revealRefused = (refused) =>
+    setOpenSections((s) => ({
+      ...s,
+      ...Object.fromEntries(
+        refused
+          .filter(([i]) => fields[i]?.id)
+          .map(([i, name]) => [`${fields[i].id}.${name}`, true])
+      )
+    }));
   const _setAllocMode = (key, mode) =>
     setAllocState((s) => ({ ...s, [key]: { ...(s[key] || {}), mode } }));
   const _setAllocSpecificCategory = (key, category) =>
@@ -670,7 +685,40 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
             });
           }
         });
+        _revealRefused(
+          _draftValues
+            .map((d, i) => [i, 'promo', Number(d?.promo) > 0])
+            .filter(([, , refused]) => refused)
+        );
         toast.error(_discountMsg);
+        onError?.();
+        return;
+      }
+      // A custom split's line that is not an amount, is below 0 or has a third decimal (what the
+      // number box's min / step refused) is refused before anything is sent; its sentence is
+      // under the line (AllocationBlock), and in the toast. The lines the block shows: those
+      // still owed (its payableLines).
+      let _lineRefusal = null;
+      _draftValues.forEach((d, i) => {
+        const aState = (fields[i]?.id && allocState[fields[i].id]) || {};
+        if (
+          _lineRefusal ||
+          !(Number(d?.amount) > 0) ||
+          aState.mode !== 'custom'
+        )
+          return;
+        _lineRefusal =
+          Object.entries(aState.custom || {})
+            .filter(([k]) =>
+              (owedLines || []).some(
+                (l) => l.lineKey === k && (Number(l?.amount) || 0) > 0.005
+              )
+            )
+            .map(([, v]) => readSplitLine(v).refusal)
+            .find(Boolean) || null;
+      });
+      if (_lineRefusal) {
+        toast.error(t(_lineRefusal, { min: formatNumber(0) }));
         onError?.();
         return;
       }
@@ -724,7 +772,7 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                 return {
                   category: line.category,
                   lineKey: line.lineKey,
-                  amount: Number(value) || 0
+                  amount: readSplitLine(value).n
                 };
               })
               .filter((a) => a && a.amount > 0);
@@ -921,17 +969,21 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
         // Wave-26 round-3c: surface validation failures as a toast so
         // they're not silent. Without this, zod-rejected submits left
         // the parent dialog stuck on "Saving" with no explanation.
+        // every box of «Έκπτωση» / «Έκτακτη χρέωση» refused: its section opens
+        const _boxesRefused = (Array.isArray(errs?.payments) ? errs.payments : [])
+          .flatMap((p, i) =>
+            ['promo', 'extracharge']
+              .filter((name) => p?.[name]?.message)
+              .map((name) => [i, name, p[name].message])
+          );
+        _revealRefused(_boxesRefused);
         const firstMsg =
           errs?.payments?.[0]?.date?.message ||
           errs?.payments?.[0]?.amount?.message ||
           errs?.payments?.[0]?.type?.message ||
           errs?.payments?.[0]?.description?.message ||
-          // The first draft whose extra charge is below the bound the sentence is about: a
-          // non-number keeps zod's English off the toast.
-          (Array.isArray(errs?.payments)
-            ? errs.payments.find((p) => p?.extracharge?.type === 'too_small')
-                ?.extracharge.message
-            : undefined) ||
+          // the first refused discount or extra charge: its own sentence, as under its box
+          _boxesRefused[0]?.[2] ||
           errs?.payments?.message ||
           Object.values(errs || {})[0]?.message;
         toast.error(
@@ -1244,7 +1296,13 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                       )}
                     </div>
                   </Collapse>
-                  <Collapse title={t('Discount')}>
+                  <Collapse
+                    title={t('Discount')}
+                    open={!!openSections[`${field.id}.promo`]}
+                    onOpenChange={(o) =>
+                      setOpenSections((s) => ({ ...s, [`${field.id}.promo`]: o }))
+                    }
+                  >
                     <div className="space-y-2">
                       <div className="space-y-1">
                         <Label htmlFor={`payments.${index}.promo`}>
@@ -1252,12 +1310,16 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                         </Label>
                         <Input
                           id={`payments.${index}.promo`}
-                          type="number"
+                          type="text"
+                          inputMode="decimal"
                           {...register(`payments.${index}.promo`)}
                         />
                         {errors.payments?.[index]?.promo?.message && (
                           <p className="text-sm text-destructive">
-                            {errors.payments[index].promo.message}
+                            {/* the month's-total refusal is set already in words (setError) */}
+                            {errors.payments[index].promo.type === 'validate'
+                              ? errors.payments[index].promo.message
+                              : t(errors.payments[index].promo.message)}
                           </p>
                         )}
                       </div>
@@ -1272,7 +1334,16 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                       </div>
                     </div>
                   </Collapse>
-                  <Collapse title={t('Additional cost')}>
+                  <Collapse
+                    title={t('Additional cost')}
+                    open={!!openSections[`${field.id}.extracharge`]}
+                    onOpenChange={(o) =>
+                      setOpenSections((s) => ({
+                        ...s,
+                        [`${field.id}.extracharge`]: o
+                      }))
+                    }
+                  >
                     <div className="space-y-2">
                       <div className="space-y-1">
                         <Label htmlFor={`payments.${index}.extracharge`}>
@@ -1280,9 +1351,15 @@ function PaymentTabs({ rent, onSubmit, onError, lockDateToToday = false }, ref) 
                         </Label>
                         <Input
                           id={`payments.${index}.extracharge`}
-                          type="number"
+                          type="text"
+                          inputMode="decimal"
                           {...register(`payments.${index}.extracharge`)}
                         />
+                        {errors.payments?.[index]?.extracharge?.message && (
+                          <p className="text-sm text-destructive">
+                            {t(errors.payments[index].extracharge.message)}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1">
                         <Label htmlFor={`payments.${index}.noteextracharge`}>

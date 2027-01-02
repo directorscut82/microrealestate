@@ -579,7 +579,7 @@ test('T10 · edit saved payment 100→175 via ✏️ + Apply edit', async ({
   await openTenantDialog(page);
   await page.locator('[data-cy="editSavedPayment-0"]').click();
   const tile = page.locator('[data-cy="savedPayment-0"]');
-  const editAmount = tile.locator('input[type="number"]').first();
+  const editAmount = tile.locator('input[inputmode="decimal"]').first();
   await editAmount.fill('175');
   await tile
     .locator('button')
@@ -950,7 +950,7 @@ test('T25 · save 100 then edit-to-50 reflects in table', async ({ page }) => {
   await openTenantDialog(page);
   await page.locator('[data-cy="editSavedPayment-0"]').click();
   const tile = page.locator('[data-cy="savedPayment-0"]');
-  await tile.locator('input[type="number"]').first().fill('50');
+  await tile.locator('input[inputmode="decimal"]').first().fill('50');
   await tile
     .locator('button')
     .filter({ hasText: /Apply edit|Εφαρμογή/i })
@@ -1298,7 +1298,7 @@ test('T37 · save with promo, reopen, edit promo→20 reflects on tile', async (
   // The edit form has a promo input — find it heuristically by value.
   // Bump through every
   // numeric input in the tile until we find one with current value 10.
-  const numInputs = tile.locator('input[type="number"]');
+  const numInputs = tile.locator('input[inputmode="decimal"]');
   const count = await numInputs.count();
   let edited = false;
   for (let i = 0; i < count; i++) {

@@ -155,7 +155,9 @@ test('Wave-26 round-3f · saved payment renders as locked tile, dialog re-open d
   });
 
   // Tenant row's Payment cell should still show the seeded 100.
-  await expect.poll(() => readPaymentCell(tenantRow), { timeout: 10_000 }).toBeCloseTo(100, 1);
+  await expect
+    .poll(() => readPaymentCell(tenantRow), { timeout: 10_000 })
+    .toBeCloseTo(100, 1);
 });
 
 test('Wave-26 round-3f · ADD ANOTHER payment merges with saved tile (server total propagates to UI)', async ({
@@ -234,7 +236,7 @@ test('Wave-26 round-3f · EDIT a saved payment via the inline form (server total
   // The edit form's amount input is the first numeric input inside the
   // tile. Change 100 → 175.
   const tile0 = page.locator('[data-cy="savedPayment-0"]');
-  const editAmount = tile0.locator('input[type="number"]').first();
+  const editAmount = tile0.locator('input[inputmode="decimal"]').first();
   await editAmount.fill('175');
 
   // Click "Apply edit" inside the tile.
@@ -260,7 +262,10 @@ test('Wave-26 round-3f · EDIT a saved payment via the inline form (server total
   const resp = await patchPromise;
   expect(resp.status()).toBe(200);
   const body = await resp.json();
-  expect(Number(body.payment), 'server payment = 175 (was 100)').toBeCloseTo(175, 1);
+  expect(Number(body.payment), 'server payment = 175 (was 100)').toBeCloseTo(
+    175,
+    1
+  );
 
   await expect(page.locator('[role=dialog][vaul-drawer]')).not.toBeVisible({
     timeout: 10_000
@@ -314,7 +319,10 @@ test('Wave-26 round-3f · DELETE a saved payment via 🗑 + confirm (Record pers
   const resp = await patchPromise;
   expect(resp.status()).toBe(200);
   const body = await resp.json();
-  expect(Number(body.payment), 'server payment = 0 after delete').toBeCloseTo(0, 1);
+  expect(Number(body.payment), 'server payment = 0 after delete').toBeCloseTo(
+    0,
+    1
+  );
 
   await expect(page.locator('[role=dialog][vaul-drawer]')).not.toBeVisible({
     timeout: 10_000

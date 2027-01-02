@@ -11,8 +11,23 @@ import { DatePickerInput } from '../ui/date-picker-input';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
+import { formatMoneyBox, readAmountBox } from '../../utils/numberformat';
+import { useContext, useState } from 'react';
 import moment from 'moment';
-import { useState } from 'react';
+import { StoreContext } from '../../store';
+
+// A money box of the tile shows its stored number as formatMoneyBox writes it; while its text is
+// still that one the box is UNTOUCHED and gives back the stored number itself (a legacy figure
+// of three decimals, a float's tail: «12,345» would be refused, «100,10000000000001» read
+// otherwise). Typed, it is read as «Ποσό» of a new payment is (readAmountBox).
+const shownOf = (locale, n) =>
+  typeof n === 'number' && Number.isFinite(n)
+    ? { text: formatMoneyBox(locale, n), n }
+    : null;
+const boxNumber = (text, shown) =>
+  shown && text === shown.text ? shown.n : readAmountBox(text);
+// A text that is not an amount: the browser's number box never let one exist.
+const refused = (text, shown) => Number.isNaN(boxNumber(text, shown));
 
 /**
  * Wave-26 round-3f: inline edit form for an already-saved payment.
@@ -30,7 +45,20 @@ export default function SavedPaymentEditForm({
   onSave,
   t
 }) {
-  const [amount, setAmount] = useState(String(initial.amount ?? ''));
+  const store = useContext(StoreContext);
+  const locale = store?.organization?.selected?.locale;
+  // what each money box showed when the tile was opened (null: it opened empty)
+  const [shown] = useState(() => ({
+    amount: shownOf(locale, initial.amount),
+    promo: Number(initial.promo) > 0 ? shownOf(locale, initial.promo) : null,
+    extracharge:
+      Number(initial.extracharge) > 0
+        ? shownOf(locale, initial.extracharge)
+        : null
+  }));
+  const [amount, setAmount] = useState(
+    shown.amount ? shown.amount.text : String(initial.amount ?? '')
+  );
   // initial.date is the persisted DD/MM/YYYY format; convert to ISO
   // for the DatePickerInput's internal storage (YYYY-MM-DD).
   const isoFromInitial = initial.date
@@ -46,16 +74,10 @@ export default function SavedPaymentEditForm({
   // SILENTLY WIPE any attached promo/extracharge that the user had
   // recorded on the original draft.
   const [description, setDescription] = useState(initial.description || '');
-  const [promo, setPromo] = useState(
-    initial.promo != null && Number(initial.promo) > 0
-      ? String(initial.promo)
-      : ''
-  );
+  const [promo, setPromo] = useState(shown.promo ? shown.promo.text : '');
   const [notepromo, setNotepromo] = useState(initial.notepromo || '');
   const [extracharge, setExtracharge] = useState(
-    initial.extracharge != null && Number(initial.extracharge) > 0
-      ? String(initial.extracharge)
-      : ''
+    shown.extracharge ? shown.extracharge.text : ''
   );
   const [noteextracharge, setNoteextracharge] = useState(
     initial.noteextracharge || ''
@@ -70,8 +92,13 @@ export default function SavedPaymentEditForm({
     Number(initial.extracharge) > 0
   );
 
+  const amountRefused = refused(amount, shown.amount);
+  const promoRefused = refused(promo, shown.promo);
+  const extraRefused = refused(extracharge, shown.extracharge);
   const canSave =
-    Number(amount) > 0 &&
+    boxNumber(amount, shown.amount) > 0 &&
+    !promoRefused &&
+    !extraRefused &&
     !!date &&
     moment(date, 'YYYY-MM-DD', true).isValid();
 
@@ -153,10 +180,15 @@ export default function SavedPaymentEditForm({
         <div className="space-y-1">
           <Label>{t('Amount')}</Label>
           <Input
-            type="number"
+            type="text"
+            inputMode="decimal"
             value={amount}
+            aria-invalid={amountRefused || undefined}
             onChange={(e) => setAmount(e.target.value)}
           />
+          {amountRefused && (
+            <p className="text-sm text-destructive">{t('Invalid format')}</p>
+          )}
         </div>
       </div>
 
@@ -175,16 +207,24 @@ export default function SavedPaymentEditForm({
         <Collapse
           title={t('Discount')}
           open={discountOpen}
-          onOpenChange={setDiscountOpen}
+          // it does not close while its box holds a refused text: its sentence stays seen
+          onOpenChange={(o) => setDiscountOpen(o || promoRefused)}
         >
           <div className="space-y-2">
             <div className="space-y-1">
               <Label>{t('Amount')}</Label>
               <Input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={promo}
+                aria-invalid={promoRefused || undefined}
                 onChange={(e) => setPromo(e.target.value)}
               />
+              {promoRefused && (
+                <p className="text-sm text-destructive">
+                  {t('Invalid format')}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label>{t('Description (visible to tenant)')}</Label>
@@ -198,16 +238,23 @@ export default function SavedPaymentEditForm({
         <Collapse
           title={t('Additional cost')}
           open={extraOpen}
-          onOpenChange={setExtraOpen}
+          onOpenChange={(o) => setExtraOpen(o || extraRefused)}
         >
           <div className="space-y-2">
             <div className="space-y-1">
               <Label>{t('Amount')}</Label>
               <Input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={extracharge}
+                aria-invalid={extraRefused || undefined}
                 onChange={(e) => setExtracharge(e.target.value)}
               />
+              {extraRefused && (
+                <p className="text-sm text-destructive">
+                  {t('Invalid format')}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label>{t('Description (visible to tenant)')}</Label>
@@ -239,20 +286,15 @@ export default function SavedPaymentEditForm({
             // whatever's oldest-unpaid — drifting the saved tile away
             // from what the user originally selected.
             //
-            // If the amount changed, the original allocation amounts
-            // are still passed through; the server's per-batch
-            // running-owed decrement may not match exactly, but the
-            // user-visible category/lineKey attribution is preserved.
-            // (Future: if the dialog re-runs auto-spread on amount
-            // changes, that's a UX choice for another commit.)
-            const newAmount = Number(amount);
+            // The amount unchanged: the allocation goes back as stored.
+            // Changed: its lines keep their category/lineKey and are
+            // scaled to the new amount (below).
+            const newAmount = boxNumber(amount, shown.amount);
             const orig = Array.isArray(initial?.allocation)
               ? initial.allocation
               : [];
-            // If amount unchanged and there's exactly one allocation
-            // entry, no-op. If amount changed and there's a single
-            // entry, scale it to the new amount so sum(allocation)
-            // still equals payment.amount (server validator).
+            // A changed amount: a single entry takes the whole of it (the
+            // server refuses an allocation whose total exceeds the payment).
             //
             // Audit B1 follow-up: same applies for MULTI-entry splits.
             // Without scaling, reducing a 200€ split to 100€ left the
@@ -264,7 +306,10 @@ export default function SavedPaymentEditForm({
             // absorb the rounding remainder into the largest entry so
             // sum(allocation) === newAmount exactly.
             let allocation;
-            if (orig.length === 1 && newAmount > 0) {
+            // the amount untouched: the allocation as stored (no rescaling, no rounding)
+            if (orig.length > 0 && newAmount === initial.amount) {
+              allocation = orig;
+            } else if (orig.length === 1 && newAmount > 0) {
               allocation = [{ ...orig[0], amount: newAmount }];
             } else if (orig.length > 1 && newAmount > 0) {
               const oldSum = orig.reduce(
@@ -309,9 +354,9 @@ export default function SavedPaymentEditForm({
               type,
               reference: type === 'cash' ? '' : reference,
               description,
-              promo: Number(promo) || 0,
+              promo: boxNumber(promo, shown.promo) || 0,
               notepromo,
-              extracharge: Number(extracharge) || 0,
+              extracharge: boxNumber(extracharge, shown.extracharge) || 0,
               noteextracharge,
               ...(allocation ? { allocation } : {})
             });

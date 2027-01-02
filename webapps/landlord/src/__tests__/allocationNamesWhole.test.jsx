@@ -194,10 +194,16 @@ describe('nothing else changes', () => {
     ]);
   const words = (container) =>
     container.textContent.replace(/[\s\u00a0]+/g, '');
-  it('the fields (data-cy, kind, value), their order and every word of the block as on the main branch', () => {
+  it('the fields (data-cy, placeholder, value), their order and every word of the block as on the main branch; a line’s box is a text box', () => {
     const mine = draw(AllocationBlock).container;
     const main = draw(AllocationBlockMain).container;
-    expect(fields(mine)).toEqual(fields(main));
+    // NUMBERBOX-2: a line's box is a text box now (the reference's is a number box, step 0.01,
+    // min 0); every other attribute and the order as on the main branch
+    const asText = (f) =>
+      /^allocCustom/.test(f[0] || '')
+        ? [f[0], 'text', null, null, ...f.slice(4)]
+        : f;
+    expect(fields(mine)).toEqual(fields(main).map(asText));
     expect(
       fields(mine).filter(([cy]) => /^allocCustom/.test(cy || ''))
     ).toHaveLength(6);
@@ -207,7 +213,7 @@ describe('nothing else changes', () => {
       rows(main).map((r) => r.querySelector('[title]').title)
     );
   });
-  it('a typed amount reaches the window as before (line key, text typed)', () => {
+  it('a typed amount reaches the window with its line key as on the main branch and its text as typed', () => {
     const calls = { mine: [], main: [] };
     const mine = draw(AllocationBlock, (...a) => calls.mine.push(a)).container;
     const main = draw(AllocationBlockMain, (...a) =>
@@ -218,7 +224,12 @@ describe('nothing else changes', () => {
       Array.from(c.querySelectorAll('[data-cy^="allocCustom-0-"]')).forEach(
         (input, i) => fireEvent.change(input, { target: { value: typed[i] } })
       );
-    expect(calls.mine).toEqual(calls.main);
+    // NUMBERBOX-2: the text typed reaches the window as typed («30,5» too: the reference's number
+    // box gave it as nothing); the line keys as on the main branch
+    expect(calls.mine).toEqual(LINES.map((l, i) => [l.lineKey, typed[i]]));
+    expect(calls.mine.map(([key]) => key)).toEqual(
+      calls.main.map(([key]) => key)
+    );
     expect(calls.mine.map(([key]) => key)).toEqual(LINES.map((l) => l.lineKey));
   });
 });

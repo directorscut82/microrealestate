@@ -519,11 +519,12 @@ describe('the payment window, the extra charge field', () => {
     expect(toasted()).toEqual([K1]);
   });
 
-  it('a value that is not a number, on any draft: refused, the generic toast, never zod’s English', async () => {
+  it('a value that is not a number, on any draft: refused, the box’s own sentence in the toast, never zod’s English', async () => {
     for (const index of [0, 1]) {
       mockToast.error.mockReset();
       await submitExtraCharges({ [index]: 'abc' }, { text: true, drafts: 2 });
-      expect(toasted()).toEqual([tEl('Please complete required fields')]);
+      // NUMBERBOX-2 repair 1: the refused box's sentence, as under the box («Μη έγκυρη μορφή»)
+      expect(toasted()).toEqual([tEl('Invalid format')]);
       expect(JSON.stringify(toasted())).not.toMatch(/Expected|received|nan/i);
       await act(async () => root.unmount());
       document.body.removeChild(container);

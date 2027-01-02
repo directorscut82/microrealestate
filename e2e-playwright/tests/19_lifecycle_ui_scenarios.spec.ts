@@ -34,7 +34,13 @@
  *  - L12 rename-back wrapped in try/finally so a failed assertion still
  *    leaves the seed in its canonical name for downstream specs.
  */
-import { expect, Page, request, APIRequestContext, test } from '@playwright/test';
+import {
+  expect,
+  Page,
+  request,
+  APIRequestContext,
+  test
+} from '@playwright/test';
 import {
   ensureSeedLeasedTenantWithPayment,
   ensureSeedSecondTenant,
@@ -265,8 +271,7 @@ async function getRent(
       headers: { Authorization: `Bearer ${s.token}`, organizationid: s.realmId }
     }
   );
-  if (!r.ok())
-    return { totalAmount: 0, payment: 0, balance: 0, payments: [] };
+  if (!r.ok()) return { totalAmount: 0, payment: 0, balance: 0, payments: [] };
   const b = await r.json();
   return {
     totalAmount: Number(b?.totalAmount) || 0,
@@ -468,15 +473,16 @@ test('L01 · 3-month progression: paid → partial → overpayment carries credi
     // doesn't fully settle), but SHOULD surface owed-or-partial.
     await gotoMonth(page, m4);
     await expect
-      .poll(async () => {
-        const owed = await page
-          .locator('[data-cy="status-owed"]')
-          .count();
-        const partial = await page
-          .locator('[data-cy="status-partial"]')
-          .count();
-        return owed + partial;
-      }, { timeout: 15_000, intervals: [500, 1000, 2000, 3000] })
+      .poll(
+        async () => {
+          const owed = await page.locator('[data-cy="status-owed"]').count();
+          const partial = await page
+            .locator('[data-cy="status-partial"]')
+            .count();
+          return owed + partial;
+        },
+        { timeout: 15_000, intervals: [500, 1000, 2000, 3000] }
+      )
       .toBeGreaterThanOrEqual(1);
     expect(await page.locator('[data-cy="status-paid"]').count()).toBe(0);
   } finally {
@@ -587,10 +593,9 @@ test('L02 · terminate mid-year hides tenant from future months', async ({
     disposableId = disposable._id;
 
     // 2. Drive termination on the DISPOSABLE tenant. Pull __v first.
-    const fetched = await api.get(
-      `${GATEWAY}/api/v2/tenants/${disposableId}`,
-      { headers: auth(_seed) }
-    );
+    const fetched = await api.get(`${GATEWAY}/api/v2/tenants/${disposableId}`, {
+      headers: auth(_seed)
+    });
     expect(fetched.status(), 'fetch disposable pre-PATCH').toBe(200);
     const dCur = (await fetched.json()) as Record<string, unknown> & {
       __v?: number;
@@ -713,7 +718,7 @@ test('L04 · edit saved payment cell reflects new total immediately', async ({
     await openDialogForTenant(page, _seed.tenantName);
     await page.locator('[data-cy="editSavedPayment-0"]').click();
     const tile = page.locator('[data-cy="savedPayment-0"]');
-    await tile.locator('input[type="number"]').first().fill('250');
+    await tile.locator('input[inputmode="decimal"]').first().fill('250');
     await tile
       .locator('button')
       .filter({ hasText: /Apply edit|Εφαρμογή/i })
@@ -761,9 +766,9 @@ test('L05 · delete-only-payment flips status from paid back to owed', async ({
     // Wait for the canonical tenant's row specifically to render with
     // status=paid (not a leftover paid tenant from prior runs).
     const preRow = await findTenantRow(page, _seed.tenantName);
-    await expect(
-      preRow.locator('[data-cy="status-paid"]')
-    ).toHaveCount(1, { timeout: 15_000 });
+    await expect(preRow.locator('[data-cy="status-paid"]')).toHaveCount(1, {
+      timeout: 15_000
+    });
 
     await openDialogForTenant(page, _seed.tenantName);
     await page.locator('[data-cy="deleteSavedPayment-0"]').click();
@@ -787,12 +792,13 @@ test('L05 · delete-only-payment flips status from paid back to owed', async ({
     // contract is "this tenant's row went from paid → owed", which
     // is what we verify.
     const canonicalRow = await findTenantRow(page, _seed.tenantName);
-    await expect(
-      canonicalRow.locator('[data-cy="status-owed"]')
-    ).toHaveCount(1, { timeout: 15_000 });
-    await expect(
-      canonicalRow.locator('[data-cy="status-paid"]')
-    ).toHaveCount(0);
+    await expect(canonicalRow.locator('[data-cy="status-owed"]')).toHaveCount(
+      1,
+      { timeout: 15_000 }
+    );
+    await expect(canonicalRow.locator('[data-cy="status-paid"]')).toHaveCount(
+      0
+    );
   } finally {
     await api.dispose();
   }
@@ -811,10 +817,7 @@ test('L06 · adding a building expense lifts next-rent grandTotal', async ({
     const before = await getRent(api, _seed, _seed.paymentTerm);
     const now = new Date();
     const startTerm = Number(
-      `${now.getFullYear()}${String(now.getMonth() + 1).padStart(
-        2,
-        '0'
-      )}0100`
+      `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}0100`
     );
 
     const exp = await api.post(
@@ -928,17 +931,27 @@ test('L07 · 2 tenants, 1 pays → dashboard top-unpaid lists only the other', a
         })
       })
       .first();
-    await expect.poll(async () => {
-      // Wait for the widget to render. If no unpaid rents exist
-      // (rare), the card title is empty — but here B is unpaid.
-      return await topCard.count();
-    }, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(
+        async () => {
+          // Wait for the widget to render. If no unpaid rents exist
+          // (rare), the card title is empty — but here B is unpaid.
+          return await topCard.count();
+        },
+        { timeout: 15_000 }
+      )
+      .toBeGreaterThanOrEqual(1);
 
     // B must appear in the widget. A must NOT.
-    await expect.poll(async () => {
-      const text = (await topCard.innerText().catch(() => '')) || '';
-      return text;
-    }, { timeout: 15_000 }).toContain(sB.tenantBName);
+    await expect
+      .poll(
+        async () => {
+          const text = (await topCard.innerText().catch(() => '')) || '';
+          return text;
+        },
+        { timeout: 15_000 }
+      )
+      .toContain(sB.tenantBName);
 
     const cardText = (await topCard.innerText().catch(() => '')) || '';
     // Substring trap: 'E2E-LeasedTenant' is a prefix of
@@ -947,10 +960,7 @@ test('L07 · 2 tenants, 1 pays → dashboard top-unpaid lists only the other', a
     // is NOT immediately followed by '-B' (or any '-X' suffix) — a
     // negative-lookahead achieves this without needing \b (which is
     // unreliable around hyphens in JS regex).
-    const escapedA = _seed.tenantName.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      '\\$&'
-    );
+    const escapedA = _seed.tenantName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const tenantANameRegex = new RegExp(`${escapedA}(?!-)`, 'i');
     expect(tenantANameRegex.test(cardText)).toBe(false);
   } finally {
@@ -1062,7 +1072,12 @@ test('L09 · payment with promo=30 surfaces Discount line on saved tile', async 
       .click();
     await page.locator('input[name="payments.0.promo"]').fill('30');
     const noteSel = 'textarea[name="payments.0.notepromo"]';
-    if (await page.locator(noteSel).isVisible().catch(() => false)) {
+    if (
+      await page
+        .locator(noteSel)
+        .isVisible()
+        .catch(() => false)
+    ) {
       await page.locator(noteSel).fill('10% loyalty');
     }
     const resp = await clickRecord(page);
@@ -1105,7 +1120,12 @@ test('L10 · payment with extracharge=50 surfaces additional-cost line', async (
       .click();
     await page.locator('input[name="payments.0.extracharge"]').fill('50');
     const noteSel = 'textarea[name="payments.0.noteextracharge"]';
-    if (await page.locator(noteSel).isVisible().catch(() => false)) {
+    if (
+      await page
+        .locator(noteSel)
+        .isVisible()
+        .catch(() => false)
+    ) {
       await page.locator(noteSel).fill('Late fee');
     }
     const resp = await clickRecord(page);
@@ -1459,15 +1479,16 @@ test('L3 · overpayment carry-over: credit appears in next-month previous balanc
     await page.waitForLoadState('networkidle').catch(() => {});
     await findTenantRow(page, _seed.tenantName);
     await expect
-      .poll(async () => {
-        const owed = await page
-          .locator('[data-cy="status-owed"]')
-          .count();
-        const partial = await page
-          .locator('[data-cy="status-partial"]')
-          .count();
-        return owed + partial;
-      }, { timeout: 15_000, intervals: [500, 1000, 2000, 3000] })
+      .poll(
+        async () => {
+          const owed = await page.locator('[data-cy="status-owed"]').count();
+          const partial = await page
+            .locator('[data-cy="status-partial"]')
+            .count();
+          return owed + partial;
+        },
+        { timeout: 15_000, intervals: [500, 1000, 2000, 3000] }
+      )
       .toBeGreaterThanOrEqual(1);
     expect(await page.locator('[data-cy="status-paid"]').count()).toBe(0);
   } finally {
@@ -1575,9 +1596,7 @@ test('L5 · rapid double-click on Record fires exactly ONE PATCH', async ({
       .filter({ hasText: /Record|Εκτέλεση/i })
       .first();
     await recordBtn.click({ noWaitAfter: true });
-    await recordBtn
-      .click({ noWaitAfter: true, force: true })
-      .catch(() => {});
+    await recordBtn.click({ noWaitAfter: true, force: true }).catch(() => {});
 
     await expect(await getDrawer(page)).not.toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(2000);
@@ -1642,9 +1661,7 @@ test('L6 · terminated tenant still appears in PAST months (historical preserved
       .poll(
         async () =>
           page
-            .locator(
-              `span.text-lg.font-medium:text-is("${_seed!.tenantName}")`
-            )
+            .locator(`span.text-lg.font-medium:text-is("${_seed!.tenantName}")`)
             .count(),
         { timeout: 20_000 }
       )
@@ -1833,7 +1850,12 @@ test('L9 · 3 payments in one drawer save all-or-nothing in ONE PATCH', async ({
     await page.locator('[data-cy="addNewPayment"]').click();
     await page.locator('input[name="payments.1.amount"]').fill('200');
     const refSelector = 'input[name="payments.1.reference"]';
-    if (await page.locator(refSelector).isVisible().catch(() => false)) {
+    if (
+      await page
+        .locator(refSelector)
+        .isVisible()
+        .catch(() => false)
+    ) {
       await page.locator(refSelector).fill('IBAN-MULTI-2');
     }
 
@@ -1841,7 +1863,12 @@ test('L9 · 3 payments in one drawer save all-or-nothing in ONE PATCH', async ({
     await page.locator('[data-cy="addNewPayment"]').click();
     await page.locator('input[name="payments.2.amount"]').fill('300');
     const ref3 = 'input[name="payments.2.reference"]';
-    if (await page.locator(ref3).isVisible().catch(() => false)) {
+    if (
+      await page
+        .locator(ref3)
+        .isVisible()
+        .catch(() => false)
+    ) {
       await page.locator(ref3).fill('IBAN-MULTI-3');
     }
 
