@@ -5423,7 +5423,10 @@ export async function addUncollectedPayment(req: Req, res: Res) {
       ...attribution
     });
   }
-  for (const p of pushed) (building as any).uncollectedPayments.push(p);
+  // Every row of this submit carries its key, the surplus row too: the guard above knows a
+  // replay by it (it never matched anything while the rows were stored without it).
+  for (const p of pushed)
+    (building as any).uncollectedPayments.push(txnId ? { ...p, txnId } : p);
 
   (building as any).updatedDate = new Date();
   await _saveBuildingWithVersionCheck(building!);

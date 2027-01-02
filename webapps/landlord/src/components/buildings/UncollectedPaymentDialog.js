@@ -104,9 +104,9 @@ export default function UncollectedPaymentDialog({
     submittingRef.current = true;
     setSaving(true);
     try {
-      // IDEMPOTENCY. The server already dedupes on txnId (buildingmanager
-      // addUncollectedPayment) and answers a repeat with `alreadyRecorded`, but this
-      // dialog never SENT one, so the protection was dead code. That matters more here
+      // IDEMPOTENCY. This window sends a key (txnId) with each submit; the server
+      // (buildingmanager addUncollectedPayment) stores it on every row the submit appends and
+      // answers a replay of it with `alreadyRecorded`, writing nothing. That matters more here
       // than elsewhere: the endpoint is append-only — routes.ts exposes no DELETE or
       // PATCH for uncollectedPayments — so a duplicate cannot be undone from the UI, it
       // just doubles the building's covered figure and drops «Ακάλυπτα» to 0.
@@ -123,15 +123,22 @@ export default function UncollectedPaymentDialog({
         txnId: stableUncollectedTxnId(building._id, payload)
       });
       if (result?.alreadyRecorded) {
-        toast.warning(t('This coverage payment was already recorded'), {
-          duration: 10000
-        });
+        toast.warning(
+          t(
+            'This coverage payment was already recorded. To record a separate one, change the reference or the date.'
+          ),
+          {
+            duration: 10000
+          }
+        );
       }
       queryClient.invalidateQueries({ queryKey: [QueryKeys.BUILDINGS] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.DASHBOARD] });
-      toast.success(
-        t('Payment of {{amount}} recorded', { amount: formatNumber(amt) })
-      );
+      // a replay (the payment was stored already) says only that, never a fresh success
+      if (!result?.alreadyRecorded)
+        toast.success(
+          t('Payment of {{amount}} recorded', { amount: formatNumber(amt) })
+        );
       setOpen(false);
     } catch (e) {
       toast.error(
