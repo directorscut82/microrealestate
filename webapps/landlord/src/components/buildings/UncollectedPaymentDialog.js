@@ -9,13 +9,23 @@ import { DatePickerInput } from '../ui/date-picker-input';
 import NumberFormat from '../NumberFormat';
 import useFormatNumber from '../../hooks/useFormatNumber';
 import { StoreContext } from '../../store';
-import { formatDecimal } from '../../utils/numberformat';
+import { formatDecimal, readAmountBox } from '../../utils/numberformat';
 import moment from 'moment';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import useTranslation from 'next-translate/useTranslation';
 
 const _todayISO = () => moment().format('YYYY-MM-DD');
+
+// The amount box, read as the app's other amount boxes read what the landlord types
+// (readAmountBox: «1.200» is 1200); as a number box the browser read the thousands dot as a
+// decimal point («1.200» was recorded as 1,20 €). An emptied box is 0, as it was; NaN: a text
+// that is not an amount. Rounded to the cent as before: the same number, the same txnId.
+export const coverAmountOf = (text) => {
+  const n = readAmountBox(text);
+  if (n === undefined) return 0;
+  return Number.isNaN(n) ? NaN : Math.round((n || 0) * 100) / 100;
+};
 
 // §5: a small dialog to record a VOLUNTARY contribution toward a building's
 // uncollected (Μη εισπραχθέντα) vacant-unit expense money. It POSTs ONLY to
@@ -41,6 +51,8 @@ export default function UncollectedPaymentDialog({
   const [date, setDate] = useState(_todayISO());
   const [reference, setReference] = useState('');
   const [saving, setSaving] = useState(false);
+  // pressed with a text that is not an amount: «Μη έγκυρη μορφή» under the box while it is one
+  const [refused, setRefused] = useState(false);
 
   // currentTerm is sent only to select the YEAR; the server allocates the amount
   // across that year's outstanding terms oldest-first (see addUncollectedPayment
@@ -64,12 +76,18 @@ export default function UncollectedPaymentDialog({
       setReference('');
       submittingRef.current = false;
       setSaving(false);
+      setRefused(false);
     }
   }, [open]);
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return;
-    const amt = Math.round((Number(amount) || 0) * 100) / 100;
+    const amt = coverAmountOf(amount);
+    if (Number.isNaN(amt)) {
+      setRefused(true);
+      toast.error(t('Invalid format'));
+      return;
+    }
     if (!(amt > 0)) {
       toast.error(t('Enter a payment amount'));
       return;
@@ -164,15 +182,17 @@ export default function UncollectedPaymentDialog({
             <Label>{t('Amount')}</Label>
             <div className="flex items-center gap-1.5">
               <Input
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder={formatDecimal(store?.organization?.selected?.locale, 0)}
               />
               <span className="text-sm text-muted-foreground">€</span>
             </div>
+            {refused && Number.isNaN(coverAmountOf(amount)) && (
+              <p className="text-sm text-destructive">{t('Invalid format')}</p>
+            )}
           </div>
           <div className="space-y-1">
             <Label>{t('Date')}</Label>

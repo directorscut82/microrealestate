@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -23,6 +23,8 @@ import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import useTranslation from 'next-translate/useTranslation';
 import useFormatNumber from '../../hooks/useFormatNumber';
+import { StoreContext } from '../../store';
+import { formatMoneyBox, readAmountBox } from '../../utils/numberformat';
 import {
   creditAtTermination,
   currentYearMonth,
@@ -31,11 +33,31 @@ import {
   unpaidAtTermination
 } from '../../utils/leaseArrears';
 
-const schema = z.object({
+export const schema = z.object({
   tenantId: z.string().min(1),
   terminationDate: z.string().min(1),
-  guarantyPayback: z.coerce.number().min(0).optional()
+  // A text box read as the app's other amount boxes read what the landlord types
+  // (readAmountBox: «1.200» is 1200); as a number box the browser read the thousands dot as a
+  // decimal point («1.200» was recorded as 1,20 €). A text that is not an amount:
+  // «Invalid format». An emptied box stays what it was (no refund: 0 is sent).
+  guarantyPayback: z.preprocess(
+    readAmountBox,
+    z
+      .number({ invalid_type_error: 'Invalid format' })
+      .min(0, 'The amount must be at least {{min}}.')
+      .optional()
+  )
 });
+
+// The box of a stored refund shows it as formatMoneyBox writes it; while its text is still
+// that one the box is UNTOUCHED and gives back the stored figure as the number box did
+// (`Number(…)`: three decimals, a text kept in the database), never read as typed text.
+// `shown`: { text, n }, or null when the box starts empty.
+export function storedIfUntouched(value, shown) {
+  return shown && typeof value === 'string' && value === shown.text
+    ? shown.n
+    : value;
+}
 
 export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp, tenantList }) {
   const { t } = useTranslation('common');
@@ -46,6 +68,42 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
   const fmt = (n) => formatNumber(Number(n) || 0, 'currency', 2);
 
   const selected = tenantProp;
+  const store = useContext(StoreContext);
+  const locale = store?.organization?.selected?.locale;
+
+  // What the refund box of a stored refund is shown with (storedIfUntouched). Read by the
+  // resolver through a ref: useForm keeps the resolver of its first render.
+  const storedRefund = !tenantList ? selected?.guarantyPayback || '' : '';
+  const shown = useMemo(
+    () =>
+      storedRefund === ''
+        ? null
+        : {
+            text:
+              typeof storedRefund === 'number'
+                ? formatMoneyBox(locale, storedRefund)
+                : String(storedRefund),
+            n: Number(storedRefund)
+          },
+    [storedRefund, locale]
+  );
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const resolver = useMemo(() => {
+    const zod = zodResolver(schema);
+    return (values, context, options) =>
+      zod(
+        {
+          ...values,
+          guarantyPayback: storedIfUntouched(
+            values.guarantyPayback,
+            shownRef.current
+          )
+        },
+        context,
+        options
+      );
+  }, []);
 
   const terminateMutation = useMutation({
     mutationFn: updateTenant,
@@ -77,9 +135,9 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
         !tenantList && selected?.terminationDate
           ? moment(selected.terminationDate, 'DD/MM/YYYY').format('YYYY-MM-DD')
           : '',
-      guarantyPayback: !tenantList ? selected?.guarantyPayback || '' : ''
+      guarantyPayback: shown ? shown.text : ''
     }),
-    [selected?._id, selected?.guarantyPayback, selected?.terminationDate, tenantList]
+    [selected?._id, shown, selected?.terminationDate, tenantList]
   );
 
   const {
@@ -90,7 +148,7 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
     reset,
     formState: { errors, isSubmitting }
   } = useForm({
-    resolver: zodResolver(schema),
+    resolver,
     defaultValues: initialValues,
     values: initialValues
   });
@@ -197,7 +255,12 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
     const droppedAmount = dropped.amount;
 
     const guaranty = Number(tenant?.guaranty || 0);
-    const alreadyRefunded = Number(guarantyPayback || tenant?.guarantyPayback || 0);
+    // Read as the submit reads the box. Emptied (or a text that is not an amount, which the
+    // number box emptied): the stored refund, as before.
+    const typedRefund = readAmountBox(storedIfUntouched(guarantyPayback, shown));
+    const alreadyRefunded = Number.isFinite(typedRefund)
+      ? typedRefund
+      : Number(tenant?.guarantyPayback || 0);
     const depositHeld = Math.round((guaranty - alreadyRefunded) * 100) / 100;
 
     return {
@@ -211,7 +274,7 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
       hasAnything:
         keptMonths > 0 || droppedMonths > 0 || depositHeld > 0.005
     };
-  }, [tenantId, tenantList, selected, terminationDate, guarantyPayback, ledger]);
+  }, [tenantId, tenantList, selected, terminationDate, guarantyPayback, shown, ledger]);
 
   const handleClose = () => {
     setOpen(false);
@@ -343,7 +406,12 @@ export default function TerminateLeaseDialog({ open, setOpen, tenant: tenantProp
                 </p>
               )}
               <Label htmlFor="guarantyPayback">{t('Amount of the deposit refund')}</Label>
-              <Input id="guarantyPayback" type="number" {...register('guarantyPayback')} />
+              <Input id="guarantyPayback" type="text" inputMode="decimal" {...register('guarantyPayback')} />
+              {errors.guarantyPayback?.message && (
+                <p className="text-sm text-destructive">
+                  {t(errors.guarantyPayback.message, { min: fmt(0) })}
+                </p>
+              )}
               {outstanding.depositHeld > 0 && (
                 <p className="text-label text-ink-muted">
                   {t(
