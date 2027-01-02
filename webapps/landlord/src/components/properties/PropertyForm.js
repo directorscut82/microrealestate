@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useContext, useMemo, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { formatMoneyBox, readAmountBox } from '../../utils/numberformat';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -14,6 +15,7 @@ import {
   SelectValue
 } from '../ui/select';
 import PropertyIcon from './PropertyIcon';
+import { StoreContext } from '../../store';
 import types from './types';
 import useTranslation from 'next-translate/useTranslation';
 import {
@@ -102,24 +104,41 @@ const schema = z.object({
   // been zeroed. Treat '' as missing and say so instead.
   // z.coerce.number() turns '' and 'abc' into NaN BEFORE required_error can fire, so
   // the field rendered zod's raw English internals — «Expected number, received nan» —
-  // on the Greek UI. Reject non-numerics in the preprocessor instead, so both empty
-  // and garbage produce the translated message. Verified against real zod:
-  //   ''/null/'abc' -> «Το ενοίκιο είναι υποχρεωτικό»; '400' -> 400; 0 -> 0
+  // on the Greek UI. Reject non-numerics in the preprocessor instead, so that empty
+  // produces the translated message. Verified against real zod:
+  //   ''/null -> «Το ενοίκιο είναι υποχρεωτικό»; '400' -> 400; 0 -> 0
+  // A text box now, read as the app's other amount boxes read a typed amount (readAmountBox:
+  // «1.200» is 1200); as a number box the browser read the thousands dot as a decimal point
+  // («1.200» was stored 1,20 €). A text that is not an amount ('abc', «1.2.3,45»): «Invalid
+  // format».
   rent: z.preprocess(
     (v) => {
       if (v === '' || v == null) return undefined;
-      const n = Number(v);
-      return Number.isFinite(n) ? n : undefined;
+      return readAmountBox(v);
     },
     z
       .number({
         required_error: 'Rent is required',
-        invalid_type_error: 'Rent is required'
+        invalid_type_error: 'Invalid format'
       })
       .min(0)
       .max(10000000)
   )
 });
+
+const resolveProperty = zodResolver(schema);
+
+// What the rent box shows for the stored price (formatMoneyBox), and what it gives back while that
+// text is still in it: the price the form sent before, so that opening and saving changes nothing
+// (a third decimal; a figure kept as text: «123.456» is 123.456, never read as typed). No price
+// or 0: an empty box, refused as before.
+const storedRent = (locale, price) => {
+  if (!price) return { text: '', n: undefined };
+  const n = Number(price);
+  return Number.isFinite(n)
+    ? { text: formatMoneyBox(locale, n), n }
+    : { text: String(price), n: undefined };
+};
 
 function Section({ label, children }) {
   return (
@@ -169,6 +188,14 @@ function Field({ children, name, errors, t }) {
 
 const PropertyForm = ({ property, onSubmit }) => {
   const { t } = useTranslation('common');
+  // the organisation's locale, as the app writes its amounts (NumberFormat, ExpenseFormDialog)
+  const locale = useContext(StoreContext)?.organization?.selected?.locale;
+  const shownRent = useMemo(
+    () => storedRent(locale, property?.price),
+    [locale, property?.price]
+  );
+  const shownRentRef = useRef(shownRent);
+  shownRentRef.current = shownRent;
 
   const initialValues = useMemo(
     () => ({
@@ -198,9 +225,9 @@ const PropertyForm = ({ property, onSubmit }) => {
         state: '',
         country: ''
       },
-      rent: property?.price || ''
+      rent: shownRent.text
     }),
-    [property]
+    [property, shownRent]
   );
 
   const {
@@ -210,7 +237,18 @@ const PropertyForm = ({ property, onSubmit }) => {
     setValue,
     formState: { errors, isSubmitting }
   } = useForm({
-    resolver: zodResolver(schema),
+    resolver: (values, context, options) =>
+      resolveProperty(
+        {
+          ...values,
+          rent:
+            values.rent === shownRentRef.current.text
+              ? shownRentRef.current.n
+              : values.rent
+        },
+        context,
+        options
+      ),
     defaultValues: initialValues,
     values: initialValues
   });
@@ -429,7 +467,7 @@ const PropertyForm = ({ property, onSubmit }) => {
       <Section label={t('Rent')}>
         <Field name="rent" errors={errors} t={t}>
           <Label htmlFor="rent">{t('Rent excluding tax and expenses')}</Label>
-          <Input id="rent" type="number" {...register('rent')} />
+          <Input id="rent" type="text" inputMode="decimal" {...register('rent')} />
         </Field>
       </Section>
       <div className="flex justify-end">
@@ -441,4 +479,5 @@ const PropertyForm = ({ property, onSubmit }) => {
   );
 };
 
+export { schema as propertySchema };
 export default PropertyForm;

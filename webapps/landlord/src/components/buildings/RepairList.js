@@ -26,6 +26,7 @@ import {
 import {
   forwardRef,
   useCallback,
+  useContext,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -40,12 +41,14 @@ import { Label } from '../ui/label';
 import NumberFormat from '../NumberFormat';
 import ResponsiveDialog from '../ResponsiveDialog';
 import { Separator } from '../ui/separator';
+import { StoreContext } from '../../store';
 import { Switch } from '../ui/switch';
 import { Textarea } from '../ui/textarea';
 import moment from 'moment';
 import { toast } from 'sonner';
 import { apiFetcher, uploadDocument } from '../../utils/fetch';
 import FileDownload from 'js-file-download';
+import { formatMoneyBox, readAmountBox } from '../../utils/numberformat';
 import { greekReasonOf } from '../../utils/serverReason';
 import { landsOnAClosedMonth } from '../../utils/repairMonth';
 import { termMonthYearNominative } from '../../utils/greekMonths';
@@ -102,20 +105,50 @@ const allocationMethods = [
   { id: 'by_surface', labelId: 'By Surface' }
 ];
 
+// A cost box as the landlord typed it, read as the app's other amount boxes read a typed amount
+// (readAmountBox: «1.200» is 1200); as a number box the browser read the thousands dot as a
+// decimal point («1.200» was stored 1,20 €). Emptied: 0, as the number box gave. A text that is
+// not an amount is NaN: «Invalid format».
+const costBox = (v) =>
+  typeof v === 'string' && v.trim() === '' ? 0 : readAmountBox(v);
+
+// What a cost box shows for the stored repair (formatMoneyBox), and what it gives back while that
+// text is still in it: the number the form sent before, Number(stored ?? '') as z.coerce read the
+// number box (0 for none), so that opening and saving changes nothing: also a third decimal, or a
+// figure kept as text («123.456» is 123.456, never read as typed).
+const storedCost = (locale, v) => {
+  const n = Number(v ?? '');
+  const text =
+    v == null || v === ''
+      ? ''
+      : Number.isFinite(n)
+        ? formatMoneyBox(locale, n)
+        : String(v);
+  return { text, n };
+};
+const storedIfUntouched = (value, shown) =>
+  shown && typeof value === 'string' && value === shown.text ? shown.n : value;
+
 const schema = z.object({
   title: z.string().min(1),
   description: z.string().optional(),
   category: z.string().min(1),
   status: z.string().min(1),
   urgency: z.string().min(1),
-  estimatedCost: z.coerce
-    .number()
-    .min(0, 'Estimated cost: from €0.00 to €10,000,000.00.')
-    .optional(),
-  actualCost: z.coerce
-    .number()
-    .min(0, 'Actual cost: from €0.00 to €10,000,000.00.')
-    .optional(),
+  estimatedCost: z.preprocess(
+    costBox,
+    z
+      .number({ invalid_type_error: 'Invalid format' })
+      .min(0, 'Estimated cost: from €0.00 to €10,000,000.00.')
+      .optional()
+  ),
+  actualCost: z.preprocess(
+    costBox,
+    z
+      .number({ invalid_type_error: 'Invalid format' })
+      .min(0, 'Actual cost: from €0.00 to €10,000,000.00.')
+      .optional()
+  ),
   chargeableTo: z.string().min(1),
   tenantSharePercentage: z.coerce.number().min(0).max(100).optional(),
   allocationMethod: z.string().optional(),
@@ -162,6 +195,8 @@ const schema = z.object({
     });
   }
 });
+
+const resolveRepair = zodResolver(schema);
 
 function getStatusBadgeVariant(status) {
   switch (status) {
@@ -318,6 +353,20 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
     }
   });
 
+  // the organisation's locale, as the app writes its amounts (NumberFormat, ExpenseFormDialog)
+  const locale = useContext(StoreContext)?.organization?.selected?.locale;
+  const shownCosts = useMemo(
+    () =>
+      selectedRepair
+        ? {
+            estimatedCost: storedCost(locale, selectedRepair.estimatedCost),
+            actualCost: storedCost(locale, selectedRepair.actualCost)
+          }
+        : null,
+    [selectedRepair, locale]
+  );
+  const shownCostsRef = useRef(shownCosts);
+  shownCostsRef.current = shownCosts;
   const initialValues = useMemo(
     () => ({
       title: selectedRepair?.title ?? '',
@@ -325,8 +374,8 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
       category: selectedRepair?.category ?? 'general',
       status: selectedRepair?.status ?? 'planned',
       urgency: selectedRepair?.urgency ?? 'normal',
-      estimatedCost: selectedRepair?.estimatedCost ?? '',
-      actualCost: selectedRepair?.actualCost ?? '',
+      estimatedCost: shownCosts?.estimatedCost.text ?? '',
+      actualCost: shownCosts?.actualCost.text ?? '',
       chargeableTo: selectedRepair?.chargeableTo ?? 'owners',
       tenantSharePercentage: selectedRepair?.tenantSharePercentage ?? 50,
       chargeOwnerWhenVacant: selectedRepair?.chargeOwnerWhenVacant ?? false,
@@ -344,7 +393,7 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
         ? selectedRepair.affectedUnitIds
         : []
     }),
-    [selectedRepair]
+    [selectedRepair, shownCosts]
   );
 
   const {
@@ -357,7 +406,23 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
     clearErrors,
     formState: { errors, isSubmitting }
   } = useForm({
-    resolver: zodResolver(schema),
+    // a cost box still showing its stored figure gives back the stored number (storedCost)
+    resolver: (values, context, options) =>
+      resolveRepair(
+        {
+          ...values,
+          estimatedCost: storedIfUntouched(
+            values.estimatedCost,
+            shownCostsRef.current?.estimatedCost
+          ),
+          actualCost: storedIfUntouched(
+            values.actualCost,
+            shownCostsRef.current?.actualCost
+          )
+        },
+        context,
+        options
+      ),
     defaultValues: initialValues,
     values: initialValues
   });
@@ -973,8 +1038,8 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
                   <Label htmlFor="estimatedCost">{t('Estimated Cost')}</Label>
                   <Input
                     id="estimatedCost"
-                    type="number"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     {...register('estimatedCost')}
                   />
                   {errors.estimatedCost && (
@@ -988,8 +1053,8 @@ const RepairList = forwardRef(function RepairList({ building }, ref) {
                   <Label htmlFor="actualCost">{t('Actual Cost')}</Label>
                   <Input
                     id="actualCost"
-                    type="number"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     {...register('actualCost')}
                   />
                   {errors.actualCost && (

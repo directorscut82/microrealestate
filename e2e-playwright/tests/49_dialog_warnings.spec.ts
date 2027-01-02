@@ -130,7 +130,7 @@ test('W2 repair on vacant units warns, with NO euro figure', async ({
   await expect(dialog).toBeVisible({ timeout: 15000 });
 
   await dialog.getByLabel(/Τίτλος/).fill('E2E-WARN-VACANT');
-  const cost = dialog.locator('input[type="number"]').first();
+  const cost = dialog.locator('#estimatedCost');
   await cost.fill('100');
 
   // Χρέωση σε = Ενοικιαστές
